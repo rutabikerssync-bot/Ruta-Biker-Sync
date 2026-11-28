@@ -2,7 +2,7 @@
  * RBS Admin, Support & Analytics Service
  * Módulo de lógica de negocio para administración, moderación, soporte y métricas.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DbExecutor } from '../db/pool.js';
 
 export interface AdminAnalyticsOverview {
@@ -126,7 +126,9 @@ export function verifyAdminAccess(
 ): boolean {
   const expectedKey = envKey?.trim();
   if (!expectedKey || !providedKey) return false;
-  return providedKey === expectedKey;
+  const providedHash = createHash('sha256').update(providedKey, 'utf8').digest();
+  const expectedHash = createHash('sha256').update(expectedKey, 'utf8').digest();
+  return timingSafeEqual(providedHash, expectedHash);
 }
 
 /**

@@ -45,12 +45,16 @@ describe('Fase 8 — Sistema de Administración, Soporte y Analítica', () => {
     expect(verifyAdminAccess('clave-incorrecta', TEST_ADMIN_KEY)).toBe(false);
     expect(verifyAdminAccess(undefined, TEST_ADMIN_KEY)).toBe(false);
     expect(verifyAdminAccess('mi-clave-custom', 'mi-clave-custom')).toBe(true);
+    // Comparación en tiempo constante: longitudes distintas y unicode no lanzan excepción
+    expect(verifyAdminAccess('corta', 'clave-mucho-mas-larga-y-diferente')).toBe(false);
+    expect(verifyAdminAccess('clave-con-ñ', 'clave-con-ñ')).toBe(true);
   });
 
   it('el panel admin HTML/JS no precarga ninguna clave secreta', () => {
+    // El duplicado obsoleto public/admin/index.html fue eliminado: no debe reaparecer.
+    expect(existsSync(join(process.cwd(), 'public', 'admin', 'index.html'))).toBe(false);
     const files = [
       join(process.cwd(), 'public', 'admin.html'),
-      join(process.cwd(), 'public', 'admin', 'index.html'),
       join(process.cwd(), 'public', 'js', 'api.js'),
       join(process.cwd(), '..', 'admin-dashboard', 'index.html'),
       join(process.cwd(), '..', 'admin-dashboard', 'js', 'api.js')

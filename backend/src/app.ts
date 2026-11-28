@@ -587,8 +587,23 @@ export async function buildApp({
     crossOriginOpenerPolicy: false,
     crossOriginResourcePolicy: false
   });
+  // P2: en producción solo se responden peticiones CORS de orígenes permitidos.
+  // Las apps nativas y curl no envían Origin, por lo que no se ven afectadas.
+  const isProduction = env.NODE_ENV === 'production';
+  const configuredCorsOrigins = (env.CORS_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const allowedCorsOrigins = new Set(
+    isProduction && configuredCorsOrigins.length === 0
+      ? ['https://ruta-biker-sync.onrender.com']
+      : configuredCorsOrigins
+  );
   await app.register(cors, {
-    origin: (_origin, cb) => cb(null, true),
+    origin: (origin, cb) => {
+      if (!origin || !isProduction) return cb(null, true);
+      return cb(null, allowedCorsOrigins.has(origin));
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
   });
