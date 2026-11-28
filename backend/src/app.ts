@@ -624,16 +624,19 @@ export async function buildApp({
       root: publicDir,
       prefix: '/'
     });
-    app.get('/admin', async (_req, reply) => {
+    app.get('/admin', async (_req, reply) => reply.code(404).send({ error: 'NOT_FOUND' }));
+    app.get('/admin/', async (_req, reply) => reply.code(404).send({ error: 'NOT_FOUND' }));
+    app.get('/admin.html', async (_req, reply) => reply.code(404).send({ error: 'NOT_FOUND' }));
+    app.get('/soportAdminrbs', async (_req, reply) => {
       return reply.sendFile('admin.html');
     });
-    app.get('/admin/', async (_req, reply) => {
+    app.get('/soportAdminrbs/', async (_req, reply) => {
       return reply.sendFile('admin.html');
     });
-    app.get('/admin/css/:filename', async (req, reply) => {
+    app.get('/soportAdminrbs/css/:filename', async (req, reply) => {
       return reply.sendFile(`css/${(req.params as any).filename}`);
     });
-    app.get('/admin/js/:filename', async (req, reply) => {
+    app.get('/soportAdminrbs/js/:filename', async (req, reply) => {
       return reply.sendFile(`js/${(req.params as any).filename}`);
     });
   }
