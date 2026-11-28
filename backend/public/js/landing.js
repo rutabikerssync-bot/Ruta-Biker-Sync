@@ -20,116 +20,195 @@ function initMeshSimulator() {
   const canvas = document.getElementById('meshCanvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
+  const statusEl = document.getElementById('simStatusText');
 
   function resize() {
     canvas.width = canvas.parentElement.clientWidth;
-    canvas.height = 320;
+    canvas.height = 340;
   }
   resize();
   window.addEventListener('resize', resize);
 
-  // Nodos moteros de la rodada
+  // Curva Bézier de la carretera (de izquierda/cola hacia derecha/punta)
+  function roadPoint(t, w, h) {
+    const p0 = { x: 0, y: h * 0.72 };
+    const p1 = { x: w * 0.32, y: h * 0.84 };
+    const p2 = { x: w * 0.66, y: h * 0.18 };
+    const p3 = { x: w, y: h * 0.34 };
+    const u = 1 - t;
+    const tt = t * t;
+    const uu = u * u;
+    const uuu = uu * u;
+    const ttt = tt * t;
+    const x = uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x;
+    const y = uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y;
+    // Tangente para desplazamiento en carril escalonado
+    const dx = 3 * uu * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * tt * (p3.x - p2.x);
+    const dy = 3 * uu * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * tt * (p3.y - p2.y);
+    const len = Math.hypot(dx, dy) || 1;
+    return { x, y, nx: -dy / len, ny: dx / len };
+  }
+
+  // Convoy en formación escalonada real sobre la vía (Barredora atrás → Líder en punta)
   const nodes = [
-    { id: 'Líder (Águila)', x: 0.85, y: 0.35, vx: 0.0003, vy: 0.0002, color: '#e5b869', role: 'LÍDER' },
-    { id: 'Capitán de Ruta', x: 0.65, y: 0.45, vx: -0.0004, vy: 0.0003, color: '#10b981', role: 'CAPITÁN' },
-    { id: 'Sargento de Armas', x: 0.45, y: 0.40, vx: 0.0005, vy: -0.0004, color: '#38bdf8', role: 'SARGENTO' },
-    { id: 'Miembro Escolta', x: 0.30, y: 0.60, vx: -0.0003, vy: -0.0003, color: '#38bdf8', role: 'MIEMBRO' },
-    { id: 'Barredora (Cola)', x: 0.15, y: 0.50, vx: 0.0004, vy: 0.0004, color: '#f59e0b', role: 'BARREDORA' }
+    { id: 'Barredora', role: 'BARREDORA', baseT: 0.14, lane: -10, phase: 0.0, color: '#f59e0b', baseColor: '#f59e0b', baseRole: 'BARREDORA', x: 0, y: 0, pulse: 0 },
+    { id: 'Escolta', role: 'MIEMBRO', baseT: 0.32, lane: 10, phase: 1.2, color: '#38bdf8', baseColor: '#38bdf8', baseRole: 'MIEMBRO', x: 0, y: 0, pulse: 0 },
+    { id: 'Sargento', role: 'SARGENTO', baseT: 0.50, lane: -10, phase: 2.4, color: '#38bdf8', baseColor: '#38bdf8', baseRole: 'SARGENTO', x: 0, y: 0, pulse: 0 },
+    { id: 'Capitán', role: 'CAPITÁN', baseT: 0.68, lane: 10, phase: 3.6, color: '#10b981', baseColor: '#10b981', baseRole: 'CAPITÁN', x: 0, y: 0, pulse: 0 },
+    { id: 'Líder (Águila)', role: 'LÍDER', baseT: 0.86, lane: -6, phase: 4.8, color: '#e5b869', baseColor: '#e5b869', baseRole: 'LÍDER', x: 0, y: 0, pulse: 0 }
   ];
 
   let packets = [];
-  const MAX_CONNECT_DIST = 260; // Distancia máxima BLE simulada
+  let waves = [];
+  let roadDashOffset = 0;
+  let tick = 0;
 
-  function emitPacket(fromNode, toNode) {
+  function emitPacket(fromNode, toNode, color = '#34d399', speed = 0.045) {
     packets.push({
-      x: fromNode.x * canvas.width,
-      y: fromNode.y * canvas.height,
-      targetX: toNode.x * canvas.width,
-      targetY: toNode.y * canvas.height,
+      from: fromNode,
+      to: toNode,
       progress: 0,
-      speed: 0.035
+      speed,
+      color
     });
   }
 
-  // Enviar periódicamente telemetría y clips de voz por la malla
+  function emitWave(node, color) {
+    waves.push({ x: node.x, y: node.y, r: 12, maxR: 72, color, alpha: 0.85 });
+  }
+
+  // Heartbeats periódicos en cadena BLE (cada 900 ms)
   setInterval(() => {
     if (nodes.length >= 2) {
       const idx = Math.floor(Math.random() * (nodes.length - 1));
-      emitPacket(nodes[idx], nodes[idx + 1]);
+      const forward = Math.random() > 0.35;
+      const from = forward ? nodes[idx] : nodes[idx + 1];
+      const to = forward ? nodes[idx + 1] : nodes[idx];
+      emitPacket(from, to, '#34d399', 0.045);
     }
-  }, 900);
+  }, 650);
 
   function animate() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    tick += 0.025;
+    roadDashOffset -= 1.6;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
 
-    // Dibujar carretera simulada con curvas
+    // Grilla topográfica sutil
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
+    ctx.lineWidth = 1;
+    for (let gx = 40; gx < w; gx += 60) {
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, h);
+      ctx.stroke();
+    }
+    for (let gy = 40; gy < h; gy += 60) {
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.lineTo(w, gy);
+      ctx.stroke();
+    }
+
+    // Dibujar asfalto de carretera con doble borde y línea central animada
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(0, canvas.height * 0.65);
-    ctx.bezierCurveTo(
-      canvas.width * 0.35, canvas.height * 0.8,
-      canvas.width * 0.65, canvas.height * 0.2,
-      canvas.width, canvas.height * 0.35
-    );
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-    ctx.lineWidth = 36;
+    ctx.moveTo(0, h * 0.72);
+    ctx.bezierCurveTo(w * 0.32, h * 0.84, w * 0.66, h * 0.18, w, h * 0.34);
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.85)';
+    ctx.lineWidth = 54;
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // Actualizar posiciones sutiles
-    nodes.forEach(n => {
-      n.x += n.vx;
-      n.y += n.vy;
-      if (n.x < 0.1 || n.x > 0.9) n.vx *= -1;
-      if (n.y < 0.2 || n.y > 0.8) n.vy *= -1;
+    ctx.strokeStyle = 'rgba(200, 109, 59, 0.25)';
+    ctx.lineWidth = 56;
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.stroke();
+    ctx.restore();
+
+    // Línea central discontinua en movimiento
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.72);
+    ctx.bezierCurveTo(w * 0.32, h * 0.84, w * 0.66, h * 0.18, w, h * 0.34);
+    ctx.strokeStyle = 'rgba(229, 184, 105, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([16, 18]);
+    ctx.lineDashOffset = roadDashOffset;
+    ctx.stroke();
+    ctx.restore();
+
+    // Actualizar posición de cada moto sobre la curva de la carretera
+    nodes.forEach((n) => {
+      const t = Math.max(0.08, Math.min(0.92, n.baseT + Math.sin(tick + n.phase) * 0.015));
+      const pt = roadPoint(t, w, h);
+      n.x = pt.x + pt.nx * n.lane;
+      n.y = pt.y + pt.ny * n.lane;
+      if (n.pulse > 0) n.pulse = Math.max(0, n.pulse - 0.03);
     });
 
-    // Dibujar enlaces BLE entre motos cercanas
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        const dx = (nodes[i].x - nodes[j].x) * canvas.width;
-        const dy = (nodes[i].y - nodes[j].y) * canvas.height;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-
-        if (dist < MAX_CONNECT_DIST) {
-          const alpha = 1 - dist / MAX_CONNECT_DIST;
-          ctx.beginPath();
-          ctx.moveTo(nodes[i].x * canvas.width, nodes[i].y * canvas.height);
-          ctx.lineTo(nodes[j].x * canvas.width, nodes[j].y * canvas.height);
-          ctx.strokeStyle = `rgba(16, 185, 129, ${alpha * 0.55})`;
-          ctx.lineWidth = 2;
-          ctx.setLineDash([4, 4]);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-      }
+    // Enlaces BLE/GATT entre motos vecinas en convoy
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.lineDashOffset = -tick * 12;
+      ctx.stroke();
+      ctx.restore();
     }
 
-    // Dibujar paquetes de datos BLE en tránsito
-    packets = packets.filter(p => {
+    // Ondas expansivas (PTT o SOS)
+    waves = waves.filter((wv) => {
+      wv.r += 1.6;
+      wv.alpha -= 0.02;
+      if (wv.alpha <= 0) return false;
+      ctx.beginPath();
+      ctx.arc(wv.x, wv.y, wv.r, 0, Math.PI * 2);
+      ctx.strokeStyle = wv.color;
+      ctx.globalAlpha = Math.max(0, wv.alpha);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      return wv.r < wv.maxR;
+    });
+
+    // Paquetes BLE / Voz / SOS saltando entre nodos
+    packets = packets.filter((p) => {
       p.progress += p.speed;
-      const curX = p.x + (p.targetX - p.x) * p.progress;
-      const curY = p.y + (p.targetY - p.y) * p.progress;
+      const curX = p.from.x + (p.to.x - p.from.x) * p.progress;
+      const curY = p.from.y + (p.to.y - p.from.y) * p.progress;
 
       ctx.beginPath();
-      ctx.arc(curX, curY, 4, 0, Math.PI * 2);
-      ctx.fillStyle = '#34d399';
-      ctx.shadowColor = '#10b981';
-      ctx.shadowBlur = 8;
+      ctx.arc(curX, curY, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = 10;
       ctx.fill();
       ctx.shadowBlur = 0;
 
-      return p.progress < 1;
+      if (p.progress >= 1) {
+        p.to.pulse = 1;
+        return false;
+      }
+      return true;
     });
 
     // Dibujar nodos de las motos
-    nodes.forEach(n => {
-      const px = n.x * canvas.width;
-      const py = n.y * canvas.height;
+    nodes.forEach((n) => {
+      const px = n.x;
+      const py = n.y;
 
-      // Radio de alcance BLE transparente
+      // Radio de alcance BLE
       ctx.beginPath();
-      ctx.arc(px, py, 45, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(200, 109, 59, 0.05)';
+      ctx.arc(px, py, 34 + n.pulse * 8, 0, Math.PI * 2);
+      ctx.fillStyle = n.pulse > 0 ? 'rgba(16, 185, 129, 0.12)' : 'rgba(200, 109, 59, 0.06)';
       ctx.fill();
 
       // Círculo del piloto
@@ -137,24 +216,23 @@ function initMeshSimulator() {
       ctx.arc(px, py, 11, 0, Math.PI * 2);
       ctx.fillStyle = n.color;
       ctx.shadowColor = n.color;
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = 12;
       ctx.fill();
       ctx.shadowBlur = 0;
 
-      // Borde
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Etiqueta del rol
-      ctx.font = '600 11px Outfit, sans-serif';
+      // Etiqueta del rol arriba
+      ctx.font = '700 11px Outfit, sans-serif';
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.fillText(n.role, px, py - 16);
+      ctx.fillText(n.role, px, py - 18);
 
-      // Icono
+      // Nombre debajo
       ctx.font = '10px Inter, sans-serif';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
       ctx.fillText(n.id, px, py + 24);
     });
 
@@ -163,23 +241,55 @@ function initMeshSimulator() {
 
   animate();
 
-  // Botón para simular caída SOS en la malla
+  // Botón para simular caída SOS en la malla (4 saltos hasta el Líder)
   const btnSosTest = document.getElementById('btnSimulateSos');
   if (btnSosTest) {
     btnSosTest.addEventListener('click', () => {
-      const tail = nodes[nodes.length - 1];
+      const tail = nodes[0];
       tail.color = '#ef4444';
-      tail.role = '🚨 SOS CAÍDA';
-      // Ráfaga de paquetes hacia el líder
+      tail.role = '🚨 SOS';
+      emitWave(tail, '#ef4444');
+      if (statusEl) statusEl.textContent = '🚨 Alerta SOS en Barredora → saltando malla BLE hacia el Líder...';
+
+      for (let i = 0; i < nodes.length - 1; i++) {
+        setTimeout(() => {
+          emitPacket(nodes[i], nodes[i + 1], '#ef4444', 0.06);
+          if (i === nodes.length - 2) {
+            setTimeout(() => {
+              emitWave(nodes[nodes.length - 1], '#ef4444');
+              if (statusEl) statusEl.textContent = '✅ SOS + Ficha Médica recibidos por Líder (4 saltos · ~60 ms)';
+            }, 250);
+          }
+        }, i * 180);
+      }
+
+      setTimeout(() => {
+        tail.color = tail.baseColor;
+        tail.role = tail.baseRole;
+        if (statusEl) statusEl.textContent = '● 5 Nodos Conectados en Formación (Hop-to-Hop)';
+      }, 4200);
+    });
+  }
+
+  // Botón para simular ráfaga de voz PTT por GATT
+  const btnPttTest = document.getElementById('btnSimulatePtt');
+  if (btnPttTest) {
+    btnPttTest.addEventListener('click', () => {
+      const leader = nodes[nodes.length - 1];
+      leader.role = '🎙️ HABLANDO';
+      emitWave(leader, '#e5b869');
+      if (statusEl) statusEl.textContent = '🎙️ Voz PTT cifrada (Opus/GATT) transmitida por Líder a todo el convoy...';
+
       for (let i = nodes.length - 1; i > 0; i--) {
         setTimeout(() => {
-          emitPacket(nodes[i], nodes[i - 1]);
-        }, (nodes.length - 1 - i) * 150);
+          emitPacket(nodes[i], nodes[i - 1], '#e5b869', 0.055);
+        }, (nodes.length - 1 - i) * 140);
       }
+
       setTimeout(() => {
-        tail.color = '#f59e0b';
-        tail.role = 'BARREDORA';
-      }, 4000);
+        leader.role = leader.baseRole;
+        if (statusEl) statusEl.textContent = '● 5 Nodos Conectados en Formación (Hop-to-Hop)';
+      }, 3200);
     });
   }
 }

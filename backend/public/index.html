@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   
-  <link rel="stylesheet" href="./css/landing.css?v=20261102_2">
+  <link rel="stylesheet" href="./css/landing.css?v=20261128_1">
 </head>
 <body>
 
@@ -325,6 +325,9 @@
               </p>
             </div>
             <div class="sim-controls">
+              <button class="btn btn-glass" id="btnSimulatePtt" style="padding: 8px 16px; font-size: 13px;">
+                🎙️ Simular Voz PTT
+              </button>
               <button class="btn btn-primary" id="btnSimulateSos" style="padding: 8px 16px; font-size: 13px;">
                 🚨 Simular Alerta SOS
               </button>
@@ -336,7 +339,7 @@
           </div>
 
           <div class="sim-status-bar">
-            <span>● 5 Nodos Conectados en Cadena (Hop-to-Hop)</span>
+            <span id="simStatusText">● 5 Nodos Conectados en Formación (Hop-to-Hop)</span>
             <span>⚡ Latencia de salto: ~15ms · Cobertura: 100% Off-Grid</span>
           </div>
         </div>
@@ -529,6 +532,6 @@
     </div>
   </footer>
 
-  <script src="./js/landing.js?v=20261102_1"></script>
+  <script src="./js/landing.js?v=20261128_1"></script>
 </body>
 </html>
