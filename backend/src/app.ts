@@ -161,6 +161,7 @@ export interface BuildAppOptions {
   env?: NodeJS.ProcessEnv;
   rateLimitAuthMaxPerHour?: number;
   rateLimitInviteMaxPerHour?: number;
+  rateLimitSupportReportMaxPerHour?: number;
   fcmService?: FcmService;
 }
 
@@ -479,6 +480,7 @@ export async function buildApp({
   env = process.env,
   rateLimitAuthMaxPerHour = 10,
   rateLimitInviteMaxPerHour = 5,
+  rateLimitSupportReportMaxPerHour = 5,
   fcmService = defaultFcmService
 }: BuildAppOptions): Promise<FastifyInstance> {
   // En producción, exigir AUTH_TOKEN_KEYS_JSON explícito y rechazar arranque con claves por defecto
@@ -547,6 +549,33 @@ export async function buildApp({
     }
     await db.query(
       `INSERT INTO rate_limit_events (scope, ip, user_id) VALUES ('invite', $1, $2)`,
+      [ip, userId]
+    );
+    return false;
+  }
+
+  async function checkAndEnforceSupportReportRateLimit(
+    ip: string,
+    userId: string,
+    reply: FastifyReply
+  ): Promise<boolean> {
+    const res = await db.query(
+      `SELECT COUNT(*)::int AS count
+       FROM rate_limit_events
+       WHERE scope = 'support_report' AND ip = $1 AND user_id = $2 AND created_at > now() - interval '1 hour'`,
+      [ip, userId]
+    );
+    const count = Number(res.rows[0]?.count ?? 0);
+    if (count >= rateLimitSupportReportMaxPerHour) {
+      reply.header('Retry-After', '3600').code(429).send({
+        error: 'TOO_MANY_SUPPORT_REPORT_ATTEMPTS',
+        message: `Demasiados reportes enviados (máximo ${rateLimitSupportReportMaxPerHour} por hora)`,
+        retryAfter: 3600
+      });
+      return true;
+    }
+    await db.query(
+      `INSERT INTO rate_limit_events (scope, ip, user_id) VALUES ('support_report', $1, $2)`,
       [ip, userId]
     );
     return false;
@@ -1331,6 +1360,22 @@ export async function buildApp({
 
   // POST /v1/support/report — Envío de reporte de bug o soporte técnico
   app.post('/v1/support/report', async (req, reply) => {
+    const authHeader = req.headers.authorization;
+    const rawToken =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+    const session = rawToken ? verifySessionToken(rawToken, undefined, 'access') : null;
+    if (!session) {
+      return reply.code(401).send({
+        error: 'UNAUTHORIZED',
+        message: 'Se requiere una sesión válida para enviar un reporte de soporte'
+      });
+    }
+    const uid = session.sub;
+
+    if (await checkAndEnforceSupportReportRateLimit(getClientIp(req), uid, reply)) return;
+
     const parsed = SupportReportSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -1348,18 +1393,6 @@ export async function buildApp({
         });
       }
       screenshotBuf = b;
-    }
-
-    let uid: string | null = null;
-    const authHeader = req.headers.authorization;
-    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.slice(7).trim();
-      const session = verifySessionToken(token, undefined, 'access');
-      if (session) uid = session.sub;
-    }
-    if (!uid && typeof req.headers['x-user-id'] === 'string') {
-      const candidate = req.headers['x-user-id'].trim();
-      if (/^[0-9a-fA-F-]{36}$/.test(candidate)) uid = candidate;
     }
 
     const insertRes = await db.query(

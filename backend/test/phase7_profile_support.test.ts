@@ -47,6 +47,7 @@ describe('Fase 7 — Perfil Enriquecido, Fotos BYTEA, Verificación de Versión 
   let app: FastifyInstance;
   let db: DbExecutor;
   let testUserId: string;
+  let accessToken: string;
 
   const validWebpBuffer = Buffer.from('52494646240000005745425056503820180000003001009d012a0100010002003425a400037000fe00', 'hex');
   const validJpegBuffer = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x60, 0x00, 0x60, 0x00, 0x00, 0xff, 0xd9]);
@@ -71,6 +72,7 @@ describe('Fase 7 — Perfil Enriquecido, Fotos BYTEA, Verificación de Versión 
       });
       const regBody = JSON.parse(reg.body);
       testUserId = regBody.user.id;
+      accessToken = regBody.accessToken;
     } catch (err: any) {
       console.warn('[phase7_profile_support] PostgreSQL test DB offline, test skipped:', err?.message || err);
     }
@@ -212,7 +214,7 @@ describe('Fase 7 — Perfil Enriquecido, Fotos BYTEA, Verificación de Versión 
     const res = await app.inject({
       method: 'POST',
       url: '/v1/support/report',
-      headers: { 'x-user-id': testUserId },
+      headers: { authorization: `Bearer ${accessToken}` },
       payload: {
         subject: 'Fallo al sincronizar mapa offline',
         message: 'Al descargar la cartografía en segundo plano el indicador se detuvo al 85%.'
@@ -229,7 +231,7 @@ describe('Fase 7 — Perfil Enriquecido, Fotos BYTEA, Verificación de Versión 
     const res = await app.inject({
       method: 'POST',
       url: '/v1/support/report',
-      headers: { 'x-user-id': testUserId },
+      headers: { authorization: `Bearer ${accessToken}` },
       payload: {
         subject: 'Error de visualización en cabina',
         message: 'Se adjunta captura con el desfase de píxeles observado.',
