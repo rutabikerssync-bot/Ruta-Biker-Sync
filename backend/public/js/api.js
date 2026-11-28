@@ -124,6 +124,38 @@ window.AdminApi = class AdminApi {
     }, { success: false, reportId, resolution });
   }
 
+  async getAppSupportReports(query = {}) {
+    const qs = new URLSearchParams(query).toString();
+    return await this.fetchWithFallback(`/v1/admin/support/reports/app?${qs}`, { method: 'GET' }, { reports: [], total: 0 });
+  }
+
+  async updateAppSupportReportStatus(reportId, status) {
+    return await this.fetchWithFallback(`/v1/admin/support/reports/app/${reportId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, adminEmail: 'admin@rutabikersync.com' })
+    }, { success: false, reportId, status });
+  }
+
+  async downloadAppSupportReportScreenshot(reportId) {
+    const res = await fetch(`${this.baseUrl}/v1/admin/support/reports/app/${reportId}/screenshot`, {
+      method: 'GET',
+      headers: this.getHeaders()
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 401 ? 'UNAUTHORIZED_ADMIN' : `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/png' ? 'png' : 'webp';
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `reporte-app-${reportId}.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   async getSupportTickets(query = {}) {
     const qs = new URLSearchParams(query).toString();
     return await this.fetchWithFallback(`/v1/admin/support/tickets?${qs}`, { method: 'GET' }, { tickets: [], total: 0 });

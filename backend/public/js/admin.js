@@ -326,9 +326,78 @@ async function loadUsersTable() {
  * 4. Soporte y Moderación Escalada (R13.5)
  */
 async function loadSupportSection() {
+  loadAppSupportReports();
   loadEscalatedReports();
   loadTicketsList();
   loadPromoBannersAdmin();
+}
+
+async function loadAppSupportReports() {
+  const container = document.getElementById('app-support-reports-list');
+  if (!container) return;
+
+  const data = await api.getAppSupportReports();
+  container.innerHTML = '';
+
+  if (!data?.reports || data.reports.length === 0) {
+    container.innerHTML = `<div style="padding: 20px; color: var(--text-subtle); background: var(--bg-card); border-radius: 8px;">No hay reportes enviados desde la app.</div>`;
+    return;
+  }
+
+  const statuses = ['open', 'in_progress', 'resolved', 'closed'];
+
+  data.reports.forEach((r) => {
+    const statusOptions = statuses
+      .map((s) => `<option value="${s}" ${s === r.status ? 'selected' : ''}>${s}</option>`)
+      .join('');
+    const card = document.createElement('div');
+    card.className = 'ticket-item';
+    card.innerHTML = `
+      <div class="ticket-top">
+        <span class="pill pill-mc">REPORTE APP</span>
+        <span class="pill ${r.status === 'resolved' || r.status === 'closed' ? 'pill-active' : 'pill-grace'}">${escapeHtml(r.status)}</span>
+        <span style="font-size:0.75rem; color:var(--text-subtle);">${new Date(r.createdAt).toLocaleString()}</span>
+      </div>
+      <div class="ticket-subject">${escapeHtml(r.subject)}</div>
+      <div style="font-size:0.85rem; color:var(--text-muted); background:var(--bg-main); padding:10px; border-radius:6px; white-space:pre-wrap;">${escapeHtml(r.message)}</div>
+      <div class="ticket-meta">
+        <span><strong>Usuario:</strong> ${escapeHtml(r.userName || r.userEmail || r.userId || 'Anónimo')}</span>
+        <span><strong>ID:</strong> ${escapeHtml(r.id)}</span>
+      </div>
+      <div style="display:flex; gap:8px; margin-top:6px; align-items:center;">
+        ${r.hasScreenshot ? `<button class="btn-secondary btn-download-app-report" data-id="${escapeHtml(r.id)}">📎 Descargar captura</button>` : ''}
+        <label style="font-size:0.8rem; color:var(--text-subtle);">Estado:
+          <select class="app-report-status" data-id="${escapeHtml(r.id)}">${statusOptions}</select>
+        </label>
+      </div>
+    `;
+    container.appendChild(card);
+  });
+
+  container.querySelectorAll('.btn-download-app-report').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      const reportId = e.currentTarget.dataset.id;
+      try {
+        await api.downloadAppSupportReportScreenshot(reportId);
+      } catch (err) {
+        alert(`No se pudo descargar la captura: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+  });
+
+  container.querySelectorAll('.app-report-status').forEach((select) => {
+    select.addEventListener('change', async (e) => {
+      const reportId = e.currentTarget.dataset.id;
+      const status = e.currentTarget.value;
+      const result = await api.updateAppSupportReportStatus(reportId, status);
+      if (result?.success) {
+        loadAppSupportReports();
+      } else {
+        alert('No se pudo actualizar el estado del reporte.');
+        loadAppSupportReports();
+      }
+    });
+  });
 }
 
 async function loadEscalatedReports() {

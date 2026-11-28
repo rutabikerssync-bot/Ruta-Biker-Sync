@@ -96,6 +96,9 @@ import {
   createSupportTicket,
   getSupportTicketDetails,
   addTicketMessage,
+  listAppSupportReports,
+  getAppSupportReportScreenshot,
+  updateAppSupportReportStatus,
   listSosAccessAudit,
   listAdminAuditLogs
 } from './lib/admin.js';
@@ -5894,6 +5897,41 @@ export async function buildApp({
     const success = await resolveEscalatedReport(db, id, body.resolution, body.adminEmail ?? 'admin@rutabikersync.com', body.notes ?? '');
     if (!success) return reply.code(404).send({ error: 'REPORT_NOT_FOUND' });
     return { success: true, reportId: id, resolution: body.resolution };
+  });
+
+  // 17.4b Reportes de bugs enviados desde la app (support_reports)
+  app.get('/v1/admin/support/reports/app', { preHandler: requireAdminAuth }, async (req) => {
+    const q = req.query as { status?: string; limit?: string; offset?: string };
+    const limit = q.limit ? parseInt(q.limit, 10) : 50;
+    const offset = q.offset ? parseInt(q.offset, 10) : 0;
+    return await listAppSupportReports(db, { status: q.status, limit, offset });
+  });
+
+  app.get('/v1/admin/support/reports/app/:id/screenshot', { preHandler: requireAdminAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const screenshot = await getAppSupportReportScreenshot(db, id);
+    if (!screenshot) return reply.code(404).send({ error: 'SCREENSHOT_NOT_FOUND' });
+    reply.header('Cache-Control', 'private, no-store');
+    return reply.type(screenshot.mime).send(screenshot.buffer);
+  });
+
+  app.patch('/v1/admin/support/reports/app/:id/status', { preHandler: requireAdminAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { status?: string; adminEmail?: string };
+    const allowed = ['open', 'in_progress', 'resolved', 'closed'];
+    if (!body.status || !allowed.includes(body.status)) {
+      return reply.code(400).send({ error: 'INVALID_STATUS' });
+    }
+    const success = await updateAppSupportReportStatus(db, id, body.status);
+    if (!success) return reply.code(404).send({ error: 'REPORT_NOT_FOUND' });
+    await logAdminAction(db, {
+      adminEmail: body.adminEmail ?? 'admin@rutabikersync.com',
+      action: 'APP_SUPPORT_REPORT_STATUS_CHANGED',
+      targetType: 'support_report',
+      targetId: id,
+      details: { status: body.status }
+    });
+    return { success: true, reportId: id, status: body.status };
   });
 
   // 17.5 Tickets de Soporte

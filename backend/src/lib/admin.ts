@@ -104,6 +104,18 @@ export interface SupportTicketItem {
   messagesCount: number;
 }
 
+export interface AppSupportReportItem {
+  id: string;
+  userId: string | null;
+  userName: string | null;
+  userEmail: string | null;
+  subject: string;
+  message: string;
+  status: string;
+  hasScreenshot: boolean;
+  createdAt: string;
+}
+
 
 /**
  * Valida si la solicitud contiene la clave de administrador autorizada
@@ -851,6 +863,112 @@ export async function getSupportTicketDetails(db: DbExecutor, ticketId: string) 
     ticket: tRes.rows[0],
     messages: msgsRes.rows
   };
+}
+
+function byteaToBuffer(raw: unknown): Buffer | null {
+  if (!raw) return null;
+  if (Buffer.isBuffer(raw)) return raw;
+  if (raw instanceof Uint8Array) return Buffer.from(raw);
+  if (typeof raw !== 'string') return null;
+  const clean = raw.startsWith('\\x') ? raw.slice(2) : raw;
+  if (!/^[0-9a-fA-F]+$/.test(clean)) return null;
+  return Buffer.from(clean, 'hex');
+}
+
+/**
+ * Lista los reportes enviados desde la app (support_reports) para el backoffice.
+ */
+export async function listAppSupportReports(
+  db: DbExecutor,
+  options: { status?: string; limit?: number; offset?: number }
+): Promise<{ reports: AppSupportReportItem[]; total: number }> {
+  const limit = options.limit ?? 50;
+  const offset = options.offset ?? 0;
+
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (options.status) {
+    conditions.push(`sr.status = $${params.length + 1}`);
+    params.push(options.status);
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const countRes = await db.query(`SELECT COUNT(*) AS total FROM support_reports sr ${whereClause}`, params);
+  const total = parseInt(countRes.rows[0]?.total ?? '0', 10);
+
+  const reportsRes = await db.query(
+    `SELECT
+       sr.id,
+       sr.user_id,
+       sr.subject,
+       sr.message,
+       sr.status,
+       sr.created_at,
+       (sr.screenshot_blob IS NOT NULL) AS has_screenshot,
+       u.display_name AS user_name,
+       u.email AS user_email
+     FROM support_reports sr
+     LEFT JOIN users u ON sr.user_id = u.id
+     ${whereClause}
+     ORDER BY sr.created_at DESC
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, limit, offset]
+  );
+
+  const reports: AppSupportReportItem[] = reportsRes.rows.map((r) => ({
+    id: r.id,
+    userId: r.user_id ?? null,
+    userName: r.user_name ?? null,
+    userEmail: r.user_email ?? null,
+    subject: r.subject,
+    message: r.message,
+    status: r.status,
+    hasScreenshot: Boolean(r.has_screenshot),
+    createdAt: r.created_at
+  }));
+
+  return { reports, total };
+}
+
+/**
+ * Obtiene la captura adjunta a un reporte enviado desde la app.
+ */
+export async function getAppSupportReportScreenshot(
+  db: DbExecutor,
+  reportId: string
+): Promise<{ buffer: Buffer; mime: string } | null> {
+  const res = await db.query(
+    `SELECT screenshot_blob FROM support_reports WHERE id = $1 AND screenshot_blob IS NOT NULL`,
+    [reportId]
+  );
+  if (res.rows.length === 0) return null;
+  const buffer = byteaToBuffer(res.rows[0].screenshot_blob);
+  if (!buffer) return null;
+
+  let mime = 'application/octet-stream';
+  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+    mime = 'image/webp';
+  } else if (buffer[0] === 0xff && buffer[1] === 0xd8) {
+    mime = 'image/jpeg';
+  } else if (buffer.subarray(1, 4).toString('ascii') === 'PNG') {
+    mime = 'image/png';
+  }
+  return { buffer, mime };
+}
+
+/**
+ * Actualiza el estado de un reporte enviado desde la app.
+ */
+export async function updateAppSupportReportStatus(
+  db: DbExecutor,
+  reportId: string,
+  status: string
+): Promise<boolean> {
+  const res = await db.query(
+    `UPDATE support_reports SET status = $1 WHERE id = $2`,
+    [status, reportId]
+  );
+  return (res.rowCount ?? 0) > 0;
 }
 
 /**
