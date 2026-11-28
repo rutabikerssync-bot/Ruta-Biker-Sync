@@ -81,4 +81,21 @@ describe('recursos legales públicos de Fase 4', () => {
     expect(storeListingLine).not.toContain('- [x]');
     expect(checklist).toContain('docs/audit/play_console_checklist_20261127.md');
   });
+
+  it('configura robots.txt, sitemap.xml y meta robots para indexar la landing y excluir /admin y /v1', () => {
+    const robots = readPage('robots.txt');
+    const sitemap = readPage('sitemap.xml');
+    const index = readPage('index.html');
+    const admin = readPage('admin.html');
+
+    expect(robots).toContain('User-agent: *');
+    expect(robots).toContain('Allow: /');
+    expect(robots).toContain('Disallow: /admin');
+    expect(robots).toContain('Disallow: /v1/');
+    expect(robots).toContain('Sitemap: https://ruta-biker-sync.onrender.com/sitemap.xml');
+    expect(sitemap).toContain('<loc>https://ruta-biker-sync.onrender.com/</loc>');
+    expect(index).toContain('<meta name="robots" content="index, follow');
+    expect(index).toContain('<link rel="canonical" href="https://ruta-biker-sync.onrender.com/">');
+    expect(admin).toContain('<meta name="robots" content="noindex, nofollow">');
+  });
 });
