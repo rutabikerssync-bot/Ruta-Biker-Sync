@@ -207,6 +207,30 @@
   color: var(--emerald-mesh);
 }
 
+.ride-consent {
+  align-items: flex-start;
+  color: var(--text-muted);
+  display: flex !important;
+  flex-direction: row !important;
+  font-size: 0.85rem;
+  gap: 10px;
+  line-height: 1.45;
+  margin: 4px 0 6px;
+}
+
+.ride-consent input[type="checkbox"] {
+  accent-color: var(--emerald-mesh);
+  flex-shrink: 0;
+  height: 18px;
+  margin-top: 2px;
+  width: 18px;
+}
+
+.ride-consent a {
+  color: var(--copper-light);
+  text-decoration: underline;
+}
+
 .ride-dot {
   border-radius: 50%;
   display: inline-block;

@@ -300,7 +300,10 @@ const UpdateClubRouteSchema = z
 const PublicRideJoinSchema = z.object({
   riderName: z.string().min(3).max(120),
   bikeModel: z.string().max(120).nullable().optional(),
-  contactChannel: z.string().min(3).max(500)
+  contactChannel: z.string().min(3).max(500),
+  acceptTerms: z.literal(true, {
+    message: 'Debes aceptar la Política de Privacidad y los Términos de Convivencia.'
+  })
 });
 
 const RsvpBodySchema = z.object({
@@ -623,7 +626,21 @@ export async function buildApp({
   }
 
   await app.register(helmet, {
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://unpkg.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com', 'https://tiles.openfreemap.org'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://tiles.openfreemap.org'],
+        connectSrc: ["'self'", 'https://unpkg.com', 'https://tiles.openfreemap.org'],
+        workerSrc: ["'self'", 'blob:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'self'"]
+      }
+    },
     crossOriginEmbedderPolicy: false,
     crossOriginOpenerPolicy: false,
     crossOriginResourcePolicy: false
@@ -5994,14 +6011,36 @@ export async function buildApp({
   // ---------------------------------------------------------------------------
   // 17. Módulo de Administración, Soporte y Analítica (Backoffice / Helpdesk / KPIs)
   // ---------------------------------------------------------------------------
+  const ADMIN_AUTH_MAX_FAILURES = 5;
+  const ADMIN_AUTH_WINDOW_MS = 15 * 60 * 1000;
+  const adminFailedAttemptsByIp = new Map<string, { count: number; resetAt: number }>();
+
   const requireAdminAuth = async (req: FastifyRequest, reply: FastifyReply) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const record = adminFailedAttemptsByIp.get(ip);
+    if (record && now < record.resetAt && record.count >= ADMIN_AUTH_MAX_FAILURES) {
+      reply.code(429).send({
+        error: 'ADMIN_RATE_LIMITED',
+        message: 'Demasiados intentos fallidos de acceso administrativo. Intenta de nuevo en 15 minutos.'
+      });
+      return;
+    }
+
     const key =
       (req.headers['x-admin-key'] as string | undefined) ??
       (req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].slice(7) : undefined);
     if (!verifyAdminAccess(key, env.ADMIN_API_KEY)) {
+      const next =
+        !record || now >= record.resetAt
+          ? { count: 1, resetAt: now + ADMIN_AUTH_WINDOW_MS }
+          : { count: record.count + 1, resetAt: record.resetAt };
+      adminFailedAttemptsByIp.set(ip, next);
       reply.code(401).send({ error: 'UNAUTHORIZED_ADMIN', message: 'Clave de administración inválida o no proporcionada' });
       return;
     }
+
+    adminFailedAttemptsByIp.delete(ip);
   };
 
   // 17.0 Logs de desarrollo (Bloque D): nunca en producción y sólo con opt-in

@@ -125,7 +125,8 @@ function initJoinForm() {
         body: JSON.stringify({
           riderName: form.riderName.value.trim(),
           bikeModel: form.bikeModel.value.trim() || null,
-          contactChannel: form.contactChannel.value.trim()
+          contactChannel: form.contactChannel.value.trim(),
+          acceptTerms: Boolean(form.acceptTerms?.checked)
         })
       });
       const result = await response.json().catch(() => ({}));

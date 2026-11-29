@@ -210,13 +210,24 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
   });
 
   it('un biker externo envía solicitud en pending y el capitán la aprueba', async () => {
+    const missingConsent = await app.inject({
+      method: 'POST',
+      url: `/rodadas/${publicSlug}/join`,
+      payload: {
+        riderName: 'Sin Consentimiento',
+        contactChannel: '@sinconsent'
+      }
+    });
+    expect(missingConsent.statusCode).toBe(400);
+
     const res = await app.inject({
       method: 'POST',
       url: `/rodadas/${publicSlug}/join`,
       payload: {
         riderName: 'Nuevo Biker',
         bikeModel: 'Yamaha MT-09',
-        contactChannel: '@nuevobiker'
+        contactChannel: '@nuevobiker',
+        acceptTerms: true
       }
     });
     expect(res.statusCode).toBe(201);
@@ -236,7 +247,7 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
     const duplicate = await app.inject({
       method: 'POST',
       url: `/rodadas/${publicSlug}/join`,
-      payload: { riderName: 'Otro Biker', contactChannel: '@nuevobiker' }
+      payload: { riderName: 'Otro Biker', contactChannel: '@nuevobiker', acceptTerms: true }
     });
     expect(duplicate.statusCode).toBe(200);
     expect(duplicate.json().status).toBe('pending');
@@ -318,5 +329,28 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
     const coJson = coRes.json();
     expect(coJson.selectedCountry).toBe('CO');
     expect(coJson.rides.some((r: any) => r.slug === publicSlug)).toBe(false);
+  });
+
+  it('aplica CSP estricta en web y bloquea fuerza bruta en /v1/admin', async () => {
+    const board = await app.inject({ method: 'GET', url: '/rodadas' });
+    expect(board.statusCode).toBe(200);
+    expect(board.headers['content-security-policy']).toContain("object-src 'none'");
+    expect(board.headers['content-security-policy']).toContain('tiles.openfreemap.org');
+
+    for (let i = 0; i < 5; i++) {
+      const fail = await app.inject({
+        method: 'GET',
+        url: '/v1/admin/analytics/overview',
+        headers: { 'x-admin-key': 'clave-incorrecta' }
+      });
+      expect(fail.statusCode).toBe(401);
+    }
+    const blocked = await app.inject({
+      method: 'GET',
+      url: '/v1/admin/analytics/overview',
+      headers: { 'x-admin-key': 'clave-incorrecta' }
+    });
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.json().error).toBe('ADMIN_RATE_LIMITED');
   });
 });

@@ -31,7 +31,7 @@ function page({ title, description, canonical, body, scripts = '' }: PageOptions
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/landing.css?v=20261129_3">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="/css/rodadas.css?v=20261129_2">
+  <link rel="stylesheet" href="/css/rodadas.css?v=20261129_3">
 </head>
 <body class="rodadas-page">
   <header class="site-header">
@@ -254,6 +254,10 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
         <label>Canal de contacto para el capitán
           <input name="contactChannel" required minlength="3" maxlength="500" placeholder="Enlace o usuario de redes sociales">
         </label>
+        <label class="ride-consent">
+          <input type="checkbox" name="acceptTerms" required>
+          <span>Acepto la <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Política de Privacidad</a> y los <a href="/terms.html" target="_blank" rel="noopener noreferrer">Términos de Convivencia</a>, y autorizo compartir mi alias, moto y canal de contacto con el capitán organizador.</span>
+        </label>
         <button type="submit" class="btn btn-primary">Quiero unirme a esta rodada</button>
         <p id="joinStatus" role="status" aria-live="polite"></p>
       </form>
@@ -266,6 +270,6 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
     canonical,
     body,
     scripts: `<script type="application/json" id="rideData">${jsonForScript(ride)}</script>
-<script type="module" src="/js/rodada.js?v=20261129_4"></script>`
+<script type="module" src="/js/rodada.js?v=20261129_5"></script>`
   });
 }
