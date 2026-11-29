@@ -64,4 +64,14 @@ describe('Registro de migraciones de arranque', () => {
     expect(sql).toContain(migrationSql('0031_public_rides_country.sql'));
     expect(sql).toContain('idx_public_ride_listings_country');
   });
+
+  it('registra 0032 con los indices de optimizacion', () => {
+    const sql = readInitMigrationSql();
+    const marker = migrationSql('0032_query_indexes.sql');
+    expect(sql).toContain(marker);
+    expect(sql.indexOf(marker)).toBeGreaterThan(sql.indexOf(migrationSql('0031_public_rides_country.sql')));
+    expect(sql).toContain('idx_users_email_text_trgm');
+    expect(sql).toContain('idx_prl_country_board_expr');
+    expect(sql).toContain('idx_subscriptions_revocations');
+  });
 });
