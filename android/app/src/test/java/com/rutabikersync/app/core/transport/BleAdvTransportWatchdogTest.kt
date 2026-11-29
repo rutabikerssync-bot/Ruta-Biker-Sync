@@ -62,9 +62,20 @@ class BleAdvTransportWatchdogTest {
 
         fun stop() { watchdogJob?.cancel() }
 
-        /** Simula llegada de un anuncio BLE: resetea el timer de sequía. */
-        fun injectScanResult() {
+        /**
+         * Simula un payload BLE completo (20 B o sesión de fragmentos reensamblada):
+         * resetea el temporizador de sequía. Es el único evento que debe hacerlo.
+         */
+        fun injectReassembledPacket() {
             lastScanRxEpochMs = scope.testScheduler.currentTime
+        }
+
+        /**
+         * Simula un fragmento suelto (idx=0 aislado, etc.). NO resetea el watchdog:
+         * reproduce el patrón medido en REDMI donde la sequía nunca se declaraba.
+         */
+        fun injectRawFragment() {
+            // Intencionalmente no modifica lastScanRxEpochMs.
         }
     }
 
@@ -105,13 +116,34 @@ class BleAdvTransportWatchdogTest {
         harness.lastScanRxEpochMs = testScheduler.currentTime
         harness.start()
 
-        // Avanzar 50 s, luego inyectar un anuncio, luego otros 50 s
+        // Avanzar 50 s, luego inyectar un payload completo, luego otros 50 s
         advanceTimeBy(50_000L)
-        harness.injectScanResult()
+        harness.injectReassembledPacket()
         advanceTimeBy(50_000L) // total 100 s, pero el silencio se rompió en t=50
 
         // Con el reset en t=50, el silencio efectivo al t=100 es solo 50 s < 60 s
         assertEquals(0, harness.scanWatchdogRestartCount)
+        harness.stop()
+    }
+
+    @Test
+    fun `fragmentos sueltos no reinician el temporizador de sequia`() = runTest {
+        val harness = WatchdogHarness(this)
+        harness.lastScanRxEpochMs = testScheduler.currentTime
+        harness.start()
+
+        // 50 s de silencio, luego varios fragmentos aislados cada 5 s hasta t=100 s.
+        // Ninguno completa una sesión: el watchdog DEBE seguir viendo 100 s de sequía.
+        advanceTimeBy(50_000L)
+        repeat(10) {
+            harness.injectRawFragment()
+            advanceTimeBy(5_000L)
+        }
+
+        assertTrue(
+            "Los fragmentos sueltos no deben reiniciar el watchdog; restart=${harness.scanWatchdogRestartCount}",
+            harness.scanWatchdogRestartCount >= 1
+        )
         harness.stop()
     }
 

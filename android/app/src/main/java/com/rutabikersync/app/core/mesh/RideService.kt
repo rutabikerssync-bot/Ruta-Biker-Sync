@@ -119,6 +119,14 @@ data class RideSessionState(
     val f3ScanStartsCount: Int = 0,
     val f3ScanFailuresCount: Int = 0,
     val f3LastScanFailure: String? = null,
+    val f3ScanWatchdogRestarts: Int = 0,
+    val f3FragmentCrcFailures: Long = 0L,
+    val f3FragmentSessionMismatches: Long = 0L,
+    val f3FragmentExpiredSessions: Long = 0L,
+    val f3VoicePacketsEmitted: Int = 0,
+    val f3VoicePacketsReceived: Int = 0,
+    val f3VoicePacketsDroppedBackpressure: Int = 0,
+    val f3VoicePlr: Float = 0f,
     val f3LogicalHeartbeatsEmitted: Int = 0,
     val connectedBluetoothDevicesCount: Int = 0,
     val hasOtherConnectedBluetoothDevices: Boolean = false,
@@ -153,6 +161,29 @@ data class RideSessionState(
         stopConfirmationRemainingMs = 0L
     )
 )
+
+/**
+ * Completa los contadores de campo (watchdog, reensamblado y voz) sin tocar el wire BLE.
+ * Se aplica tanto al estado inicial como a cada refresco de telemetría para que el
+ * diagnóstico en campo pueda distinguir "no llega radio" de "llega pero no reensambla".
+ */
+private fun RideSessionState.withFieldDiagnostics(
+    bleAdv: BleAdvTransport?,
+    relay: MeshRelayEngine?
+): RideSessionState {
+    val reassembly = bleAdv?.fragmentReassemblyStats()
+    val voice = relay?.metrics?.value
+    return copy(
+        f3ScanWatchdogRestarts = bleAdv?.scanWatchdogRestartCount?.get() ?: 0,
+        f3FragmentCrcFailures = reassembly?.crcFailures?.get() ?: 0L,
+        f3FragmentSessionMismatches = reassembly?.sessionMismatches?.get() ?: 0L,
+        f3FragmentExpiredSessions = reassembly?.expiredSessions?.get() ?: 0L,
+        f3VoicePacketsEmitted = voice?.voicePacketsEmitted ?: 0,
+        f3VoicePacketsReceived = voice?.voicePacketsReceived ?: 0,
+        f3VoicePacketsDroppedBackpressure = voice?.voicePacketsDroppedBackpressure ?: 0,
+        f3VoicePlr = PttAudioEngineHolder.calculateVoicePlr()
+    )
+}
 
 /**
  * Controlador desacoplado de Android Framework para que el ciclo de vida completo de `RideService`
@@ -547,7 +578,13 @@ class RideSessionController(
                 }
                 voiceTransportObserveJob = scope.launch {
                     gatt.incomingPackets?.collect { incoming ->
-                        engine.processIncomingPacket(incoming.bytes, nowMs = incoming.timestampEpochMs)
+                        // Igual que MeshRelayEngine: medir desde que el motor PROCESA la trama.
+                        // El SharedFlow puede entregar paquetes atrasados y eso envenenaba
+                        // deduplicación y métricas de voz.
+                        engine.processIncomingPacket(
+                            incoming.bytes,
+                            nowMs = System.currentTimeMillis()
+                        )
                     }
                 }
                 gatt.start()
@@ -639,7 +676,7 @@ class RideSessionController(
             txRxRole = txRxRole,
             unfilteredScanDiagnostic = unfilteredScanDiagnostic,
             notification = initialSnapshot
-        )
+        ).withFieldDiagnostics(bleAdv, engine)
         runCatching {
             Log.i(
                 "RideService",
@@ -1127,7 +1164,7 @@ class RideSessionController(
             connectedBluetoothAudio = btSnapshot?.isAudioDeviceConnected ?: current.connectedBluetoothAudio,
             connectedBluetoothDeviceNames = btSnapshot?.deviceNames ?: current.connectedBluetoothDeviceNames,
             notification = snapshot
-        )
+        ).withFieldDiagnostics(bleAdv, relayEngine)
         onNotificationUpdated?.invoke(snapshot)
     }
 

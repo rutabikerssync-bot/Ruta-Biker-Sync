@@ -254,13 +254,20 @@ class BleAdvTransport(
     private val sendMutex = Mutex()
     private val fragmentSessionCounter = AtomicInteger(0)
     private val fragmentReassembler = BleFragmentationCodec.Reassembler()
+    private var lastLoggedFragmentCrcFailures: Long = 0L
     private var activeAdvertisingSet: AdvertisingSet? = null
     private var activeAdvertisingSetCallback: AdvertisingSetCallback? = null
     private var activeAdvertisingSetMode: String? = null
     private var currentAdvertisingPriority: Transport.Priority? = null
 
     // --- Watchdog del ScanCallback ---
-    /** Epoch ms del último anuncio recibido por onScanResult. 0 = nunca ha recibido. */
+    /**
+     * Epoch ms del último paquete **reensamblado con éxito**. 0 = nunca ha recibido.
+     *
+     * No se actualiza con fragmentos sueltos: en la evidencia de campo (REDMI, 2026-11-24)
+     * un único `idx=0` aislado reiniciaba la sequía de 60 s y el watchdog nunca disparaba,
+     * aunque ninguna sesión llegara a completarse (1,9 fragmentos/sesión, 13/369 reensamblados).
+     */
     @Volatile internal var lastScanRxEpochMs: Long = 0L
     /** Número de veces que el watchdog reinició el scan por sequía. */
     val scanWatchdogRestartCount = AtomicInteger(0)
@@ -323,6 +330,9 @@ class BleAdvTransport(
         } else {
             "ADVERTISE_MODE_BALANCED (~250ms) / SOS: ADVERTISE_MODE_LOW_LATENCY (~100ms)"
         }
+
+    /** Contadores de descarte del reensamblado, expuestos al informe de campo sin tocar el wire. */
+    fun fragmentReassemblyStats(): BleFragmentationCodec.ReassemblyStats = fragmentReassembler.stats
 
     fun currentTxPowerDescription(mode: String = effectiveMode): String =
         if (mode == "EXTENDED_1M" || mode == "EXTENDED_CODED_PHY") {
@@ -408,9 +418,9 @@ class BleAdvTransport(
     /**
      * Watchdog de sequía del ScanCallback.
      *
-     * Se ejecuta cada [SCAN_WATCHDOG_CHECK_INTERVAL_MS] y, si detecta que no ha llegado
-     * ningún anuncio en los últimos [SCAN_WATCHDOG_SILENCE_MS], reinicia el scan con
-     * `stopScan`+`startScan`. Mitiga el throttling del stack BT vendor (MIUI/HyperOS)
+     * Se ejecuta cada [SCAN_WATCHDOG_CHECK_INTERVAL_MS] y, si detecta que no se ha
+     * reensamblado ningún paquete en los últimos [SCAN_WATCHDOG_SILENCE_MS], reinicia el scan
+     * con `stopScan`+`startScan`. Mitiga el throttling del stack BT vendor (MIUI/HyperOS)
      * que silencia el ScanCallback sin reportar `SCAN_FAILED_SCANNING_TOO_FREQUENTLY`.
      *
      * Se loguea con nivel `W` para que sea capturable en campo con el filtro habitual
@@ -916,16 +926,32 @@ class BleAdvTransport(
         )
     }
 
+    /** Log de observabilidad cada 10 descarte por CRC; no altera el reensamblado. */
+    private fun logFragmentReassemblyDiag() {
+        val failures = fragmentReassembler.stats.crcFailures.get()
+        if (failures >= 10 && failures - lastLoggedFragmentCrcFailures >= 10) {
+            lastLoggedFragmentCrcFailures = failures
+            Log.w(
+                TAG,
+                "FragmentReassemble CRC_FAILURES=$failures " +
+                    "sessionMismatch=${fragmentReassembler.stats.sessionMismatches.get()} " +
+                    "expired=${fragmentReassembler.stats.expiredSessions.get()}"
+            )
+        }
+    }
+
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult?) {
             val sr = result?.scanRecord
             val raw = sr?.getManufacturerSpecificData(0x5242) ?: return
             val rssi = result.rssi
-            // Registrar timestamp para el watchdog: cualquier anuncio con nuestro manufacturer ID
-            // reinicia el contador de sequía, evitando un restart innecesario.
-            lastScanRxEpochMs = System.currentTimeMillis()
             logFragmentRxDiag(raw, rssi)
-            val bytes = fragmentReassembler.feed(raw) ?: return
+            val bytes = fragmentReassembler.feed(raw)
+            logFragmentReassemblyDiag()
+            if (bytes == null) return
+            // Solo un payload completo mata la sequía. Un fragmento suelto NO debe
+            // reiniciar el watchdog: es exactamente el patrón que dejó a REDMI sin RX.
+            lastScanRxEpochMs = System.currentTimeMillis()
             if (bytes !== raw) {
                 Log.i(TAG, "FragmentReassembled bytes=${bytes.size} rssi=$rssi")
             }
@@ -953,7 +979,10 @@ class BleAdvTransport(
         override fun onBatchScanResults(results: MutableList<ScanResult>?) {
             results?.forEach { res ->
                 val raw = res.scanRecord?.getManufacturerSpecificData(0x5242) ?: return@forEach
-                val bytes = fragmentReassembler.feed(raw) ?: return@forEach
+                val bytes = fragmentReassembler.feed(raw)
+                logFragmentReassemblyDiag()
+                if (bytes == null) return@forEach
+                lastScanRxEpochMs = System.currentTimeMillis()
                 val rssi = res.rssi
                 val rawAddr = runCatching { res.device?.address }.getOrNull()
                 // Igual que en onScanResult: MAC siempre, identidad nunca desde el cifrado.

@@ -1,6 +1,7 @@
 package com.rutabikersync.app.core.transport
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Fragmentación transparente de payloads BLE para advertising legacy (máx. 29 bytes de
@@ -38,6 +39,24 @@ object BleFragmentationCodec {
         val crc16: Int,
         val data: ByteArray
     )
+
+    /**
+     * Contadores de descarte del reensamblador. Antes no eran medibles: en la Prueba C
+     * (`analisis_prueba_c.txt:93`) el informe decía "CRC no medible porque
+     * `BleFragmentationCodec` no loguea descartes por CRC". Solo observabilidad; no cambia
+     * el formato de wire ni la decisión de descarte.
+     */
+    data class ReassemblyStats(
+        val crcFailures: AtomicLong = AtomicLong(0),
+        val sessionMismatches: AtomicLong = AtomicLong(0),
+        val expiredSessions: AtomicLong = AtomicLong(0)
+    ) {
+        fun reset() {
+            crcFailures.set(0)
+            sessionMismatches.set(0)
+            expiredSessions.set(0)
+        }
+    }
 
     /** Construye los frames listos para `addManufacturerData(0x5242, frame)`. */
     fun fragment(payload: ByteArray, sessionId: Int): List<ByteArray> {
@@ -91,17 +110,21 @@ object BleFragmentationCodec {
 
         private val sessions = ConcurrentHashMap<Int, Session>()
 
+        val stats = ReassemblyStats()
+
         fun feed(bytes: ByteArray, nowMs: Long = System.currentTimeMillis()): ByteArray? {
             val fragment = parse(bytes) ?: return bytes
             val expired = sessions.entries.filter { nowMs - it.value.lastUpdatedMs > SESSION_TIMEOUT_MS }
                 .map { it.key }
             expired.forEach { sessions.remove(it) }
+            stats.expiredSessions.addAndGet(expired.size.toLong())
 
             val session = sessions.computeIfAbsent(fragment.sessionId) {
                 Session(fragment.totalChunks, fragment.crc16)
             }
             session.lastUpdatedMs = nowMs
             if (fragment.totalChunks != session.total || fragment.crc16 != session.crc16) {
+                stats.sessionMismatches.incrementAndGet()
                 sessions.remove(fragment.sessionId)
                 return null
             }
@@ -117,7 +140,11 @@ object BleFragmentationCodec {
             }
             val result = payload.copyOf(offset)
             sessions.remove(fragment.sessionId)
-            return if (crc16(result) == session.crc16) result else null
+            if (crc16(result) != session.crc16) {
+                stats.crcFailures.incrementAndGet()
+                return null
+            }
+            return result
         }
 
         fun clear() = sessions.clear()

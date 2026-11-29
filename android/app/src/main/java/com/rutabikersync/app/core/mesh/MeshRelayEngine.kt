@@ -284,7 +284,10 @@ class MeshRelayEngine(
         val peerReports: List<PeerDeliveryReport> = emptyList(),
         val distinctAdvAddressesPerPeer: Map<Int, Int> = emptyMap(),
         val sensitiveTagRejected: Int = 0,
-        val sensitiveReplayRejected: Int = 0
+        val sensitiveReplayRejected: Int = 0,
+        val voicePacketsEmitted: Int = 0,
+        val voicePacketsReceived: Int = 0,
+        val voicePacketsDroppedBackpressure: Int = 0
     )
 
     private data class QueuedRelay(
@@ -1218,11 +1221,14 @@ class MeshRelayEngine(
                             unwrapped = unwrapped
                         )
                     } else {
-                        // Hito 7.0.2: texto/SOS/médico no son heartbeats de 20 B.
-                        // processIncomingPacket descifra y dispara onTextMessageReceived.
+                        // Voz PTT, texto, SOS y médico no son heartbeats de 20 B.
+                        // Usar la hora de PROCESAMIENTO (no pkt.timestampEpochMs) por la
+                        // misma razón de la rama de 20 B: la cola del SharedFlow puede
+                        // entregar tramas minutos después y el ringing de dedup/PLC
+                        // debe medirse desde que el motor las ve.
                         processIncomingPacket(
                             rawBytes = wire,
-                            nowMs = pkt.timestampEpochMs
+                            nowMs = receivedAtEpochMs
                         )
                     }
                 }
@@ -2245,7 +2251,10 @@ class MeshRelayEngine(
             peerReports = peerReports,
             distinctAdvAddressesPerPeer = distinctAddressesMap,
             sensitiveTagRejected = sensitiveTagRejected,
-            sensitiveReplayRejected = sensitiveReplayRejected
+            sensitiveReplayRejected = sensitiveReplayRejected,
+            voicePacketsEmitted = voicePacketsEmitted.get(),
+            voicePacketsReceived = voicePacketsReceived.get(),
+            voicePacketsDroppedBackpressure = voicePacketsDroppedBackpressure.get()
         )
     }
 }

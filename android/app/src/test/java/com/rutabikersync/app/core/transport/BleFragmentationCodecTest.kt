@@ -50,6 +50,24 @@ class BleFragmentationCodecTest {
         val rx = BleFragmentationCodec.Reassembler()
         frames.dropLast(1).forEach { assertNull(rx.feed(it)) }
         assertNull("CRC corrupto debe descartarse", rx.feed(frames.last()))
+        assertEquals(
+            "El descarte por CRC debe quedar medible en campo",
+            1L,
+            rx.stats.crcFailures.get()
+        )
+    }
+
+    @Test
+    fun `sesiones incompletas expiradas quedan medibles`() {
+        val payload = ByteArray(40) { it.toByte() }
+        val frames = BleFragmentationCodec.fragment(payload, 9)
+        val rx = BleFragmentationCodec.Reassembler()
+        val t0 = 1_000_000L
+        assertNull(rx.feed(frames[0], nowMs = t0))
+        assertNull(
+            rx.feed(frames[1], nowMs = t0 + BleFragmentationCodec.SESSION_TIMEOUT_MS + 1L)
+        )
+        assertEquals(1L, rx.stats.expiredSessions.get())
     }
 
     @Test
