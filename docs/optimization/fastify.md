@@ -118,3 +118,13 @@ Resultado: 3 tests en 447 ms. `backend/src/app.ts` no se modificó en esta tarea
 4. Un `DbExecutor` con `connect()` tipado llega a la ruta RLS y responde `404 ROUTE_NOT_FOUND` con el fake client.
 
 Además, `npm run typecheck` pasa sin errores. Resultado: 4 tests en 145 ms.
+
+## 10. Verificación final
+
+| Comando | Resultado |
+|---|---|
+| `PG_TEST_URL=…/rbs_test npm test` | **39 archivos, 235 tests en verde**; duración 89,4 s (incluye los 36,4 s de los timeouts) |
+| `npm run typecheck` | Sin errores |
+| `git show --stat` | Ejecutado en los 3 commits atómicos; sin `amend` ni `push` |
+
+No se modificaron P3 (batches N+1) ni P4 (`LIMIT`/cursor), que quedan para la fase posterior. GATT, cifrado, `HeartbeatFrame`, voz y lógica de liderazgo (`group_leaders`, `canPublishClubRoute`) permanecen intactos.
