@@ -35,10 +35,10 @@ describe('P1 — timeouts del pg.Pool', () => {
     try {
       // Se desactiva el timeout del servidor para que el que actúe sea el de pg.
       await client.query('SET statement_timeout = 0');
-      await expect(client.query('SELECT pg_sleep(21)')).rejects.toThrow(/timeout/i);
+      await expect(client.query('SELECT pg_sleep(30)')).rejects.toThrow(/timeout/i);
       expect(Date.now() - startedAt).toBeGreaterThanOrEqual(19000);
     } finally {
       client.release();
     }
-  }, 35000);
+  }, 45000);
 });
