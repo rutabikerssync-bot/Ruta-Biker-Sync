@@ -1,9 +1,8 @@
 import 'dotenv/config';
-import { createPgPool, runMigrations, type DbExecutor } from './db/pool.js';
+import { pool, runMigrations, type DbExecutor } from './db/pool.js';
 import { buildApp } from './app.js';
 import { startRgpdPurgeCron } from './jobs/rgpdPurgeJob.js';
 
-const pool = createPgPool();
 try {
   await pool.query('SELECT 1');
   await runMigrations(pool);

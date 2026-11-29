@@ -11,15 +11,15 @@ Fecha: 2026-11-29. Diagnóstico inicial sobre `backend/src`, `backend/scripts` y
 | `pool.ts:64-80` | `max: 50`, `min: 5`, `idleTimeoutMillis: 30000`, `connectionTimeoutMillis: 5000`, `statement_timeout: 15000`, `query_timeout: 20000` |
 | `pool.ts:84-88` | `pool.on('error', …)` para clientes idle |
 | `pool.ts:96` | `export const pool = createPgPool()` — singleton creado al importar |
-| `backend/src/index.ts:6` | **Segunda instancia**: `const pool = createPgPool()` |
-| `index.ts:15-20` | Se inyecta al app con `buildApp({ db: pool, logger: false })` |
+| `backend/src/index.ts:2,6` | Tras P2: importa el singleton `pool` de `db/pool.js`; ya no llama a `createPgPool()` |
+| `index.ts:14-19` | Se inyecta al app con `buildApp({ db: pool, logger: false })` |
 | `app.ts:520-534` | `buildApp({ db, … })` mantiene `db` en closure; todas las rutas usan `await db.query(...)` |
 | `app.ts:2023-2028` | `getRlsPool()` hace cast a `Pool` para recuperar `.connect()` y pasar RLS |
 | `withUserDb.ts:16-19` | `pool.connect()` + `set_config('app.user_id', uid, true)` + `release()` |
 
 ### Observaciones
 
-1. **Dos pools reales en Runtime**: el singleton de `pool.ts:96` y el de `index.ts:6`. `max=50` cada uno → hasta 100 conexiones, igual que `max_connections=100` del servidor. `lib/groups/tier.ts:23,87` usa el singleton por defecto en vez del `db` inyectado, por lo que **los tests que inyectan un fake `db` no interceptan ese módulo**.
+1. **Dos pools reales en Runtime (diagnóstico inicial; P2 aplicado)**: el singleton de `pool.ts` y el de `index.ts`. `max=50` cada uno → hasta 100 conexiones, igual que `max_connections=100` del servidor. Además, `modules/groups/tier.ts` usaba el singleton por defecto en vez del `db` inyectado, por lo que los tests con fake `db` no interceptaban ese módulo. Tras P2, `index.ts` reutiliza el singleton y `tier.ts` exige `db: DbExecutor`.
 2. **Sin `statement_timeout` ni `query_timeout` (diagnóstico inicial; P1 aplicado)**: una consulta con N+1 o un `Seq Scan` grande puede ocupar un cliente indefinidamente; con `connectionTimeoutMillis=5000` los demás requests empiezan a fallar. Se añadió `statement_timeout: 15000` (servidor) y `query_timeout: 20000` (cliente `pg`).
 3. `DbExecutor` (`pool.ts:6-9`) solo expone `query`/`end`; por eso `getRlsPool()` necesita un cast. Recomendación: ampliar la interfaz con `connect?()` o inyectar explícitamente un `rlsDb`.
 4. Scripts fuera de `src` (`seed_live.js:3`, `test_pg.js:6`, `test_pg_win.js:2`, `update_logo_db.js:4`) crean `new Pool(...)` sin `max`/timeouts; son herramientas de desarrollo, no Runtime.
@@ -48,7 +48,7 @@ Detalle y propuestas de reescritura en [`consultas_optimizadas.md §4`](consulta
 
 | Parámetro PG | Valor | Efecto en Fastify |
 |---|---|---|
-| `max_connections` | 100 | Límite del servidor; dos pools de `max=50` lo agotan |
+| `max_connections` | 100 | Límite del servidor; antes dos pools de `max=50` lo agotaban, ahora solo uno |
 | `connectionTimeoutMillis` | 5000 | Sin los timeouts nuevos, el pool podía agotarse antes de que fallara la consulta lenta |
 | `statement_timeout` | 15000 | PostgreSQL cancela a los 15s (código `57014`) |
 | `query_timeout` | 20000 | `pg` cancela al cliente a los 20s si el servidor no respondió |
@@ -71,7 +71,7 @@ Detalle y propuestas de reescritura en [`consultas_optimizadas.md §4`](consulta
 | Prioridad | Acción | Estado |
 |---|---|---|
 | 1 (P1) | `statement_timeout` / `query_timeout` | **Aplicado** (ver §7) |
-| 2 (P2) | Un solo pool inyectado | Pendiente en esta fase |
+| 2 (P2) | Un solo pool inyectado | **Aplicado** (ver §8) |
 | 3 (P3) | Batch de N+1 | **Diferido** (fase posterior) |
 | 4 (P4) | `LIMIT` + cursor | **Diferido** (fase posterior) |
 | 5 (P5) | Tipar `connect()` en `DbExecutor` | Pendiente en esta fase |
@@ -88,3 +88,17 @@ Detalle y propuestas de reescritura en [`consultas_optimizadas.md §4`](consulta
 3. Con `SET statement_timeout = 0` en la sesión, `SELECT pg_sleep(21)` termina con `Query read timeout` a los ~20,0 s (cliente `pg`).
 
 Tiempo total del archivo: 36,7 s. Sin este test, la configuración podría quedar activa pero no verificada en los dos caminos (servidor y cliente).
+
+## 8. Registro P2 — pool único
+
+**Cambio:**
+- `backend/src/index.ts`: importa el singleton `pool` de `db/pool.js` y elimina la segunda llamada a `createPgPool()`.
+- `backend/src/modules/groups/tier.ts`: `evaluateTierEligibility` y `evaluateFounderNucleus` reciben `db: DbExecutor` obligatorio; ya no importan el singleton ni usan valores por defecto. Sus dos únicos call sites en `app.ts:5080,5090` ya pasaban `db`.
+
+**Prueba:** `backend/test/runtime_single_pool.test.ts` (3 tests):
+
+1. `index.ts` importa `pool` y no contiene `createPgPool(`; en todo `src/` solo queda **una** llamada `createPgPool()` (el singleton).
+2. `pool.options.max = 50` y `SHOW max_connections = 100` → el pool único ocupa como máximo la mitad del límite del servidor (antes dos pools podían llegar a 100).
+3. Con el **mismo singleton**, `withUserDb` crea una ruta del club A visible para un miembro A, invisible para un líder B, y una consulta sin identidad devuelve 0 filas. RLS sigue activo y no hay identidad residual.
+
+Resultado: 3 tests en 447 ms. `backend/src/app.ts` no se modificó en esta tarea.

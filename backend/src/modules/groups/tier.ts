@@ -1,4 +1,4 @@
-import { pool, type DbExecutor } from '../../db/pool.js';
+import type { DbExecutor } from '../../db/pool.js';
 
 export interface TierEligibility {
   current_tier: string;
@@ -20,7 +20,7 @@ export interface TierEligibility {
  */
 export async function evaluateTierEligibility(
   groupId: string,
-  db: DbExecutor = pool
+  db: DbExecutor
 ): Promise<TierEligibility> {
   const { rows: [group] } = await db.query(
     `SELECT id, tier, legacy_since, is_certified, sponsor_group_id, created_at
@@ -84,7 +84,7 @@ export async function evaluateTierEligibility(
  */
 export async function evaluateFounderNucleus(
   countryCode: string,
-  db: DbExecutor = pool
+  db: DbExecutor
 ): Promise<{ count: number; complete: boolean }> {
   const { rows } = await db.query(
     `SELECT COUNT(*)::int AS count FROM group_certifications gc
