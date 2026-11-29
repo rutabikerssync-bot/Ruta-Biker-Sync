@@ -29,7 +29,7 @@ function page({ title, description, canonical, body, scripts = '' }: PageOptions
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/landing.css?v=20261128_1">
+  <link rel="stylesheet" href="/css/landing.css?v=20261129_1">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.css">
   <link rel="stylesheet" href="/css/rodadas.css?v=20261129_1">
 </head>
@@ -53,17 +53,55 @@ function page({ title, description, canonical, body, scripts = '' }: PageOptions
   <main class="container rodadas-main">${body}</main>
   <footer class="site-footer">
     <div class="container">
-      <div class="footer-bottom">
-        <div>&copy; 2026 Ruta Biker Sync. Rodadas públicas sin GPS en vivo, teléfonos ni correos.</div>
-        <div class="rodadas-footer-links">
-          <a href="/privacy.html">Privacidad</a>
-          <span>·</span>
-          <a href="/terms.html">Términos</a>
-          <span>·</span>
-          <a href="/account-deletion.html">Eliminar cuenta</a>
-          <span>·</span>
-          <span>© OpenStreetMap · MapLibre GL JS</span>
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="brand-link">
+            <div class="brand-logo-icon" style="width: 36px; height: 36px; font-size: 18px;">🏍️</div>
+            <strong style="color: #fff; font-size: 18px; font-family: var(--font-heading);">
+              RUTA BIKER <span style="color: var(--copper-heritage);">SYNC</span>
+            </strong>
+          </div>
+          <p>
+            Plataforma local-first de conectividad para motociclistas. Navegación, radio mesh, seguridad médica y administración de clubes.
+          </p>
         </div>
+
+        <div class="footer-col">
+          <h4>Producto</h4>
+          <ul>
+            <li><a href="/#features">Red Mesh Off-Grid</a></li>
+            <li><a href="/#features">Planificador de Rutas</a></li>
+            <li><a href="/rodadas">Rodadas Abiertas</a></li>
+            <li><a href="/#simulator">Simulador en Vivo</a></li>
+            <li><a href="/#pricing">Planes para Clubes</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Seguridad & Ley</h4>
+          <ul>
+            <li><a href="/#safety">Bóveda Shamir SOS</a></li>
+            <li><a href="/privacy.html">Privacidad Local-First</a></li>
+            <li><a href="/terms.html">Términos de Convivencia</a></li>
+            <li><a href="/privacy.html#derechos">Cumplimiento RGPD / LGPD</a></li>
+            <li><a href="/account-deletion.html">Eliminar cuenta y datos</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Gestión & Soporte</h4>
+          <ul>
+            <li><a href="/#tutorial">Cómo Descargar e Instalar</a></li>
+            <li><a href="/#pricing">Beta Abierta Fundadores</a></li>
+            <li><a href="/terms.html">Reglas y Convivencia</a></li>
+            <li><a href="/#faq">Soporte Técnico</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>&copy; 2026 Ruta Biker Sync. Todos los derechos reservados. Diseñado por y para moteros.</div>
+        <div>Nodo Central Operativo · Hecho con orgullo motero</div>
       </div>
     </div>
   </footer>
