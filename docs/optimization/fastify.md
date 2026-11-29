@@ -1,6 +1,6 @@
 # Fastify y `pg.Pool`
 
-Fecha: 2026-11-29. Diagnóstico inicial sobre `backend/src`, `backend/scripts` y `backend/test`, con registro posterior de las mejoras P1, P2, P5 y P3 aplicadas. P4 queda pendiente en esta fase.
+Fecha: 2026-11-29. Diagnóstico inicial sobre `backend/src`, `backend/scripts` y `backend/test`, con registro de las mejoras P1, P2, P5, P3 y P4 aplicadas y verificadas.
 
 ## 1. Configuración actual del pool
 
@@ -127,7 +127,7 @@ Además, `npm run typecheck` pasa sin errores. Resultado: 4 tests en 145 ms.
 | `npm run typecheck` | Sin errores |
 | `git show --stat` | Ejecutado en los 3 commits atómicos; sin `amend` ni `push` |
 
-En ese momento P3 y P4 seguían pendientes; P3 se aplicó después (§11). P4 (`LIMIT`/cursor) queda para la siguiente tarea. GATT, cifrado, `HeartbeatFrame`, voz y lógica de liderazgo (`group_leaders`, `canPublishClubRoute`) permanecen intactos.
+En ese momento P3 y P4 seguían pendientes; P3 se aplicó después (§11) y P4 se aplicó al cierre (§12). GATT, cifrado, `HeartbeatFrame`, voz y lógica de liderazgo (`group_leaders`, `canPublishClubRoute`) permanecen intactos.
 
 ## 11. Registro P3 — batches N+1
 
@@ -154,3 +154,56 @@ En ese momento P3 y P4 seguían pendientes; P3 se aplicó después (§11). P4 (`
 **Verificación funcional:** 8 archivos / 49 tests en verde: `p3_batch_queries`, `phase3_rides_manifest`, `phase6_gamification`, `phase7_hardening_backend`, `club_custom_roles_decisions`, `phase7_fcm_notifications`, `phase7_sos_radar`, `phase7_sos_mesh_bridge`. `npm run typecheck` limpio.
 
 Dos correcciones detectadas por esos tests y resueltas antes del commit: `EXCLUDED` debe usar nombres de columna destino (`xp`, no el alias `earned_xp`), y el total de km para badges debe sumar `distanceKm` al valor previo (la consulta antigua releía la fila ya actualizada).
+
+## 12. Registro P4 — `LIMIT`, tope y keyset
+
+**Helper nuevo:** `backend/src/lib/pagination.ts`
+
+- `DEFAULT_LIST_LIMIT = 50`, `MAX_LIST_LIMIT = 200`.
+- `parseListLimit`: ausente o `NaN` → 50; cero/negativo → 1; >200 → 200. `parseListOffset`: nunca negativo.
+- `encodeKeysetCursor` / `parseKeysetCursor`: JSON con clave de ordenación codificado en base64url opaco; el parseo valida tipos y rechaza cursos falsificados.
+- `listLimitOf(req)`: lee `?limit=` del request de Fastify ya acotado.
+
+**Cobertura:** ≈50 consultas de listado en `app.ts` y libs quedaron acotadas: rutas, invitaciones, votos y ballots, reportes, consentimientos (GET/POST/export), SOS nearby, `/v1/users/me/export`, suscripciones, credenciales, revocaciones, certificaciones, padrinos, roster de rodada, gamificación, vault, tablero público y join-requests. En libs: `getAdminGroupDetails`, `getSupportTicketDetails`, `listAllPromoBannersAdmin`, `listCustomRoles`, `listVisibleDecisionsForUser`, `resolveClubRouteManifest` y `rideLifecycleRoutes`. Las listas internas que no exponen query param usan el default 50; las que lo exponen respetan 1…200. Se dejó intacta la consulta de evaluación de líderes en `subscriptions.ts` por el invariante de liderazgo.
+
+**Keyset sin `OFFSET`:**
+
+- `/v1/groups/:id/members`: `nextCursor` para miembros y `leadersNextCursor` para la directiva; orden `COALESCE(fecha,'infinity'), user_id` con predicado `>`. Se proyectan las fechas como `::text` para conservar los microsegundos de PostgreSQL en el cursor.
+- `/v1/routes/:id/rsvps`: `nextCursor` con el mismo esquema; `COALESCE(responded_at,'infinity')` conserva `NULLS LAST`. El resumen (`count(*)`) sigue siendo global, no de la página.
+
+**Autorización y payloads firmados:** en `/v1/rides/:id/manifest` y en el roster de rodada se añadió una comprobación de pertenencia independiente (`LIMIT 1`) para que un participante fuera de la primera página no reciba un 403. El contenido firmado no cambia de semántica; solo se acota la lista incluida.
+
+**Verificación:**
+
+| Comando | Resultado |
+|---|---|
+| `npm run typecheck` | Sin errores |
+| `PG_TEST_URL=…/rbs_test npm test` | **41 archivos, 250 tests en verde**, 98,11 s |
+| `npx vitest run test/p4_list_limits.test.ts` | **7 tests en verde** (default/tope/`NaN`/negativo, `offset`, roundtrip base64url, límites en admin y decisiones, paginación HTTP real en los dos keyset) |
+| `git show --stat` | commits atómicos; sin `amend` ni `push` |
+
+**`EXPLAIN ANALYZE` antes/después** (PostgreSQL 16.15 sobre `rbs_test`, esquema temporal `p34_explain` con 200.000 RSVP y 50 usuarios × 3 tokens):
+
+| Consulta | Antes | Después |
+|---|---|---|
+| Listado de RSVPs sin `LIMIT` → `LIMIT 50` | 24,598 ms · 200.000 filas · `Index Scan` | 0,029 ms · 50 filas · `Limit > Index Scan` |
+| Página 2 con keyset (sin `OFFSET`) | barrido previo con `OFFSET` | 0,033 ms · 50 filas · `Limit > Index Scan` |
+| FCM: 50 consultas unitarias → 1 consulta `= ANY(uuid[])` | 0,589 ms acumulados · 50 viajes | 0,065 ms · 1 viaje · 150 filas |
+| FCM: tiempo de pared incluyendo viajes de red | 20,82 ms | 1,56 ms |
+
+El índice de expresión `(route_id, (COALESCE(responded_at,'infinity'::timestamptz)), user_id)` existió solo en el esquema de medición; es una recomendación, no se añadió a `0032_query_indexes.sql`. Sin él, `LIMIT` reduce las filas transferidas pero el plan todavía necesita ordenar con `Seq Scan`.
+
+**Estabilización P1:** el test de `query_timeout` usaba `pg_sleep(21)`, que en esta máquina a veces terminaba antes del temporizador de 20 s. Se cambió a `pg_sleep(30)` (timeout de suite 45 s) en el commit `d90f97c`, separado de P4.
+
+### Tabla final de entrega
+
+| Tarea | Archivo | Cambio | Test |
+|---|---|---|---|
+| P1 | `backend/src/db/pool.ts` | `statement_timeout=15000`, `query_timeout=20000` | `test/pool_timeouts.test.ts` (3) |
+| P2 | `backend/src/index.ts`, `modules/groups/tier.ts` | pool singleton; `DbExecutor` inyectado | `test/runtime_single_pool.test.ts` (3) |
+| P5 | `backend/src/db/pool.ts` | `connect?(): Promise<Client>` y `RlsDbExecutor` sin casts | `test/rls_connect_typing.test.ts` (4) |
+| P3 | `lib/rideCloseBatches.ts`, `lib/fcm.ts`, `lib/clubDecisions.ts`, `app.ts` | bucles N+1 → lotes fijos con `ANY`/`unnest` | `test/p3_batch_queries.test.ts` (8) |
+| P4 | `lib/pagination.ts`, `app.ts`, `lib/admin.ts`, `lib/clubDecisions.ts`, `lib/clubRouteManifest.ts`, `lib/promoBanners.ts`, `lib/rideLifecycleRoutes.ts` | `LIMIT` 50/200 con `?limit`; keyset sin `OFFSET` | `test/p4_list_limits.test.ts` (7) |
+| Verificación | — | `npm test`: 41 archivos / 250 tests; typecheck limpio | `git show --stat` en cada commit |
+
+**Commits:** `35fdf4c` (P1), `e68c5ad` (P2), `bc50621` (P5), `d1b3f89` (documentación P1/P2/P5), `62e93d8` (P3), `d90f97c` (estabilización del test P1), `bfdd1d1` (P4: implementación + tests) y el commit de documentación que cierra este registro. Sin `amend` ni `push`.
