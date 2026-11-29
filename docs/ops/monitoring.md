@@ -63,7 +63,7 @@
 
 ## Métricas y complemento del panel
 
-El panel `/ops` consulta `GET /v1/ops/metrics` cada 30 s. Esas métricas se pierden al reiniciar el proceso: para tendencias históricas hay que tomar muestras externamente (por ejemplo, el propio BetterStack o un cron que guarde la respuesta) o usar la evidencia de k6 ya documentada en `docs/optimization/certificacion_k6_20261129.md`.
+El panel unificado `/soportAdminrbs?tab=ops` consulta `GET /v1/ops/metrics` cada 30 s. Esas métricas se pierden al reiniciar el proceso: para tendencias históricas hay que tomar muestras externamente (por ejemplo, el propio BetterStack o un cron que guarde la respuesta) o usar la evidencia de k6 ya documentada en `docs/optimization/certificacion_k6_20261129.md`.
 
 ## Verificación manual rápida
 

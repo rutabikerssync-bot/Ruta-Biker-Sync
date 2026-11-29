@@ -13,6 +13,11 @@ function startApp() {
   initPromoBannersForm();
   loadOverviewAnalytics();
 
+  const requestedTab = new URLSearchParams(window.location.search).get('tab');
+  if (requestedTab === 'ops' && window.switchTab) {
+    window.switchTab('ops');
+  }
+
   let resizeTimeout;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimeout);
@@ -33,6 +38,7 @@ if (document.readyState === 'loading') {
     if (targetTab === 'groups') loadGroupsTable();
     if (targetTab === 'users') loadUsersTable();
     if (targetTab === 'support') loadSupportSection();
+    if (targetTab === 'ops' && window.OpsPanel) window.OpsPanel.mount('ops');
     if (targetTab === 'audit') loadSosAuditTable();
   };
 

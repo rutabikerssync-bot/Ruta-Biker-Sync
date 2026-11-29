@@ -5,7 +5,7 @@ Google Play exige que una app con contenido generado por usuarios (UGC) ofrezca 
 ## Flujo completo
 
 1. **El usuario reporta** desde la app: `POST /v1/groups/:id/reports` crea una fila en `modification_reports` (en código: `moderation_reports`) con `state='open'`. Si el reportado es líder único, queda `state='escalated'`.
-2. **El moderador ve la cola** en `/ops` (o `GET /v1/ops/ugc/reports?limit=50`). La consulta solo trae estados `open`, `reviewing` y `escalated`, ordenados por antigüedad. Cada fila muestra `ageHours` y `overdue` cuando supera `slaHours = 24`.
+2. **El moderador ve la cola** en la pestaña **Operaciones & Monitoreo** de `/soportAdminrbs?tab=ops` (o `GET /v1/ops/ugc/reports?limit=50`). La consulta solo trae estados `open`, `reviewing` y `escalated`, ordenados por antigüedad. Cada fila muestra `ageHours` y `overdue` cuando supera `slaHours = 24`.
 3. **El moderador resuelve**:
    - **Aprobar** → `state='dismissed'`, sin sanción.
    - **Rechazar** → `state='actioned'`, `resolution='ride_removed'`.

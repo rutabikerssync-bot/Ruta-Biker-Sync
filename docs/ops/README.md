@@ -1,14 +1,15 @@
-# Centro de Mando `/ops` — Guía de uso
+# Centro de Mando de Operaciones — Guía de uso
 
-Módulo nuevo de operaciones. **No modifica** el panel `/admin` existente: sus rutas, HTML y JS siguen intactos.
+El backend `/v1/ops/*` es un módulo independiente y no altera la lógica de `/admin`. La interfaz se integró de forma **aditiva** en el único backoffice existente: `/soportAdminrbs`, reutilizando su diseño y su clave.
 
 ## Acceso
 
-1. Abrir `https://ruta-biker-sync.onrender.com/ops/` (o `http://localhost:3000/ops/` en desarrollo).
-2. Introducir `ADMIN_API_KEY` y pulsar **Guardar clave**. La clave se guarda solo en `localStorage` del navegador (`rbs_ops_key`).
-3. La página consulta `/v1/ops/*` con la cabecera `x-admin-key`. Sin clave válida, muestra el error en lugar de inventar datos.
+1. Abrir `https://ruta-biker-sync.onrender.com/soportAdminrbs?tab=ops` (o `http://localhost:3000/soportAdminrbs?tab=ops` en desarrollo).
+   - La URL antigua `/ops/` queda como redirect ligero a esa misma ruta.
+2. En **Ajustes & Conexión API**, introducir `ADMIN_API_KEY` y pulsar **Guardar Clave**. Es la misma clave del panel admin, guardada en `localStorage` como `rbs_admin_key`.
+3. Seleccionar **Operaciones & Monitoreo** en el sidebar. La pestaña consulta `/v1/ops/*` con la cabecera `x-admin-key`. Sin clave válida, muestra el error en lugar de inventar datos.
 
-La página se actualiza automáticamente cada **30 s**; el botón **Actualizar ahora** fuerza una lectura inmediata.
+La pestaña se actualiza automáticamente cada **30 s**; el botón **🔄 Actualizar ahora** fuerza una lectura inmediata.
 
 ## Qué muestra
 
@@ -53,7 +54,8 @@ curl.exe -H "x-admin-key: $env:ADMIN_API_KEY" `
 ## Archivos
 
 - Backend: `backend/src/lib/ops.ts`, `backend/src/lib/opsMetrics.ts`, registro en `backend/src/app.ts`.
-- Panel: `backend/public/ops/index.html`, `app.js`, `styles.css`.
+- Panel unificado: `backend/public/admin.html` (`tab-ops`), `backend/public/js/admin.js` (enganche de pestaña) y `backend/public/js/ops.js` (cliente `/v1/ops/*`).
+- Redirect: `backend/public/ops/index.html` → `/soportAdminrbs?tab=ops`. Ya no hay CSS/JS propios duplicados.
 - Tests: `backend/test/ops_endpoints.test.ts`, `backend/test/ops_dashboard.test.ts`.
 - Política UGC: [ugc_moderation.md](./ugc_moderation.md).
 - Monitoreo externo: [monitoring.md](./monitoring.md).

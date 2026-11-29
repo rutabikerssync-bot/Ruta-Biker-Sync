@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
@@ -7,47 +7,70 @@ import type { DbExecutor } from '../src/db/pool.js';
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const TEST_ADMIN_KEY = 'test-ops-dashboard-key-2026';
 
-function readOpsFile(name: string): string {
-  return readFileSync(`${publicDir}ops/${name}`, 'utf8');
+function readPublicFile(path: string): string {
+  return readFileSync(`${publicDir}${path}`, 'utf8');
 }
 
-describe('Panel /ops', () => {
-  it('la página existe, no se indexa y muestra las cinco áreas exigidas', () => {
-    const html = readOpsFile('index.html');
-    expect(html).toContain('<html lang="es">');
-    expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
-    expect(html).toContain('id="ops-health"');
-    expect(html).toContain('id="ops-metrics"');
-    expect(html).toContain('id="ops-reports"');
-    expect(html).toContain('id="ops-blocked"');
-    expect(html).toContain('id="ops-rides"');
-    expect(html).toContain('id="ops-key"');
+describe('Panel unificado de Operaciones', () => {
+  it('integra Operaciones en /soportAdminrbs con el design system existente', () => {
+    const html = readPublicFile('admin.html');
+    expect(html).toContain('data-tab="ops"');
+    expect(html).toContain('id="tab-ops"');
+    expect(html).toContain('id="ops-health-kpis"');
+    expect(html).toContain('id="ops-metrics-kpis"');
+    expect(html).toContain('id="ops-reports-body"');
+    expect(html).toContain('id="ops-blocked-body"');
+    expect(html).toContain('id="ops-rides-body"');
+    expect(html).toContain('class="table-card"');
+    expect(html).toContain('class="data-table"');
+    expect(html).toContain('class="kpi-grid"');
+    expect(html).toContain('./css/admin.css');
+    expect(html).toContain('./js/ops.js');
+    expect(html.indexOf('./js/ops.js')).toBeLessThan(html.indexOf('./js/admin.js'));
     expect(html).not.toContain('rbs-dev-admin-secret-key-2026');
   });
 
-  it('usa auto-refresh de 30 s, botones de moderación y sin datos demo', () => {
-    const js = readOpsFile('app.js');
-    expect(js).toContain('REFRESH_MS = 30000');
+  it('usa la misma clave del admin, auto-refresh de 30 s y sin datos demo', () => {
+    const js = readPublicFile('js/ops.js');
+    expect(js).toContain("const REFRESH_MS = 30000");
     expect(js).toContain('setInterval(refreshAll, REFRESH_MS)');
+    expect(js).toContain("localStorage.getItem('rbs_admin_key')");
+    expect(js).toContain('window.AdminApi');
     expect(js).toContain('/v1/ops/health');
     expect(js).toContain('/v1/ops/metrics');
     expect(js).toContain('/v1/ops/ugc/reports');
     expect(js).toContain('/v1/ops/ugc/blocked');
     expect(js).toContain('/v1/ops/rides/public');
-    expect(js).toContain('data-action="approve"');
-    expect(js).toContain('data-action="reject"');
-    expect(js).toContain('data-action="block_user"');
-    expect(js).toContain('data-action="unblock"');
+    expect(js).toContain('data-ops-action="approve"');
+    expect(js).toContain('data-ops-action="reject"');
+    expect(js).toContain('data-ops-action="block_user"');
+    expect(js).toContain('data-ops-action="unblock"');
     expect(js).toContain('SIN CONEXIÓN CON EL BACKEND / DATOS NO DISPONIBLES');
   });
 
-  it('excluye /ops del sitemap de motores de búsqueda sin tocar /admin', () => {
-    const robots = readFileSync(`${publicDir}robots.txt`, 'utf8');
+  it('carga la pestaña ops desde query param sin duplicar intervals', () => {
+    const adminJs = readPublicFile('js/admin.js');
+    expect(adminJs).toContain("new URLSearchParams(window.location.search).get('tab')");
+    expect(adminJs).toContain("requestedTab === 'ops'");
+    expect(adminJs).toContain("window.switchTab('ops')");
+    expect(adminJs).toContain("targetTab === 'ops' && window.OpsPanel");
+    expect(adminJs).toContain("window.OpsPanel.mount('ops')");
+    const opsJs = readPublicFile('js/ops.js');
+    expect(opsJs).toContain('if (!timer) timer = setInterval(refreshAll, REFRESH_MS)');
+  });
+
+  it('/ops/ redirige al panel unificado y ya no mantiene estilos propios', async () => {
+    expect(existsSync(`${publicDir}ops/app.js`)).toBe(false);
+    expect(existsSync(`${publicDir}ops/styles.css`)).toBe(false);
+    const redirect = readPublicFile('ops/index.html');
+    expect(redirect).toContain('/soportAdminrbs?tab=ops');
+    expect(redirect).toContain('<meta name="robots" content="noindex, nofollow">');
+    const robots = readPublicFile('robots.txt');
     expect(robots).toContain('Disallow: /admin');
     expect(robots).toContain('Disallow: /ops');
   });
 
-  it('sirve la página /ops/ con CSS y JS propios', async () => {
+  it('sirve /soportAdminrbs y /ops/ con el mismo contenido y excluye /admin', async () => {
     const db: DbExecutor = {
       async query() { return { rows: [], command: '', rowCount: 0, oid: 0, fields: [] }; },
       async end() {}
@@ -55,14 +78,18 @@ describe('Panel /ops', () => {
     const app = await buildApp({ db, env: { ADMIN_API_KEY: TEST_ADMIN_KEY } });
     await app.ready();
     try {
-      const page = await app.inject({ method: 'GET', url: '/ops/' });
-      expect(page.statusCode).toBe(200);
-      expect(page.headers['content-type']).toContain('text/html');
-      expect(page.body).toContain('id="ops-health"');
-      const script = await app.inject({ method: 'GET', url: '/ops/app.js' });
-      expect(script.statusCode).toBe(200);
-      const styles = await app.inject({ method: 'GET', url: '/ops/styles.css' });
-      expect(styles.statusCode).toBe(200);
+      const support = await app.inject({ method: 'GET', url: '/soportAdminrbs' });
+      expect(support.statusCode).toBe(200);
+      expect(support.body).toContain('id="tab-ops"');
+      const css = await app.inject({ method: 'GET', url: '/css/admin.css' });
+      expect(css.statusCode).toBe(200);
+      const opsJs = await app.inject({ method: 'GET', url: '/js/ops.js' });
+      expect(opsJs.statusCode).toBe(200);
+      const redirect = await app.inject({ method: 'GET', url: '/ops/' });
+      expect(redirect.statusCode).toBe(200);
+      expect(redirect.body).toContain('/soportAdminrbs?tab=ops');
+      expect((await app.inject({ method: 'GET', url: '/admin' })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: '/admin.html' })).statusCode).toBe(404);
     } finally {
       await app.close();
     }

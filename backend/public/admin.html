@@ -71,6 +71,11 @@
         <span>Soporte & Moderación</span>
         <span class="nav-badge" id="badge-escalated-count">2</span>
       </div>
+      <div class="nav-item" data-tab="ops" onclick="switchTab('ops')">
+        <span class="nav-icon">🛰️</span>
+        <span>Operaciones & Monitoreo</span>
+        <span class="nav-badge" id="badge-ops-status" style="background: var(--emerald-success)">LIVE</span>
+      </div>
       <div class="nav-item" data-tab="audit" onclick="switchTab('audit')">
         <span class="nav-icon">🚨</span>
         <span>Auditoría de Rescate SOS</span>
@@ -367,7 +372,62 @@
         </div>
       </section>
 
-      <!-- PESTAÑA 5: AUDITORÍA DE SEGURIDAD SOS -->
+      <!-- PESTAÑA 5: OPERACIONES Y MONITOREO (módulo /v1/ops) -->
+      <section id="tab-ops" class="tab-pane">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">🛰️ Operaciones & Monitoreo en Vivo</h2>
+            <p class="section-desc">Salud, métricas reales y moderación UGC del mismo backend. Actualización automática cada 30 s.</p>
+          </div>
+          <button class="btn-secondary" id="btn-ops-refresh" type="button">🔄 Actualizar ahora</button>
+        </div>
+
+        <div class="kpi-grid" id="ops-health-kpis"></div>
+        <div class="kpi-grid" id="ops-metrics-kpis"></div>
+
+        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
+          <span>⚖️</span> Reportes UGC pendientes
+          <span class="pill pill-grace" id="ops-reports-count">—</span>
+        </h3>
+        <div class="table-card">
+          <table class="data-table">
+            <thead>
+              <tr><th>Reportado</th><th>Motivo</th><th>Grupo</th><th>Antigüedad</th><th>Estado</th><th>Acciones</th></tr>
+            </thead>
+            <tbody id="ops-reports-body"></tbody>
+          </table>
+        </div>
+
+        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
+          <span>🚫</span> Usuarios bloqueados
+          <span class="pill pill-suspended" id="ops-blocked-count">—</span>
+        </h3>
+        <div class="table-card">
+          <table class="data-table">
+            <thead>
+              <tr><th>Piloto</th><th>Estado</th><th>Razón</th><th>Bloqueado por</th><th>Fecha</th><th>Acciones</th></tr>
+            </thead>
+            <tbody id="ops-blocked-body"></tbody>
+          </table>
+        </div>
+
+        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin: 32px 0 12px; display: flex; align-items: center; gap: 8px;">
+          <span>🛣️</span> Rodadas públicas para revisión
+          <span class="pill pill-grace" id="ops-rides-count">—</span>
+        </h3>
+        <div class="table-card">
+          <table class="data-table">
+            <thead>
+              <tr><th>Rodada</th><th>Club</th><th>Inicia</th><th>Estado</th><th>Revisión</th></tr>
+            </thead>
+            <tbody id="ops-rides-body"></tbody>
+          </table>
+        </div>
+
+        <p class="section-desc" id="ops-updated">Datos reales del backend · actualización cada 30 s</p>
+      </section>
+
+      <!-- PESTAÑA 6: AUDITORÍA DE SEGURIDAD SOS -->
       <section id="tab-audit" class="tab-pane">
         <div class="section-header">
           <div>
@@ -429,6 +489,7 @@
   <!-- Scripts -->
   <script src="./js/charts.js?v=20261102"></script>
   <script src="./js/api.js?v=20261102"></script>
+  <script src="./js/ops.js?v=20261129"></script>
   <script src="./js/admin.js?v=20261102"></script>
 </body>
 </html>
