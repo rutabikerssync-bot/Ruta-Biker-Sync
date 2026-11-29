@@ -70,13 +70,11 @@ function initMap() {
         osm: {
           type: 'raster',
           tiles: [
-            'https://a.tile.openstreetmap.org/{z}/{x}/{y}.png',
-            'https://b.tile.openstreetmap.org/{z}/{x}/{y}.png',
-            'https://c.tile.openstreetmap.org/{z}/{x}/{y}.png'
+            'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
           ],
           tileSize: 256,
           maxzoom: 19,
-          attribution: '© OpenStreetMap contributors'
+          attribution: '© OpenStreetMap contributors © CARTO'
         },
         ride: { type: 'geojson', data: routeData }
       },

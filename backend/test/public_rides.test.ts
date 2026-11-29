@@ -292,7 +292,7 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
     const sitemap = readFileSync(join(publicDir, 'sitemap.xml'), 'utf8');
     expect(css).toContain('.ride-map');
     expect(js).toContain('maplibre-gl');
-    expect(js).toContain('tile.openstreetmap.org');
+    expect(js).toContain('basemaps.cartocdn.com');
     expect(js.toLowerCase()).not.toContain('geolocation');
     expect(sitemap).toContain('https://ruta-biker-sync.onrender.com/rodadas');
   });
