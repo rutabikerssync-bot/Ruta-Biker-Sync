@@ -29,7 +29,7 @@ function page({ title, description, canonical, body, scripts = '' }: PageOptions
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/landing.css?v=20261129_1">
+  <link rel="stylesheet" href="/css/landing.css?v=20261129_3">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.css">
   <link rel="stylesheet" href="/css/rodadas.css?v=20261129_2">
 </head>

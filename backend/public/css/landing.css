@@ -111,6 +111,7 @@ h1, h2, h3, h4, .brand-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 20px;
   height: 76px;
 }
 
@@ -119,6 +120,8 @@ h1, h2, h3, h4, .brand-title {
   align-items: center;
   gap: 12px;
   text-decoration: none;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .brand-logo-img {
@@ -134,9 +137,10 @@ h1, h2, h3, h4, .brand-title {
 }
 
 .brand-text h1 {
-  font-size: 20px;
+  font-size: 19px;
   letter-spacing: 0.5px;
   color: #fff;
+  white-space: nowrap;
 }
 
 .brand-text h1 span {
@@ -149,19 +153,22 @@ h1, h2, h3, h4, .brand-title {
   letter-spacing: 1px;
   color: var(--emerald-mesh);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .nav-links {
   display: flex;
-  gap: 28px;
+  align-items: center;
+  gap: 20px;
   list-style: none;
 }
 
 .nav-links a {
   color: var(--text-muted);
   text-decoration: none;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
+  white-space: nowrap;
   transition: color 0.2s;
 }
 
@@ -172,7 +179,14 @@ h1, h2, h3, h4, .brand-title {
 .nav-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.nav-actions .btn {
+  padding: 9px 16px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .btn {
@@ -186,6 +200,7 @@ h1, h2, h3, h4, .brand-title {
   font-weight: 600;
   font-size: 14px;
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.25s ease;
   border: 1px solid transparent;
@@ -899,6 +914,12 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 12.5px;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+@media (max-width: 1120px) {
+  .nav-links {
+    display: none;
+  }
 }
 
 /* Responsive */
