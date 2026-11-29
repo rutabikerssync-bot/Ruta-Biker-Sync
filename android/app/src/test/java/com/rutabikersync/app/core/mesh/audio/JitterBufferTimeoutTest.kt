@@ -116,5 +116,31 @@ class JitterBufferTimeoutTest {
         assertEquals(3, decoder.decodeCalls)
         assertEquals(4, jitterBuffer.expectedFrameIndex)
     }
+
+    @Test
+    fun testPartyQualityMetricsSeparateLossFromSynthesis() {
+        val dummyPayload = byteArrayOf(0x01, 0x02)
+        jitterBuffer.push(frameIndex = 0, opusPayload = dummyPayload)
+        jitterBuffer.push(frameIndex = 1, opusPayload = dummyPayload)
+        jitterBuffer.pullNextFrame(decoder, currentTimeMs = 0L)
+        jitterBuffer.pullNextFrame(decoder, currentTimeMs = 20L)
+
+        // Un frame perdido sintetizado: 2 recibidos + 1 perdido = 3 esperados.
+        // El primer sondeo independiente inicia el temporizador y los dos siguientes
+        // lo mantienen hasta superar los 60 ms (40 → 80 → 105).
+        jitterBuffer.pullNextFrame(decoder, currentTimeMs = 40L)
+        jitterBuffer.pullNextFrame(decoder, currentTimeMs = 80L)
+        jitterBuffer.pullNextFrame(decoder, currentTimeMs = 105L)
+
+        val expected = (100f / 3f)
+        assertEquals(expected, jitterBuffer.calculatePlr(), 0.01f)
+        assertEquals(expected, jitterBuffer.calculatePlcRate(), 0.01f)
+        assertEquals(
+            "Toda la pérdida observada fue sintetizada; no hay pérdida sin PLC",
+            0f,
+            jitterBuffer.calculatePlr() - jitterBuffer.calculatePlcRate(),
+            0.01f
+        )
+    }
 }
 

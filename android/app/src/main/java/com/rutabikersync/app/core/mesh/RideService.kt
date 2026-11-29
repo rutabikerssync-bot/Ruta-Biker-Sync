@@ -127,6 +127,7 @@ data class RideSessionState(
     val f3VoicePacketsReceived: Int = 0,
     val f3VoicePacketsDroppedBackpressure: Int = 0,
     val f3VoicePlr: Float = 0f,
+    val f3VoicePlcRate: Float = 0f,
     val f3LogicalHeartbeatsEmitted: Int = 0,
     val connectedBluetoothDevicesCount: Int = 0,
     val hasOtherConnectedBluetoothDevices: Boolean = false,
@@ -181,7 +182,8 @@ private fun RideSessionState.withFieldDiagnostics(
         f3VoicePacketsEmitted = voice?.voicePacketsEmitted ?: 0,
         f3VoicePacketsReceived = voice?.voicePacketsReceived ?: 0,
         f3VoicePacketsDroppedBackpressure = voice?.voicePacketsDroppedBackpressure ?: 0,
-        f3VoicePlr = PttAudioEngineHolder.calculateVoicePlr()
+        f3VoicePlr = PttAudioEngineHolder.calculateVoicePlr(),
+        f3VoicePlcRate = PttAudioEngineHolder.calculateVoicePlcRate()
     )
 }
 

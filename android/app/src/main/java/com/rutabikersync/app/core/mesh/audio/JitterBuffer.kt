@@ -139,4 +139,14 @@ class JitterBuffer(
         if (totalExpected == 0) return 0f
         return (totalFramesLost.toFloat() / totalExpected.toFloat()) * 100f
     }
+
+    /**
+     * Porcentaje de frames sintetizados por PLC. Distingue "hubo pérdida" de
+     * "la pérdida se disimuló con síntesis", que es lo que se oye como distorsión.
+     */
+    fun calculatePlcRate(): Float {
+        val totalExpected = totalFramesReceived + totalFramesLost
+        if (totalExpected == 0) return 0f
+        return (totalFramesPlc.toFloat() / totalExpected.toFloat()) * 100f
+    }
 }

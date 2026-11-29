@@ -142,6 +142,8 @@ object PttAudioEngineHolder {
 
     fun calculateVoicePlr(): Float = engine?.calculateVoicePlr() ?: 0f
 
+    fun calculateVoicePlcRate(): Float = engine?.calculateVoicePlcRate() ?: 0f
+
     fun onVoicePacketReceived(packet: VoicePacket) {
         engine?.onVoicePacketReceived(packet)
     }

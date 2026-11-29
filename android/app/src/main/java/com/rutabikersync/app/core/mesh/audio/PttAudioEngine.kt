@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -327,14 +328,14 @@ class PttAudioEngine(
                         VoiceCrypto.zeroBuffer(pcm)
                     } else {
                         if (jitterBuffer.isEndOfStream) {
-                            Log.i(TAG, "Fin de recepción de audio PTT.")
+                            Log.i(TAG, "Fin de recepción de audio PTT. ${voiceQualityLog()}")
                             break
                         }
                         emptyBufferWaitCount++
                         // Con fragmentación BLE las tramas de voz llegan separadas ~2 s.
                         // 350 ms cerraba el AudioTrack entre tramas y borraba el banner de recepción.
                         if (emptyBufferWaitCount > 250) { // 250 * 10ms = 2,5 s sin tramas entrantes
-                            Log.i(TAG, "Fin de ráfaga de voz PTT por inactividad.")
+                            Log.i(TAG, "Fin de ráfaga de voz PTT por inactividad. ${voiceQualityLog()}")
                             break
                         }
                         // Breve espera para que el jitter buffer acumule tramas
@@ -365,6 +366,16 @@ class PttAudioEngine(
     fun calculateVoicePlr(): Float {
         return jitterBuffer.calculatePlr()
     }
+
+    /** Porcentaje de frames de voz sintetizados (PLC): señal directa de distorsión. */
+    fun calculateVoicePlcRate(): Float {
+        return jitterBuffer.calculatePlcRate()
+    }
+
+    private fun voiceQualityLog(): String =
+        "plr=${String.format(Locale.US, "%.1f", calculateVoicePlr())}% " +
+            "plcRate=${String.format(Locale.US, "%.1f", calculateVoicePlcRate())}% " +
+            "plcFrames=${jitterBuffer.totalFramesPlc}"
 
     fun release() {
         stopTalking()
