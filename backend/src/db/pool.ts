@@ -71,7 +71,11 @@ export function createPgPool(connectionString?: string): Pool {
 
     idleTimeoutMillis: 30000,     // Cerrar conexiones inactivas a los 30s
 
-    connectionTimeoutMillis: 5000 // Timeout de adquisición de conexión
+    connectionTimeoutMillis: 5000, // Timeout de adquisición de conexión
+
+    statement_timeout: 15000,      // PostgreSQL cancela la sentencia a los 15s
+
+    query_timeout: 20000           // pg cancela el cliente a los 20s (red/include)
 
   });
 
