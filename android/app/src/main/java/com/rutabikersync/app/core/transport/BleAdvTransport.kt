@@ -275,6 +275,12 @@ class BleAdvTransport(
     private var scanWatchdogJob: kotlinx.coroutines.Job? = null
     /** Scope inyectable para tests; en producción se crea en start(). */
     @Volatile internal var watchdogScope: kotlinx.coroutines.CoroutineScope? = null
+    /** True mientras la sesión quiera escanear; evita reintentos después de stop(). */
+    @Volatile private var scanningDesired: Boolean = false
+    /** Fallos consecutivos que alimentan el backoff de reconexión del ScanCallback. */
+    private var consecutiveScanFailures: Int = 0
+    /** Reintento programado tras onScanFailed; se cancela al detener el transporte. */
+    private var scanRetryJob: kotlinx.coroutines.Job? = null
 
     /**
      * Notificación de la dirección Bluetooth completa de un peer de malla. La usa
@@ -369,7 +375,8 @@ class BleAdvTransport(
         advertiser = adapter.bluetoothLeAdvertiser
         scanner = adapter.bluetoothLeScanner
 
-        if (txRxRole != TxRxRole.TX_ONLY) {
+        scanningDesired = txRxRole != TxRxRole.TX_ONLY
+        if (scanningDesired) {
             val filter = ScanFilter.Builder().build() // Filtro abierto: filtrado por MESH_SERVICE_UUID en software (línea 670)
 
         val settingsBuilder = ScanSettings.Builder()
@@ -478,6 +485,9 @@ class BleAdvTransport(
 
     @SuppressLint("MissingPermission")
     override suspend fun stop() {
+        scanningDesired = false
+        scanRetryJob?.cancel()
+        scanRetryJob = null
         scanWatchdogJob?.cancel()
         scanWatchdogJob = null
         runCatching {
@@ -940,7 +950,7 @@ class BleAdvTransport(
         }
     }
 
-    private val scanCallback = object : ScanCallback() {
+    private val scanCallback: ScanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult?) {
             val sr = result?.scanRecord
             val raw = sr?.getManufacturerSpecificData(0x5242) ?: return
@@ -952,6 +962,7 @@ class BleAdvTransport(
             // Solo un payload completo mata la sequía. Un fragmento suelto NO debe
             // reiniciar el watchdog: es exactamente el patrón que dejó a REDMI sin RX.
             lastScanRxEpochMs = System.currentTimeMillis()
+            consecutiveScanFailures = 0
             if (bytes !== raw) {
                 Log.i(TAG, "FragmentReassembled bytes=${bytes.size} rssi=$rssi")
             }
@@ -983,6 +994,7 @@ class BleAdvTransport(
                 logFragmentReassemblyDiag()
                 if (bytes == null) return@forEach
                 lastScanRxEpochMs = System.currentTimeMillis()
+                consecutiveScanFailures = 0
                 val rssi = res.rssi
                 val rawAddr = runCatching { res.device?.address }.getOrNull()
                 // Igual que en onScanResult: MAC siempre, identidad nunca desde el cifrado.
@@ -1010,10 +1022,42 @@ class BleAdvTransport(
             scanFailuresCount++
             val desc = describeScanFailure(errorCode)
             lastScanFailure = desc
+            val retry = BleScanBackoffPolicy.shouldRetry(errorCode)
+            consecutiveScanFailures = BleScanBackoffPolicy.nextFailureCount(
+                errorCode,
+                consecutiveScanFailures
+            )
+            val delayMs = BleScanBackoffPolicy.delayMs(consecutiveScanFailures)
             Log.e(
                 TAG,
-                "ScanCallback.onScanFailed errorCode=$errorCode ($desc) totalScanFailures=$scanFailuresCount"
+                "ScanCallback.onScanFailed errorCode=$errorCode ($desc) " +
+                    "totalScanFailures=$scanFailuresCount retry=$retry delayMs=$delayMs " +
+                    "consecutive=$consecutiveScanFailures"
             )
+            if (!retry || !scanningDesired) return
+
+            scanRetryJob?.cancel()
+            val scope = watchdogScope
+                ?: kotlinx.coroutines.CoroutineScope(
+                    kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob()
+                ).also { watchdogScope = it }
+            scanRetryJob = scope.launch {
+                kotlinx.coroutines.delay(delayMs)
+                if (!scanningDesired || txRxRole == TxRxRole.TX_ONLY) return@launch
+                val sc = scanner ?: return@launch
+                runCatching {
+                    sc.stopScan(scanCallback)
+                    scanStartsCount++
+                    sc.startScan(listOf(ScanFilter.Builder().build()), buildScanSettings(), scanCallback)
+                    lastScanRxEpochMs = System.currentTimeMillis()
+                    Log.i(TAG, "ScanCallback reintentado tras ${delayMs}ms (restart #$scanStartsCount)")
+                }.onFailure { ex ->
+                    scanFailuresCount++
+                    val failure = "SCAN_RETRY_THREW: ${ex.message}"
+                    lastScanFailure = failure
+                    Log.e(TAG, failure, ex)
+                }
+            }
         }
     }
 }

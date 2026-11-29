@@ -18,9 +18,14 @@ import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
@@ -37,7 +42,9 @@ class GattHeartbeatClient(
     private val backend: HeartbeatGattClientBackend,
     private val localShortId: UShort,
     private val expectedPeerShortIds: Set<UShort> = emptySet(),
-    private val log: (String) -> Unit = { message -> Log.i(TAG, message) }
+    private val log: (String) -> Unit = { message -> Log.i(TAG, message) },
+    /** Scheduler inyectable para tests; en producción usa un scope de IO. */
+    private val scheduleScanRetry: ((delayMs: Long, action: () -> Unit) -> Unit)? = null
 ) {
     companion object {
         const val TAG = "GattHeartbeat"
@@ -99,17 +106,54 @@ class GattHeartbeatClient(
     @Volatile
     private var lastAddress: String? = null
 
+    @Volatile
+    private var scanningDesired: Boolean = false
+    private var consecutiveScanFailures: Int = 0
+    private val retryScope: CoroutineScope? =
+        if (scheduleScanRetry == null) CoroutineScope(SupervisorJob() + Dispatchers.IO) else null
+    private val retryScheduler: (Long, () -> Unit) -> Unit = scheduleScanRetry ?: { delayMs, action ->
+        retryScope?.launch {
+            delay(delayMs)
+            action()
+        } ?: Unit
+    }
+
     fun startClient(): Boolean {
         if (!plan.isClient) {
             log("GattHeartbeat CLIENT SKIP rol=SERVER_ONLY node=$localShortId")
             return false
         }
+        scanningDesired = true
         val started = runCatching { backend.startScanning() }.getOrDefault(false)
         log("GattHeartbeat CLIENT_STARTED node=$localShortId targets=${plan.clientTargets} scan=$started")
         return started
     }
 
+    /**
+     * Callback de `ScanCallback.onScanFailed` del backend Android. Aplica la misma política
+     * que BleAdvTransport: sin reintento para ALREADY_STARTED/FEATURE_UNSUPPORTED y backoff
+     * acotado 5→10→20→30 s para el resto. `scanningDesired` evita resurrect tras stopClient.
+     */
+    fun onScanFailed(errorCode: Int) {
+        val retry = BleScanBackoffPolicy.shouldRetry(errorCode)
+        consecutiveScanFailures =
+            BleScanBackoffPolicy.nextFailureCount(errorCode, consecutiveScanFailures)
+        val delayMs = BleScanBackoffPolicy.delayMs(consecutiveScanFailures)
+        log(
+            "GattHeartbeat CLIENT_SCAN_FAILED errorCode=$errorCode retry=$retry " +
+                "delayMs=$delayMs consecutive=$consecutiveScanFailures"
+        )
+        if (!retry || !scanningDesired) return
+        retryScheduler(delayMs) {
+            if (scanningDesired) {
+                val restarted = runCatching { backend.startScanning() }.getOrDefault(false)
+                log("GattHeartbeat CLIENT_SCAN_RETRY delayMs=$delayMs started=$restarted")
+            }
+        }
+    }
+
     fun stopClient() {
+        scanningDesired = false
         runCatching { backend.close() }
         peerLinks.clear()
         lastAddress = null
@@ -126,6 +170,7 @@ class GattHeartbeatClient(
             log("GattHeartbeat PEER_SKIP peer=$peerShortId fuera del plan de cliente")
             return
         }
+        consecutiveScanFailures = 0
         val existingForPeer = peerLinks.entries.firstOrNull {
             it.value.peerShortId == peerShortId && it.value.connected
         }
@@ -358,6 +403,7 @@ private class AndroidHeartbeatGattClientBackend(
 
             override fun onScanFailed(errorCode: Int) {
                 Log.e(GattHeartbeatClient.TAG, "GattHeartbeat CLIENT_SCAN_FAILED errorCode=$errorCode")
+                heartbeatClient?.onScanFailed(errorCode)
             }
         }
         scanCallback = callback
