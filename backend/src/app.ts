@@ -144,6 +144,17 @@ import {
   updatePromoBanner
 } from './lib/promoBanners.js';
 import { FcmService, defaultFcmService, type SendResult } from './lib/fcm.js';
+import {
+  awardBadgesBatch,
+  badgeCodesForProgress,
+  batchMarkCountedParticipants,
+  batchReadRankProgress,
+  batchUpdateParticipantTelemetry,
+  batchUpsertRankProgress,
+  type BadgeProgress,
+  type RankCandidate,
+  type RankUpsertEntry
+} from './lib/rideCloseBatches.js';
 import { NOTIFICATION_TYPES, type NotificationType } from './lib/notificationTypes.js';
 import { calculateBearingDegrees, degreesToCardinal, formatSosAlertText } from './lib/geo.js';
 import {
@@ -3960,8 +3971,9 @@ export async function buildApp({
     }
 
     // 4. Despacho real (o stub inyectado en tests).
+    // P3: una sola consulta para todos los destinatarios (antes 2 por destinatario).
     const allTokens = Array.from(new Set(
-      (await Promise.all(recipientUserIds.map((rId) => fcmService.getActiveTokensForUser(db, rId)))).flat()
+      (await fcmService.getActiveTokensByUsers(db, recipientUserIds)).map((row) => row.token)
     ));
 
     if (allTokens.length === 0) {
@@ -4200,6 +4212,17 @@ export async function buildApp({
       [latitude, longitude, uid, radiusKm]
     );
 
+    // P3: una sola consulta de tokens para todos los rescatistas cercanos.
+    const tokensByRescuer = new Map<string, string[]>();
+    for (const row of await fcmService.getTokensByUsers(
+      db,
+      nearbyRes.rows.map((r: { user_id: string }) => String(r.user_id))
+    )) {
+      const list = tokensByRescuer.get(row.userId) ?? [];
+      list.push(row.token);
+      tokensByRescuer.set(row.userId, list);
+    }
+
     let notifiedCount = 0;
     const notifiedUserIds: string[] = [];
 
@@ -4209,11 +4232,7 @@ export async function buildApp({
       const bearingDeg = calculateBearingDegrees(row.lat, row.lng, latitude, longitude);
       const cardinal = degreesToCardinal(bearingDeg);
 
-      const tokenRes = await db.query(
-        `SELECT token FROM fcm_tokens WHERE user_id = $1`,
-        [row.user_id]
-      );
-      const tokens = tokenRes.rows.map((r: { token: string }) => r.token);
+      const tokens = tokensByRescuer.get(String(row.user_id)) ?? [];
 
       if (tokens.length > 0) {
         await fcmService.sendSosProximity(tokens, {
@@ -5712,16 +5731,17 @@ export async function buildApp({
       ]
     );
 
+    // P3: N actualizaciones de telemetría -> 1 consulta.
     if (Array.isArray(body.participants)) {
-      for (const p of body.participants) {
-        await db.query(
-          `UPDATE ride_participants
-           SET has_mesh_contact = $1,
-               presence_pct = $2
-           WHERE ride_id = $3 AND user_id = $4`,
-          [Boolean(p.hasMeshContact), Number(p.presencePct ?? 0), rideId, p.userId]
-        );
-      }
+      await batchUpdateParticipantTelemetry(
+        db,
+        rideId,
+        body.participants.map((p: { userId: string; hasMeshContact?: boolean; presencePct?: number }) => ({
+          userId: String(p.userId),
+          hasMeshContact: Boolean(p.hasMeshContact),
+          presencePct: Number(p.presencePct ?? 0)
+        }))
+      );
     }
 
     // Evaluar R6.6 a nivel de rodada y participante:
@@ -5744,10 +5764,14 @@ export async function buildApp({
     const skippedUsers: Array<{ userId: string; reason: string }> = [];
 
     if (rideMeetsR66) {
+      // P3: se clasifica a los participantes y se envían todas las escrituras
+      // y lecturas de progreso en lotes fijos, independientes de N.
+      const alreadyCounted: string[] = [];
+      const candidates: RankCandidate[] = [];
       for (const p of allPartsRes.rows) {
         const userId = String(p.user_id);
         if (Boolean(p.counted_for_rank)) {
-          countedUsers.push(userId);
+          alreadyCounted.push(userId);
           continue;
         }
         if (!p.has_mesh_contact) {
@@ -5758,87 +5782,68 @@ export async function buildApp({
           skippedUsers.push({ userId, reason: 'PRESENCE_BELOW_70_PCT' });
           continue;
         }
+        candidates.push({ userId, rideRole: p.ride_role ? String(p.ride_role) : null });
+      }
+      countedUsers.push(...alreadyCounted);
 
-        try {
-          // El trigger `trg_ride_participants_enforce_r66` en PostgreSQL 16 valida todas las condiciones R6.6
-          // incluyendo el tope de máximo 3 rodadas válidas por día
-          await db.query(
-            `UPDATE ride_participants
-             SET counted_for_rank = true, counted_at = $1
-             WHERE ride_id = $2 AND user_id = $3`,
-            [closedAtIso, rideId, userId]
-          );
+      const marked = await batchMarkCountedParticipants(db, rideId, closedAtIso, candidates);
+      skippedUsers.push(...marked.skipped);
 
-          // Cálculo de XP según GAMIFICATION.md §7:
-          const baseXP = 10;
-          const distanceXP = Math.floor(distanceKm / 50);
-          const roleXP =
-            p.ride_role === 'capitan_rodada'
-              ? 5
-              : p.ride_role === 'sweep'
-                ? 3
-                : p.ride_role === 'scout'
-                  ? 2
-                  : 0;
-          const earnedXP = baseXP + distanceXP + roleXP;
+      const progressBefore = await batchReadRankProgress(db, marked.counted);
+      const roleByUser = new Map(candidates.map((c) => [c.userId, c.rideRole]));
+      const currentMonth = closedAtIso.slice(0, 7);
+      const rankUpdates: RankUpsertEntry[] = [];
+      const badgeUsers: BadgeProgress[] = [];
 
-          const currentMonth = closedAtIso.slice(0, 7);
-          const rankRes = await db.query(
-            `SELECT valid_rides, total_km, streak_months, last_ride_month, xp
-             FROM rank_progress WHERE user_id = $1`,
-            [userId]
-          );
+      for (const userId of marked.counted) {
+        // Cálculo de XP según GAMIFICATION.md §7 (idéntico al bucle anterior).
+        const baseXP = 10;
+        const distanceXP = Math.floor(distanceKm / 50);
+        const roleXP =
+          roleByUser.get(userId) === 'capitan_rodada'
+            ? 5
+            : roleByUser.get(userId) === 'sweep'
+              ? 3
+              : roleByUser.get(userId) === 'scout'
+                ? 2
+                : 0;
+        const earnedXP = baseXP + distanceXP + roleXP;
 
-          let newStreak = 1;
-          let streakBonusXP = 0;
-          if (rankRes.rows.length > 0) {
-            const lastMonth = rankRes.rows[0].last_ride_month;
-            const currentStreak = Number(rankRes.rows[0].streak_months ?? 0);
-            if (lastMonth === currentMonth) {
-              newStreak = Math.max(1, currentStreak);
-            } else if (lastMonth && isConsecutiveMonth(lastMonth, currentMonth)) {
-              newStreak = currentStreak + 1;
-              if (newStreak % 3 === 0) {
-                streakBonusXP = 20; // +20 XP por racha de 3 meses
-              }
-            } else {
-              newStreak = 1;
-            }
+        const before = progressBefore.get(userId);
+        let newStreak = 1;
+        let streakBonusXP = 0;
+        if (before) {
+          if (before.lastRideMonth === currentMonth) {
+            newStreak = Math.max(1, before.streakMonths);
+          } else if (before.lastRideMonth && isConsecutiveMonth(before.lastRideMonth, currentMonth)) {
+            newStreak = before.streakMonths + 1;
+            if (newStreak % 3 === 0) streakBonusXP = 20; // +20 XP por racha de 3 meses
           }
+        }
 
-          const totalEarnedXP = earnedXP + streakBonusXP;
-
-          await db.query(
-            `INSERT INTO rank_progress (user_id, valid_rides, total_km, streak_months, last_ride_month, xp)
-             VALUES ($1, 1, $2, $3, $4, $5)
-             ON CONFLICT (user_id) DO UPDATE SET
-               valid_rides = rank_progress.valid_rides + 1,
-               total_km = rank_progress.total_km + $2,
-               streak_months = $3,
-               last_ride_month = $4,
-               xp = rank_progress.xp + $5`,
-            [userId, distanceKm, newStreak, currentMonth, totalEarnedXP]
-          );
-
-          const updatedKmRes = await db.query(
-            `SELECT total_km, valid_rides, streak_months FROM rank_progress WHERE user_id = $1`,
-            [userId]
-          );
-          const currentTotalKm = Number(updatedKmRes.rows[0]?.total_km ?? distanceKm);
-          const currentValidRides = Number(updatedKmRes.rows[0]?.valid_rides ?? 1);
-
-          await awardMileageAndExperienceBadges(db, userId, currentTotalKm, currentValidRides, newStreak, {
+        rankUpdates.push({
+          userId,
+          streakMonths: newStreak,
+          lastRideMonth: currentMonth,
+          earnedXp: earnedXP + streakBonusXP
+        });
+        badgeUsers.push({
+          userId,
+          totalKm: Number(before?.totalKm ?? 0) + Number(distanceKm),
+          validRides: Number(before?.validRides ?? 0) + 1,
+          streakMonths: newStreak,
+          ride: {
             started_at_night: startedAtNight,
             rained,
             offline_minutes: offlineMinutes,
             elevation_gain_m: elevationGainM
-          });
-
-          countedUsers.push(userId);
-        } catch (err) {
-          skippedUsers.push({ userId, reason: (err as Error).message });
-        }
+          }
+        });
       }
+
+      await batchUpsertRankProgress(db, distanceKm, rankUpdates);
+      await awardBadgesBatch(db, badgeUsers);
+      countedUsers.push(...marked.counted);
     } else {
       for (const p of allPartsRes.rows) {
         skippedUsers.push({
@@ -7121,87 +7126,14 @@ async function awardMileageAndExperienceBadges(
     elevation_gain_m?: number;
   }
 ): Promise<void> {
-  const mileageMilestones: Array<[number, string]> = [
-    [10, 'km_10_primeros_pasos'],
-    [50, 'km_50_rodador'],
-    [100, 'km_100_caminante'],
-    [500, 'km_500_viajero'],
-    [1000, 'km_1000_explorador'],
-    [5000, 'km_5000_aventurero'],
-    [10000, 'km_10000_trotamundos'],
-    [25000, 'km_25000_cartografo'],
-    [50000, 'km_50000_nomada'],
-    [100000, 'km_100000_legendario']
-  ];
-
-  for (const [km, code] of mileageMilestones) {
-    if (totalKm >= km) {
-      await db.query(
-        `INSERT INTO badges (id, family, code, receiver)
-         VALUES ($1, 'achievement', $2, $3)
-         ON CONFLICT DO NOTHING`,
-        [randomUUID(), code, userId]
-      );
-    }
-  }
-
-  if (validRides >= 1) {
+  // P3: la lista de códigos es única; el cierre usa la versión por lote.
+  const codes = badgeCodesForProgress({ userId, totalKm, validRides, streakMonths, ride });
+  for (const code of codes) {
     await db.query(
       `INSERT INTO badges (id, family, code, receiver)
-       VALUES ($1, 'achievement', 'exp_primera_rodada', $2)
+       VALUES ($1, 'achievement', $2, $3)
        ON CONFLICT DO NOTHING`,
-      [randomUUID(), userId]
-    );
-  }
-
-  const streakMilestones: Array<[number, string]> = [
-    [3, 'streak_3_meses'],
-    [6, 'streak_6_meses'],
-    [12, 'streak_12_meses'],
-    [24, 'streak_24_imparable'],
-    [36, 'streak_36_eterno']
-  ];
-  for (const [months, code] of streakMilestones) {
-    if (streakMonths >= months) {
-      await db.query(
-        `INSERT INTO badges (id, family, code, receiver)
-         VALUES ($1, 'achievement', $2, $3)
-         ON CONFLICT DO NOTHING`,
-        [randomUUID(), code, userId]
-      );
-    }
-  }
-
-  if (ride.started_at_night) {
-    await db.query(
-      `INSERT INTO badges (id, family, code, receiver)
-       VALUES ($1, 'achievement', 'exp_rodada_nocturna', $2)
-       ON CONFLICT DO NOTHING`,
-      [randomUUID(), userId]
-    );
-  }
-  if (ride.rained) {
-    await db.query(
-      `INSERT INTO badges (id, family, code, receiver)
-       VALUES ($1, 'achievement', 'exp_bajo_la_lluvia', $2)
-       ON CONFLICT DO NOTHING`,
-      [randomUUID(), userId]
-    );
-  }
-  if ((ride.offline_minutes ?? 0) >= 30) {
-    await db.query(
-      `INSERT INTO badges (id, family, code, receiver)
-       VALUES ($1, 'achievement', 'exp_sin_cobertura', $2)
-       ON CONFLICT DO NOTHING`,
-      [randomUUID(), userId]
-    );
-  }
-  if ((ride.elevation_gain_m ?? 0) >= 500) {
-    await db.query(
-      `INSERT INTO badges (id, family, code, receiver)
-       VALUES ($1, 'achievement', 'exp_rodada_montana', $2)
-       ON CONFLICT DO NOTHING`,
-      [randomUUID(), userId]
+      [randomUUID(), code, userId]
     );
   }
 }

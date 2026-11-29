@@ -1,6 +1,6 @@
 # Fastify y `pg.Pool`
 
-Fecha: 2026-11-29. Diagnóstico inicial sobre `backend/src`, `backend/scripts` y `backend/test`, con registro posterior de las mejoras P1, P2 y P5 aplicadas. P3 y P4 quedan diferidos a una fase posterior.
+Fecha: 2026-11-29. Diagnóstico inicial sobre `backend/src`, `backend/scripts` y `backend/test`, con registro posterior de las mejoras P1, P2, P5 y P3 aplicadas. P4 queda pendiente en esta fase.
 
 ## 1. Configuración actual del pool
 
@@ -28,10 +28,10 @@ Fecha: 2026-11-29. Diagnóstico inicial sobre `backend/src`, `backend/scripts` y
 
 | Ubicación | Patrón | Consultas por elemento |
 |---|---|---:|
-| `app.ts:5744-5827` | Cierre de rodada | 3–4 + badges |
-| `lib/clubDecisions.ts:307-320` | Listado de decisiones | 3 |
-| `app.ts:3936-3961` + `lib/fcm.ts:104,116` | Notificaciones | 2 por destinatario |
-| `app.ts:4204-4209` | Rescatistas cercanos | 1 por rescatista |
+| `app.ts` cierre de rodada | Cierre de rodada | 3–4 + badges → **6 fijos (P3)** |
+| `lib/clubDecisions.ts` listado de decisiones | Listado de decisiones | 3 por decisión → **1 total (P3)** |
+| `app.ts` notificaciones + `lib/fcm.ts` | Notificaciones | 2 por destinatario → **1 total (P3)** |
+| `app.ts` rescatistas cercanos | Rescatistas cercanos | 1 por rescatista → **1 total (P3)** |
 | `app.ts:4695` / `4871` + `subscriptions.ts:365` | Reconciliación RTDN | 2 lecturas + hasta 4 escrituras por grupo |
 | `app.ts:5330` / `5713` | Participantes | 1 |
 | `app.ts:7134,7161` | Hitos de millaje/racha | 1 por hito (arrays fijos) |
@@ -72,10 +72,10 @@ Detalle y propuestas de reescritura en [`consultas_optimizadas.md §4`](consulta
 |---|---|---|
 | 1 (P1) | `statement_timeout` / `query_timeout` | **Aplicado** (ver §7) |
 | 2 (P2) | Un solo pool inyectado | **Aplicado** (ver §8) |
-| 3 (P3) | Batch de N+1 | **Diferido** (fase posterior) |
-| 4 (P4) | `LIMIT` + cursor | **Diferido** (fase posterior) |
+| 3 (P3) | Batch de N+1 | **Aplicado** (ver §11) |
+| 4 (P4) | `LIMIT` + cursor | Pendiente en esta fase |
 | 5 (P5) | Tipar `connect()` en `DbExecutor` | **Aplicado** (ver §9) |
-| 6 | Tests de regresión de queries por request | **Diferido** junto con P3/P4 |
+| 6 | Tests de regresión de queries por request | **Aplicado para P3** (ver §11); se ampliará con P4 |
 
 ## 7. Registro P1 — timeouts
 
@@ -127,4 +127,30 @@ Además, `npm run typecheck` pasa sin errores. Resultado: 4 tests en 145 ms.
 | `npm run typecheck` | Sin errores |
 | `git show --stat` | Ejecutado en los 3 commits atómicos; sin `amend` ni `push` |
 
-No se modificaron P3 (batches N+1) ni P4 (`LIMIT`/cursor), que quedan para la fase posterior. GATT, cifrado, `HeartbeatFrame`, voz y lógica de liderazgo (`group_leaders`, `canPublishClubRoute`) permanecen intactos.
+En ese momento P3 y P4 seguían pendientes; P3 se aplicó después (§11). P4 (`LIMIT`/cursor) queda para la siguiente tarea. GATT, cifrado, `HeartbeatFrame`, voz y lógica de liderazgo (`group_leaders`, `canPublishClubRoute`) permanecen intactos.
+
+## 11. Registro P3 — batches N+1
+
+**Cambios:**
+
+| Bucle anterior | Reescritura | Archivo |
+|---|---|---|
+| Cierre de rodada: N actualizaciones de telemetría | `UPDATE … FROM unnest($1::uuid[], $2::boolean[], $3::numeric[])` | `lib/rideCloseBatches.ts` |
+| Cierre de rodada: N actualizaciones de `counted_for_rank` + tope diario | 1 consulta de tope diario (`ANY`) + 1 `UPDATE … RETURNING` | `lib/rideCloseBatches.ts` |
+| Cierre de rodada: 2N consultas de `rank_progress` | 1 `SELECT … ANY` + 1 `INSERT … SELECT FROM unnest … ON CONFLICT` | `lib/rideCloseBatches.ts` |
+| Cierre de rodada: hasta ~15N inserciones de badges | 1 `INSERT … SELECT FROM unnest($1::uuid[], $2::text[], $3::uuid[])` | `lib/rideCloseBatches.ts` |
+| Notificaciones: 2 consultas por destinatario | 1 consulta con CTE `requested/latest_consent/allowed` | `lib/fcm.ts` (`getActiveTokensByUsers`) |
+| SOS cercano: 1 consulta por rescatista | 1 consulta `WHERE user_id = ANY($1::uuid[])` | `lib/fcm.ts` (`getTokensByUsers`) |
+| Decisiones: 3 consultas por decisión | 1 consulta con CTEs `visible/eligible/receipts/tallies` | `lib/clubDecisions.ts` |
+
+`app.ts` conserva la semántica de XP, racha y motivo R6.6 del trigger; el CTE `eligible` replica `countEligibleVoters` sin cambiar la lógica de `group_leaders`. El fallback individual del `UPDATE` masivo solo se ejecuta si el trigger rechaza una fila no prevista.
+
+**Prueba:** `backend/test/p3_batch_queries.test.ts` (8 tests, 9 ms) usa un `DbExecutor` que cuenta consultas:
+
+- FCM: 6 usuarios → 1 consulta; 5 usuarios sin consent filter → 1; `getActiveTokensForUser` → 1.
+- Decisiones: 5 decisiones → 4 consultas fijas (3 de audiencias + 1 de decisiones), frente a 18 antes.
+- Cierre: 8 telemetría → 1; 6 participantes → 2 (tope + conteo) con el motivo exacto `R6.6: … máximo de 3 rodadas válidas en el día 2026-10-24`; 7 usuarios → 1 lectura y 1 escritura de `rank_progress`; 6 usuarios → 1 inserción de badges.
+
+**Verificación funcional:** 8 archivos / 49 tests en verde: `p3_batch_queries`, `phase3_rides_manifest`, `phase6_gamification`, `phase7_hardening_backend`, `club_custom_roles_decisions`, `phase7_fcm_notifications`, `phase7_sos_radar`, `phase7_sos_mesh_bridge`. `npm run typecheck` limpio.
+
+Dos correcciones detectadas por esos tests y resueltas antes del commit: `EXCLUDED` debe usar nombres de columna destino (`xp`, no el alias `earned_xp`), y el total de km para badges debe sumar `distanceKm` al valor previo (la consulta antigua releía la fila ya actualizada).

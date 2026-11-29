@@ -94,30 +94,78 @@ export class FcmService {
   }
 
   /**
-   * Obtiene los tokens FCM activos de un usuario respetando el consentimiento R15
+   * Obtiene los tokens FCM activos de un usuario respetando el consentimiento R15.
+   * P3: delega en la versión por lote para que el coste en BD sea constante.
    */
   public async getActiveTokensForUser(
     db: DbExecutor,
     userId: string
   ): Promise<string[]> {
-    // Regla R15: Verificar si el usuario otorgó consentimiento de notificaciones
-    const consentRes = await db.query(
-      `SELECT granted FROM consents
-       WHERE user_id = $1 AND kind = 'notifications' AND revoked_at IS NULL
-       ORDER BY created_at DESC LIMIT 1`,
-      [userId]
+    const rows = await this.getActiveTokensByUsers(db, [userId]);
+    return rows.filter((row) => row.userId === userId).map((row) => row.token);
+  }
+
+  /**
+   * P3 — Tokens de N usuarios en una sola consulta, sin filtro de consentimiento.
+   * Se usa donde el SQL de origen ya exige `consents.granted = TRUE` (SOS cercano).
+   */
+  public async getTokensByUsers(
+    db: DbExecutor,
+    userIds: string[]
+  ): Promise<Array<{ userId: string; token: string }>> {
+    const uniqueUserIds = Array.from(new Set(userIds));
+    if (uniqueUserIds.length === 0) return [];
+
+    const res = await db.query<{ user_id: string; token: string }>(
+      `SELECT t.user_id::text AS user_id, t.token
+       FROM fcm_tokens t
+       WHERE t.user_id = ANY($1::uuid[])
+       ORDER BY t.user_id, t.token`,
+      [uniqueUserIds]
     );
 
-    // Si existe registro explícito de consentimiento denegado (granted = false), no enviar
-    if (consentRes.rows.length > 0 && consentRes.rows[0].granted === false) {
-      return [];
-    }
+    return res.rows.map((row) => ({ userId: String(row.user_id), token: row.token }));
+  }
 
-    const res = await db.query(
-      `SELECT token FROM fcm_tokens WHERE user_id = $1`,
-      [userId]
+  /**
+   * P3 — Una sola consulta para N usuarios.
+   *
+   * Conserva la regla R15 original: se ignora el último consentimiento si fue
+   * revocado (`revoked_at IS NOT NULL`); si no hay registro o el último es
+   * `granted = true`, se envía; si el último es `granted = false`, no se envía.
+   */
+  public async getActiveTokensByUsers(
+    db: DbExecutor,
+    userIds: string[]
+  ): Promise<Array<{ userId: string; token: string }>> {
+    const uniqueUserIds = Array.from(new Set(userIds));
+    if (uniqueUserIds.length === 0) return [];
+
+    const res = await db.query<{ user_id: string; token: string }>(
+      `WITH requested AS (
+         SELECT DISTINCT unnest($1::uuid[]) AS user_id
+       ),
+       latest_consent AS (
+         SELECT DISTINCT ON (c.user_id) c.user_id, c.granted
+         FROM consents c
+         JOIN requested r ON r.user_id = c.user_id
+         WHERE c.kind = 'notifications' AND c.revoked_at IS NULL
+         ORDER BY c.user_id, c.created_at DESC
+       ),
+       allowed AS (
+         SELECT r.user_id
+         FROM requested r
+         LEFT JOIN latest_consent c ON c.user_id = r.user_id
+         WHERE c.user_id IS NULL OR c.granted = TRUE
+       )
+       SELECT t.user_id::text AS user_id, t.token
+       FROM fcm_tokens t
+       JOIN allowed a ON a.user_id = t.user_id
+       ORDER BY t.user_id, t.token`,
+      [uniqueUserIds]
     );
-    return res.rows.map((r) => r.token);
+
+    return res.rows.map((row) => ({ userId: String(row.user_id), token: row.token }));
   }
 
   /**

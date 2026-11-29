@@ -274,6 +274,9 @@ export async function listVisibleDecisionsForUser(
   const userAudiences = await getUserAudiencesInGroup(db, groupId, userId);
   if (userAudiences.size === 0) return [];
 
+  // P3: visible, electores, votos y conteos se resuelven en UNA consulta.
+  // El CTE `eligible` replica exactamente countEligibleVoters() pero para todas
+  // las decisiones visibles, sin alterar la lógica de group_leaders.
   const res = await db.query<{
     id: string;
     group_id: string;
@@ -288,47 +291,96 @@ export async function listVisibleDecisionsForUser(
     closes_at: Date | string;
     closed_at: Date | string | null;
     has_voted: boolean;
+    total_votes: number | string;
+    eligible_count: number | string;
+    tallies: Array<{ option_index: number; votes_count: number }> | null;
   }>(
-    `SELECT d.id, d.group_id, d.title, d.description, d.category, d.options,
-            d.allowed_audiences, d.min_quorum_percent, d.state, d.created_at,
-            d.closes_at, d.closed_at,
-            EXISTS(
-              SELECT 1 FROM club_decision_receipts r
-              WHERE r.decision_id = d.id AND r.user_id = $2
-            ) AS has_voted
-     FROM club_decisions d
-     WHERE d.group_id = $1
-       AND d.allowed_audiences && $3::text[]
-     ORDER BY d.created_at DESC`,
+    `WITH visible AS (
+       SELECT d.id, d.group_id, d.title, d.description, d.category, d.options,
+              d.allowed_audiences, d.min_quorum_percent, d.state, d.created_at,
+              d.closes_at, d.closed_at,
+              EXISTS(
+                SELECT 1 FROM club_decision_receipts r
+                WHERE r.decision_id = d.id AND r.user_id = $2
+              ) AS has_voted
+       FROM club_decisions d
+       WHERE d.group_id = $1
+         AND d.allowed_audiences && $3::text[]
+     ),
+     eligible AS (
+       SELECT v.id AS decision_id, COUNT(DISTINCT voter.user_id)::int AS eligible_count
+       FROM visible v
+       CROSS JOIN LATERAL (
+         SELECT gl.user_id
+         FROM group_leaders gl
+         WHERE gl.group_id = v.group_id
+           AND ('DIRECTIVA' = ANY(v.allowed_audiences)
+                OR (gl.is_principal = true AND 'FOUNDERS' = ANY(v.allowed_audiences)))
+         UNION
+         SELECT g.principal_leader AS user_id
+         FROM groups g
+         WHERE g.id = v.group_id
+           AND ('DIRECTIVA' = ANY(v.allowed_audiences) OR 'FOUNDERS' = ANY(v.allowed_audiences))
+         UNION
+         SELECT m.user_id
+         FROM memberships m
+         WHERE m.group_id = v.group_id
+           AND m.invite_state = 'accepted'
+           AND (
+             (m.status_kind = 'full' AND 'FULL_MEMBERS' = ANY(v.allowed_audiences))
+             OR (m.status_kind = 'prospect' AND 'PROSPECTS' = ANY(v.allowed_audiences))
+           )
+       ) voter
+       GROUP BY v.id
+     ),
+     receipts AS (
+       SELECT r.decision_id, COUNT(*)::int AS total_votes
+       FROM club_decision_receipts r
+       JOIN visible v ON v.id = r.decision_id
+       GROUP BY r.decision_id
+     ),
+     tallies AS (
+       SELECT t.decision_id, t.option_index, t.votes_count
+       FROM club_decision_tallies t
+       JOIN visible v ON v.id = t.decision_id
+     )
+     SELECT v.id, v.group_id, v.title, v.description, v.category, v.options,
+            v.allowed_audiences, v.min_quorum_percent, v.state, v.created_at,
+            v.closes_at, v.closed_at, v.has_voted,
+            COALESCE(r.total_votes, 0)::int AS total_votes,
+            COALESCE(e.eligible_count, 0)::int AS eligible_count,
+            COALESCE(t.tallies, '[]'::json) AS tallies
+     FROM visible v
+     LEFT JOIN receipts r ON r.decision_id = v.id
+     LEFT JOIN eligible e ON e.decision_id = v.id
+     LEFT JOIN LATERAL (
+       SELECT json_agg(
+                json_build_object('option_index', option_index, 'votes_count', votes_count)
+                ORDER BY option_index
+              ) AS tallies
+       FROM tallies
+       WHERE decision_id = v.id
+     ) t ON true
+     ORDER BY v.created_at DESC`,
     [groupId, userId, Array.from(userAudiences)]
   );
 
-  const items = [];
-  for (const row of res.rows) {
-    const talliesRes = await db.query<{ option_index: number; votes_count: number }>(
-      `SELECT option_index, votes_count
-       FROM club_decision_tallies
-       WHERE decision_id = $1
-       ORDER BY option_index ASC`,
-      [row.id]
-    );
-    const receiptsRes = await db.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count FROM club_decision_receipts WHERE decision_id = $1`,
-      [row.id]
-    );
-    const totalVotes = Number(receiptsRes.rows[0]?.count ?? 0);
-    const eligibleCount = await countEligibleVoters(db, groupId, row.allowed_audiences);
+  return res.rows.map((row) => {
+    const totalVotes = Number(row.total_votes ?? 0);
+    const eligibleCount = Number(row.eligible_count ?? 0);
     const quorumMet =
       row.min_quorum_percent === 0 ||
       (eligibleCount > 0 && totalVotes * 100 >= eligibleCount * row.min_quorum_percent);
 
-    const tallies = talliesRes.rows.map((t) => t.votes_count);
+    const tallies = (Array.isArray(row.tallies) ? row.tallies : []).map((t) =>
+      Number(t.votes_count)
+    );
     const winningOptionIndex =
       row.state === 'closed' && totalVotes > 0 && quorumMet
         ? tallies.reduce((bestIdx, val, idx, arr) => (val > arr[bestIdx] ? idx : bestIdx), 0)
         : null;
 
-    items.push({
+    return {
       id: row.id,
       groupId: row.group_id,
       title: row.title,
@@ -350,9 +402,8 @@ export async function listVisibleDecisionsForUser(
           ? row.closed_at.toISOString()
           : String(row.closed_at)
         : null
-    });
-  }
-  return items;
+    };
+  });
 }
 
 export async function castSecretVote(
