@@ -385,6 +385,24 @@
         <div class="kpi-grid" id="ops-health-kpis"></div>
         <div class="kpi-grid" id="ops-metrics-kpis"></div>
 
+        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin: 32px 0 12px; display: flex; align-items: center; gap: 8px;">
+          <span>🚨</span> Señales de riesgo
+          <span class="pill pill-grace" id="ops-alerts-updated">—</span>
+        </h3>
+        <div class="kpi-grid" id="ops-alerts-kpis"></div>
+        <div class="table-card">
+          <div class="table-toolbar">
+            <strong>Rutas con más fallos / latencia (ventana de 5 min)</strong>
+            <span class="section-desc" id="ops-routes-note">p95 observado en este proceso</span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr><th>Ruta</th><th>Peticiones</th><th>Fallos</th><th>Error rate</th><th>p95</th></tr>
+            </thead>
+            <tbody id="ops-routes-body"></tbody>
+          </table>
+        </div>
+
         <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
           <span>⚖️</span> Reportes UGC pendientes
           <span class="pill pill-grace" id="ops-reports-count">—</span>

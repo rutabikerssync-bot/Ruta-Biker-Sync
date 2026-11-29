@@ -21,6 +21,10 @@ describe('Módulo Ops — /v1/ops/*', () => {
   let reportedId: string;
   let reportApproveId: string;
   let reportBlockId: string;
+  let reportAlertId: string;
+  let sosEventId: string;
+  let rateLimitEventId: string;
+  let supportTicketId: string;
 
   beforeAll(async () => {
     const dbName = new URL(TEST_DB_URL).pathname.replace(/^\//, '');
@@ -37,6 +41,10 @@ describe('Módulo Ops — /v1/ops/*', () => {
     reportedId = randomUUID();
     reportApproveId = randomUUID();
     reportBlockId = randomUUID();
+    reportAlertId = randomUUID();
+    sosEventId = randomUUID();
+    rateLimitEventId = randomUUID();
+    supportTicketId = randomUUID();
     const suffix = Date.now().toString(36);
     const groupName = `ops test ${suffix}`;
 
@@ -62,6 +70,26 @@ describe('Módulo Ops — /v1/ops/*', () => {
               ($5, $2, $3, $4, 'harassment', 'escalated', now() - interval '25 hours')`,
       [reportApproveId, reporterId, reportedId, groupId, reportBlockId]
     );
+    await db.query(
+      `INSERT INTO moderation_reports (id, reporter, reported, group_id, reason, state, created_at)
+       VALUES ($1, $2, $3, $4, 'dangerous', 'reviewing', now() - interval '3 hours')`,
+      [reportAlertId, reporterId, reportedId, groupId]
+    );
+    await db.query(
+      `INSERT INTO sos_events (id, user_id, latitude, longitude, status, created_at)
+       VALUES ($1, $2, 19.43, -99.13, 'active', now())`,
+      [sosEventId, leaderId]
+    );
+    await db.query(
+      `INSERT INTO rate_limit_events (id, scope, ip, user_id, created_at)
+       VALUES ($1, 'auth', '203.0.113.77', NULL, now())`,
+      [rateLimitEventId]
+    );
+    await db.query(
+      `INSERT INTO support_tickets (id, user_id, subject, category, priority, status, created_at, updated_at)
+       VALUES ($1, $2, 'SOS sin respuesta', 'safety_sos', 'critical', 'open', now() - interval '25 hours', now() - interval '25 hours')`,
+      [supportTicketId, leaderId]
+    );
 
     app = await buildApp({
       db,
@@ -75,8 +103,11 @@ describe('Módulo Ops — /v1/ops/*', () => {
     if (db) {
       await db.query(`DELETE FROM moderation_reports WHERE group_id = $1`, [groupId]);
       await db.query(`DELETE FROM admin_audit_logs WHERE target_id = ANY($1::text[])`, [
-        [reporterId, reportedId, reportApproveId, reportBlockId]
+        [reporterId, reportedId, reportApproveId, reportBlockId, reportAlertId]
       ]);
+      await db.query(`DELETE FROM support_tickets WHERE id = $1`, [supportTicketId]);
+      await db.query(`DELETE FROM rate_limit_events WHERE id = $1`, [rateLimitEventId]);
+      await db.query(`DELETE FROM sos_events WHERE id = $1`, [sosEventId]);
       await db.query(`DELETE FROM groups WHERE id = $1`, [groupId]);
       await db.query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[leaderId, reporterId, reportedId]]);
       await db.end();
@@ -86,6 +117,7 @@ describe('Módulo Ops — /v1/ops/*', () => {
   const protectedRoutes: Array<{ method: 'GET' | 'POST'; url: string; body?: unknown }> = [
     { method: 'GET', url: '/v1/ops/health' },
     { method: 'GET', url: '/v1/ops/metrics' },
+    { method: 'GET', url: '/v1/ops/alerts' },
     { method: 'GET', url: '/v1/ops/ugc/reports' },
     { method: 'POST', url: `/v1/ops/ugc/reports/${reportApproveId}/resolve`, body: { action: 'approve' } },
     { method: 'GET', url: '/v1/ops/ugc/blocked' },
@@ -169,6 +201,34 @@ describe('Módulo Ops — /v1/ops/*', () => {
     expect(body.requests.lastMinute).toBeGreaterThan(0);
     expect(body.requests.errorRatePctLastMinute).toBeGreaterThanOrEqual(0);
     expect(typeof body.uptimeSeconds).toBe('number');
+  });
+
+  it('alertas expone señales reales de riesgo y rutas observadas', async () => {
+    await app.inject({ method: 'GET', url: '/v1/ops/rides/public', headers: headers(TEST_ADMIN_KEY) });
+    const res = await app.inject({ method: 'GET', url: '/v1/ops/alerts', headers: headers(TEST_ADMIN_KEY) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+
+    expect(body.sos.active).toBeGreaterThanOrEqual(1);
+    expect(
+      body.sos.avgResolutionMinutesLast24h === null || typeof body.sos.avgResolutionMinutesLast24h === 'number'
+    ).toBe(true);
+
+    expect(body.rateLimit.windowMinutes).toBe(60);
+    expect(body.rateLimit.eventsLastHour).toBeGreaterThanOrEqual(1);
+    expect(body.rateLimit.byScope.map((s: { scope: string }) => s.scope)).toContain('auth');
+    expect(body.rateLimit.topIps.map((s: { ip: string }) => s.ip)).toContain('203.0.113.77');
+
+    expect(body.ugcSla.slaHours).toBe(24);
+    expect(body.ugcSla.pendingCount).toBeGreaterThanOrEqual(1);
+    expect(body.ugcSla.oldestPendingHours).toBeGreaterThan(24);
+    expect(body.ugcSla.resolvedLast30d).toBeGreaterThanOrEqual(0);
+
+    expect(body.support.criticalOpen).toBeGreaterThanOrEqual(1);
+    expect(body.support.unansweredOver24h).toBeGreaterThanOrEqual(1);
+    expect(body.support.oldestUnansweredHours).toBeGreaterThan(24);
+
+    expect(body.routes.some((route: { route: string }) => route.route === '/v1/ops/rides/public')).toBe(true);
   });
 
   it('lista reportes pendientes y marca los que exceden 24 h', async () => {

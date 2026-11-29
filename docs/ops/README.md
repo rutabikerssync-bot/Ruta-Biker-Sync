@@ -17,6 +17,7 @@ La pestaña se actualiza automáticamente cada **30 s**; el botón **🔄 Actual
 |---|---|
 | Estado de salud | `GET /v1/ops/health`: DB, conexiones del pool, Redis (no aplica), uptime y versión. Rojo si DB o pool fallan. |
 | Métricas en vivo | `GET /v1/ops/metrics`: p95, p99, peticiones/minuto, error rate y conexiones PG activas. |
+| Señales de riesgo | `GET /v1/ops/alerts`: SOS activos y tiempo real de resolución, eventos de rate-limit por IP, cumplimiento SLA UGC, tickets críticos/sin respuesta y rutas con más fallos o latencia. |
 | Reportes UGC pendientes | `GET /v1/ops/ugc/reports`: botones **Aprobar**, **Rechazar** y **Bloquear usuario**. Marca reportes con más de 24 h. |
 | Usuarios bloqueados | `GET /v1/ops/ugc/blocked`: botón **Desbloquear**. |
 | Rodadas públicas | `GET /v1/ops/rides/public`: indicador `REVISAR` cuando título o descripción contienen contenido objetable. |
@@ -28,7 +29,8 @@ Todos requieren `x-admin-key: <ADMIN_API_KEY>` (o `Authorization: Bearer <ADMIN_
 | Método | Ruta | Respuesta |
 |---|---|---|
 | `GET` | `/v1/ops/health` | `200` operativo / `503` si DB caída o pool fuera de límite. Incluye `db`, `pool`, `redis`, `uptimeSeconds`, `version`. |
-| `GET` | `/v1/ops/metrics` | `p95`, `p99`, `requests.lastMinute`, `errorRatePctLastMinute`, `connections`. |
+| `GET` | `/v1/ops/metrics` | `p95`, `p99`, `requests.lastMinute`, `errorRatePctLastMinute`, `connections`, `byRoute`. |
+| `GET` | `/v1/ops/alerts` | `sos`, `rateLimit`, `ugcSla`, `support` y `routes` con las señales de riesgo reales. |
 | `GET` | `/v1/ops/ugc/reports?limit=50` | Reportes en estado `open`/`reviewing`/`escalated`, con `ageHours` y `overdue`. |
 | `POST` | `/v1/ops/ugc/reports/:id/resolve` | `{ "action": "approve" \| "reject" \| "block_user", "notes": "..." }`. `409` si ya resuelto. |
 | `GET` | `/v1/ops/ugc/blocked?limit=50` | Usuarios `suspended` con razón y fecha de bloqueo UGC. |
@@ -50,6 +52,7 @@ curl.exe -H "x-admin-key: $env:ADMIN_API_KEY" `
 - `connections.total` viene de `pg_stat_activity` para la BD actual; `configuredMax` (50) debe coincidir con `max` de `src/db/pool.ts`. Si `pg_stat_activity` no está disponible, el campo es `unknown` y **no** hace fallar health.
 - No hay Redis en el stack: `redis.status = "not_applicable"`. Si se configura `REDIS_URL`, se reporta `unknown` con una nota; no se finge un chequeo que no existe.
 - El bloqueo UGC usa `users.status = 'suspended'` como fuente de verdad y deja razón/auditoría en `admin_audit_logs` (`UGC_USER_BLOCKED` / `UGC_USER_UNBLOCKED`).
+- `/v1/ops/alerts` solo consulta datos observados: `sos_events`, `rate_limit_events`, `moderation_reports` + `admin_audit_logs` (`UGC_REPORT_*`), `support_tickets` + `support_ticket_messages`, y la ventana en memoria de `opsMetrics`. Si no hay muestras, devuelve `null` o `0`, nunca un promedio inventado.
 
 ## Archivos
 

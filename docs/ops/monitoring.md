@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Salud extendida | `GET https://ruta-biker-sync.onrender.com/v1/ops/health` | `200` con `checks.db="ok"` | `503` o `checks.db="error"` |
 | Sonda pública básica | `GET https://ruta-biker-sync.onrender.com/health` | `200 {"status":"ok","db":"ok"}` | cualquier otro código |
+| Señales de riesgo | `GET https://ruta-biker-sync.onrender.com/v1/ops/alerts` | `200` con `sos`, `rateLimit`, `ugcSla`, `support` y `routes` | cualquier otro código; umbral de alerta: `sos.active > 0` o `ugcSla.oldestPendingHours > 24` |
 
 `/v1/ops/health` **está protegido** con `ADMIN_API_KEY`: el monitor debe enviar la cabecera `x-admin-key`. `/health` sigue público para una comprobación mínima sin secretos. No se debe publicar la clave en el dashboard del monitor ni en logs.
 

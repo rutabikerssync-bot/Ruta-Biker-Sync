@@ -18,6 +18,10 @@ describe('Panel unificado de Operaciones', () => {
     expect(html).toContain('id="tab-ops"');
     expect(html).toContain('id="ops-health-kpis"');
     expect(html).toContain('id="ops-metrics-kpis"');
+    expect(html).toContain('id="ops-alerts-kpis"');
+    expect(html).toContain('id="ops-alerts-updated"');
+    expect(html).toContain('id="ops-routes-body"');
+    expect(html).toContain('Señales de riesgo');
     expect(html).toContain('id="ops-reports-body"');
     expect(html).toContain('id="ops-blocked-body"');
     expect(html).toContain('id="ops-rides-body"');
@@ -38,6 +42,8 @@ describe('Panel unificado de Operaciones', () => {
     expect(js).toContain('window.AdminApi');
     expect(js).toContain('/v1/ops/health');
     expect(js).toContain('/v1/ops/metrics');
+    expect(js).toContain('/v1/ops/alerts');
+    expect(js).toContain('function renderAlerts(data)');
     expect(js).toContain('/v1/ops/ugc/reports');
     expect(js).toContain('/v1/ops/ugc/blocked');
     expect(js).toContain('/v1/ops/rides/public');

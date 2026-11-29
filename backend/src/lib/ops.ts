@@ -13,7 +13,7 @@ import type { DbExecutor } from '../db/pool.js';
 import { logAdminAction, verifyAdminAccess } from './admin.js';
 import { parseListLimit } from './pagination.js';
 import { containsObjectionableContent } from './ugcFilter.js';
-import { OpsMetricsCollector, type OpsMetricsSnapshot } from './opsMetrics.js';
+import { OpsMetricsCollector, type OpsMetricsSnapshot, type OpsRouteSnapshot } from './opsMetrics.js';
 
 const PENDING_REPORT_STATES = ['open', 'reviewing', 'escalated'] as const;
 const DEFAULT_POOL_MAX = 50; // debe coincidir con `max` en src/db/pool.ts
@@ -140,6 +140,168 @@ function redisState(env: NodeJS.ProcessEnv): Record<string, unknown> {
   };
 }
 
+export interface OpsAlertsSnapshot {
+  generatedAt: string;
+  sos: {
+    active: number;
+    resolvedLast24h: number;
+    cancelledLast24h: number;
+    avgResolutionMinutesLast24h: number | null;
+  };
+  rateLimit: {
+    windowMinutes: 60;
+    eventsLastHour: number;
+    byScope: Array<{ scope: string; events: number; distinctIps: number }>;
+    topIps: Array<{ ip: string; events: number }>;
+  };
+  ugcSla: {
+    slaHours: 24;
+    pendingCount: number;
+    oldestPendingHours: number | null;
+    resolvedLast30d: number;
+    withinSla: number;
+    compliancePct: number | null;
+    avgResolutionHoursLast30d: number | null;
+  };
+  support: {
+    criticalOpen: number;
+    unansweredOver24h: number;
+    oldestUnansweredHours: number | null;
+  };
+  routes: OpsRouteSnapshot[];
+}
+
+async function readSosSignals(db: DbExecutor): Promise<OpsAlertsSnapshot['sos']> {
+  const res = await db.query(
+    `SELECT
+       COUNT(*) FILTER (WHERE status = 'active')::int AS active,
+       COUNT(*) FILTER (WHERE status = 'resolved' AND created_at >= now() - interval '24 hours')::int AS resolved_24h,
+       COUNT(*) FILTER (WHERE status = 'cancelled' AND created_at >= now() - interval '24 hours')::int AS cancelled_24h,
+       ROUND(AVG(EXTRACT(EPOCH FROM (resolved_at - created_at))/60) FILTER (
+         WHERE resolved_at IS NOT NULL
+           AND status IN ('resolved', 'cancelled')
+           AND created_at >= now() - interval '24 hours'
+       )::numeric, 1) AS avg_minutes
+     FROM sos_events`
+  );
+  const row = (res.rows[0] ?? {}) as Record<string, unknown>;
+  return {
+    active: asNumber(row.active),
+    resolvedLast24h: asNumber(row.resolved_24h),
+    cancelledLast24h: asNumber(row.cancelled_24h),
+    avgResolutionMinutesLast24h: row.avg_minutes == null ? null : asNumber(row.avg_minutes)
+  };
+}
+
+async function readRateLimitSignals(db: DbExecutor): Promise<OpsAlertsSnapshot['rateLimit']> {
+  const [byScope, topIps] = await Promise.all([
+    db.query(
+      `SELECT scope, COUNT(*)::int AS events, COUNT(DISTINCT ip)::int AS distinct_ips
+       FROM rate_limit_events
+       WHERE created_at >= now() - interval '1 hour'
+       GROUP BY scope
+       ORDER BY events DESC`
+    ),
+    db.query(
+      `SELECT ip, COUNT(*)::int AS events
+       FROM rate_limit_events
+       WHERE created_at >= now() - interval '1 hour'
+       GROUP BY ip
+       ORDER BY events DESC
+       LIMIT 5`
+    )
+  ]);
+  return {
+    windowMinutes: 60,
+    eventsLastHour: byScope.rows.reduce((sum, row) => sum + asNumber((row as Record<string, unknown>).events), 0),
+    byScope: byScope.rows.map((row) => {
+      const item = row as Record<string, unknown>;
+      return {
+        scope: String(item.scope ?? 'unknown'),
+        events: asNumber(item.events),
+        distinctIps: asNumber(item.distinct_ips)
+      };
+    }),
+    topIps: topIps.rows.map((row) => {
+      const item = row as Record<string, unknown>;
+      return { ip: String(item.ip ?? 'unknown'), events: asNumber(item.events) };
+    })
+  };
+}
+
+async function readUgcSlaSignals(db: DbExecutor): Promise<OpsAlertsSnapshot['ugcSla']> {
+  const [resolved, pending] = await Promise.all([
+    db.query(
+      `WITH resolved AS (
+         SELECT r.id, r.created_at, MIN(a.created_at) AS resolved_at
+         FROM moderation_reports r
+         JOIN admin_audit_logs a
+           ON a.target_type = 'moderation_report'
+          AND a.target_id = r.id::text
+          AND a.action LIKE 'UGC_REPORT_%'
+         GROUP BY r.id, r.created_at
+       )
+       SELECT
+         COUNT(*)::int AS resolved_30d,
+         COUNT(*) FILTER (WHERE resolved_at <= created_at + interval '24 hours')::int AS within_sla,
+         ROUND(AVG(EXTRACT(EPOCH FROM (resolved_at - created_at))/3600)::numeric, 2) AS avg_hours
+       FROM resolved
+       WHERE created_at >= now() - interval '30 days'`
+    ),
+    db.query(
+      `SELECT
+         COUNT(*)::int AS pending,
+         ROUND(MAX(EXTRACT(EPOCH FROM (now() - created_at))/3600)::numeric, 2) AS oldest_hours
+       FROM moderation_reports
+       WHERE state IN ('open', 'reviewing', 'escalated')`
+    )
+  ]);
+  const resolvedRow = (resolved.rows[0] ?? {}) as Record<string, unknown>;
+  const pendingRow = (pending.rows[0] ?? {}) as Record<string, unknown>;
+  const resolvedCount = asNumber(resolvedRow.resolved_30d);
+  const withinSla = asNumber(resolvedRow.within_sla);
+  return {
+    slaHours: SLA_HOURS,
+    pendingCount: asNumber(pendingRow.pending),
+    oldestPendingHours: pendingRow.oldest_hours == null ? null : asNumber(pendingRow.oldest_hours),
+    resolvedLast30d: resolvedCount,
+    withinSla,
+    compliancePct: resolvedCount === 0 ? null : Math.round((withinSla / resolvedCount) * 10_000) / 100,
+    avgResolutionHoursLast30d: resolvedRow.avg_hours == null ? null : asNumber(resolvedRow.avg_hours)
+  };
+}
+
+async function readSupportSignals(db: DbExecutor): Promise<OpsAlertsSnapshot['support']> {
+  const res = await db.query(
+    `SELECT
+       COUNT(*) FILTER (
+         WHERE t.status IN ('open', 'in_progress', 'waiting_user') AND t.priority = 'critical'
+       )::int AS critical_open,
+       COUNT(*) FILTER (
+         WHERE t.status IN ('open', 'in_progress', 'waiting_user')
+           AND t.created_at < now() - interval '24 hours'
+           AND NOT EXISTS (
+             SELECT 1 FROM support_ticket_messages m
+             WHERE m.ticket_id = t.id AND m.is_admin = true
+           )
+       )::int AS unanswered_over_24h,
+       ROUND(MAX(EXTRACT(EPOCH FROM (now() - t.created_at))/3600) FILTER (
+         WHERE t.status IN ('open', 'in_progress', 'waiting_user')
+           AND NOT EXISTS (
+             SELECT 1 FROM support_ticket_messages m
+             WHERE m.ticket_id = t.id AND m.is_admin = true
+           )
+       )::numeric, 2) AS oldest_hours
+     FROM support_tickets t`
+  );
+  const row = (res.rows[0] ?? {}) as Record<string, unknown>;
+  return {
+    criticalOpen: asNumber(row.critical_open),
+    unansweredOver24h: asNumber(row.unanswered_over_24h),
+    oldestUnansweredHours: row.oldest_hours == null ? null : asNumber(row.oldest_hours)
+  };
+}
+
 function parseAdminKey(req: FastifyRequest): string | undefined {
   const fromHeader = req.headers['x-admin-key'] as string | undefined;
   if (fromHeader) return fromHeader;
@@ -198,6 +360,28 @@ export function registerOpsRoutes(
     return reply.send({ ...snapshot, connections: pool ?? { status: 'unknown' } } as OpsMetricsSnapshot & {
       connections: PoolInfo | { status: 'unknown' };
     });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Señales de riesgo: SOS, abuso de rate-limit, SLA UGC, soporte y rutas.
+  // ---------------------------------------------------------------------------
+  app.get('/v1/ops/alerts', { preHandler: requireOpsAuth }, async (_req, reply) => {
+    const [sos, rateLimit, ugcSla, support, snapshot] = await Promise.all([
+      readSosSignals(db),
+      readRateLimitSignals(db),
+      readUgcSlaSignals(db),
+      readSupportSignals(db),
+      Promise.resolve(metrics.snapshot())
+    ]);
+    reply.header('Cache-Control', 'no-store');
+    return reply.send({
+      generatedAt: new Date().toISOString(),
+      sos,
+      rateLimit,
+      ugcSla,
+      support,
+      routes: snapshot.byRoute
+    } satisfies OpsAlertsSnapshot);
   });
 
   // ---------------------------------------------------------------------------

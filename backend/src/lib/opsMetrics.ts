@@ -11,11 +11,27 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 export const OPS_METRICS_WINDOW_MS = 5 * 60 * 1000;
 const MAX_SAMPLES = 20_000;
+const MAX_ROUTE_SAMPLES = 2_000;
+const MAX_ROUTES = 200;
 
 interface RequestSample {
   at: number;
   durationMs: number;
   failed: boolean;
+}
+
+interface RouteStat {
+  total: number;
+  failed: number;
+  samples: RequestSample[];
+}
+
+export interface OpsRouteSnapshot {
+  route: string;
+  requests: number;
+  failed: number;
+  errorRatePct: number;
+  p95: number | null;
 }
 
 export interface OpsMetricsSnapshot {
@@ -33,6 +49,7 @@ export interface OpsMetricsSnapshot {
     p95: number | null;
     p99: number | null;
   };
+  byRoute: OpsRouteSnapshot[];
 }
 
 function percentile(sorted: number[], fraction: number): number | null {
@@ -41,21 +58,33 @@ function percentile(sorted: number[], fraction: number): number | null {
   return Math.round(sorted[index] * 100) / 100;
 }
 
+function prune(samples: RequestSample[], at: number, max: number): void {
+  const cutoff = at - OPS_METRICS_WINDOW_MS;
+  while (samples.length > 0 && samples[0].at < cutoff) {
+    samples.shift();
+  }
+  if (samples.length > max) {
+    samples.splice(0, samples.length - max);
+  }
+}
+
 export class OpsMetricsCollector {
   private readonly samples: RequestSample[] = [];
+  private readonly routes = new Map<string, RouteStat>();
   private total = 0;
 
-  record(durationMs: number, failed: boolean, at = Date.now()): void {
+  record(durationMs: number, failed: boolean, route = 'unknown', at = Date.now()): void {
     this.total += 1;
     this.samples.push({ at, durationMs, failed });
+    prune(this.samples, at, MAX_SAMPLES);
 
-    const cutoff = at - OPS_METRICS_WINDOW_MS;
-    while (this.samples.length > 0 && this.samples[0].at < cutoff) {
-      this.samples.shift();
-    }
-    if (this.samples.length > MAX_SAMPLES) {
-      this.samples.splice(0, this.samples.length - MAX_SAMPLES);
-    }
+    const key = this.routes.has(route) || this.routes.size < MAX_ROUTES ? route : 'other';
+    const stat = this.routes.get(key) ?? { total: 0, failed: 0, samples: [] };
+    stat.total += 1;
+    if (failed) stat.failed += 1;
+    stat.samples.push({ at, durationMs, failed });
+    prune(stat.samples, at, MAX_ROUTE_SAMPLES);
+    this.routes.set(key, stat);
   }
 
   snapshot(uptimeSeconds = process.uptime()): OpsMetricsSnapshot {
@@ -65,6 +94,26 @@ export class OpsMetricsCollector {
     const lastMinute = inWindow.filter((sample) => sample.at >= now - 60_000);
     const failedLastMinute = lastMinute.filter((sample) => sample.failed).length;
     const latencies = inWindow.map((sample) => sample.durationMs).sort((a, b) => a - b);
+
+    const byRoute = [...this.routes.entries()]
+      .map(([route, stat]) => {
+        const routeSamples = stat.samples.filter((sample) => sample.at >= cutoff);
+        const failed = routeSamples.filter((sample) => sample.failed).length;
+        const routeLatencies = routeSamples.map((sample) => sample.durationMs).sort((a, b) => a - b);
+        return {
+          route,
+          requests: routeSamples.length,
+          failed,
+          errorRatePct:
+            routeSamples.length === 0
+              ? 0
+              : Math.round((failed / routeSamples.length) * 10_000) / 100,
+          p95: percentile(routeLatencies, 0.95)
+        };
+      })
+      .filter((entry) => entry.requests > 0)
+      .sort((a, b) => b.failed - a.failed || b.requests - a.requests)
+      .slice(0, 10);
 
     return {
       generatedAt: new Date(now).toISOString(),
@@ -81,7 +130,8 @@ export class OpsMetricsCollector {
         samples: inWindow.length,
         p95: percentile(latencies, 0.95),
         p99: percentile(latencies, 0.99)
-      }
+      },
+      byRoute
     };
   }
 }
@@ -100,7 +150,8 @@ export function registerOpsMetrics(app: FastifyInstance): OpsMetricsCollector {
     startedAt.delete(req);
     if (begin === undefined) return;
     const durationMs = Number(process.hrtime.bigint() - begin) / 1_000_000;
-    collector.record(durationMs, reply.statusCode >= 400);
+    const route = req.routeOptions?.url ?? req.url.split('?')[0] ?? 'unknown';
+    collector.record(durationMs, reply.statusCode >= 400, route);
   });
 
   return collector;

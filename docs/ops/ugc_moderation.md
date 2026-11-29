@@ -13,6 +13,7 @@ Google Play exige que una app con contenido generado por usuarios (UGC) ofrezca 
 4. **Bloqueo directo**: `POST /v1/ops/ugc/block` permite bloquear por UGC aunque no exista reporte previo; exige `reason` de 5 a 500 caracteres y registra auditoría.
 5. **Desbloqueo**: `POST /v1/ops/ugc/unblock` restaura `status='active'` y deja auditoría `UGC_USER_UNBLOCKED`.
 6. **Revisión preventiva**: `GET /v1/ops/rides/public` aplica `containsObjectionableContent` al título y descripción de `public_ride_listings` y marca `requiresReview` para revisión humana. Es un apoyo, no sustituye la moderación humana.
+7. **Cumplimiento del SLA**: `GET /v1/ops/alerts` calcula `ugcSla.compliancePct` con los eventos `UGC_REPORT_*` de `admin_audit_logs` y marca `oldestPendingHours` para el reporte pendiente más antiguo.
 
 > Nota: el nombre real de la tabla en la BD y en el código es `moderation_reports` (migración `0001_init.sql`). No existe una tabla `modification_reports`.
 

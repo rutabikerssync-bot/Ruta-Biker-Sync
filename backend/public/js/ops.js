@@ -94,6 +94,52 @@
     ].join('');
   }
 
+  function renderAlerts(data) {
+    const sos = data.sos || {};
+    const rateLimit = data.rateLimit || {};
+    const ugcSla = data.ugcSla || {};
+    const support = data.support || {};
+    const routes = data.routes || [];
+
+    refs.alerts.innerHTML = [
+      kpiCard('SOS activos', sos.active == null ? '—' : sos.active,
+        `resueltos 24 h: ${sos.resolvedLast24h ?? '—'} · cancelados: ${sos.cancelledLast24h ?? '—'}`,
+        sos.active > 0 ? 'crimson' : 'emerald', '🆘'),
+      kpiCard('Tiempo resolución SOS', sos.avgResolutionMinutesLast24h == null ? 'sin muestras' : `${sos.avgResolutionMinutesLast24h} min`,
+        'solo eventos cerrados en 24 h', 'cyan', '⏱️'),
+      kpiCard('Rate-limit 1 h', rateLimit.eventsLastHour == null ? '—' : rateLimit.eventsLastHour,
+        `${(rateLimit.byScope || []).map((s) => `${s.scope}: ${s.events}`).join(' · ') || 'sin eventos'}`,
+        rateLimit.eventsLastHour > 0 ? 'crimson' : 'emerald', '🛡️'),
+      kpiCard('SLA UGC ≤24 h', ugcSla.compliancePct == null ? 'sin resueltos' : `${ugcSla.compliancePct} %`,
+        `${ugcSla.withinSla ?? 0}/${ugcSla.resolvedLast30d ?? 0} en 30 d · ${ugcSla.pendingCount ?? 0} pendientes`,
+        ugcSla.compliancePct != null && ugcSla.compliancePct < 100 ? 'crimson' : 'emerald', '⚖️'),
+      kpiCard('Reporte UGC más antiguo', ugcSla.oldestPendingHours == null ? 'sin pendientes' : `${ugcSla.oldestPendingHours} h`,
+        'fuera de SLA si supera 24 h', ugcSla.oldestPendingHours > 24 ? 'crimson' : 'gold', '⏳'),
+      kpiCard('Soporte crítico', support.criticalOpen == null ? '—' : support.criticalOpen,
+        `sin respuesta admin >24 h: ${support.unansweredOver24h ?? '—'}`,
+        support.criticalOpen > 0 || support.unansweredOver24h > 0 ? 'crimson' : 'emerald', '🎧')
+    ].join('');
+
+    if (refs.alertsUpdated) {
+      refs.alertsUpdated.textContent = new Date(data.generatedAt).toLocaleTimeString('es-MX');
+    }
+
+    if (!routes.length) {
+      refs.routes.innerHTML = '<tr><td colspan="5">Sin peticiones observadas en esta ventana.</td></tr>';
+      return;
+    }
+    refs.routes.innerHTML = routes.map((route) => {
+      const tone = route.failed > 0 ? 'pill-suspended' : 'pill-active';
+      return `<tr>
+        <td><strong>${esc(route.route)}</strong></td>
+        <td>${esc(route.requests)}</td>
+        <td><span class="pill ${tone}">${esc(route.failed)}</span></td>
+        <td>${esc(route.errorRatePct)} %</td>
+        <td>${esc(fmtMs(route.p95))}</td>
+      </tr>`;
+    }).join('');
+  }
+
   function renderReports(data) {
     const reports = data.reports || [];
     refs.reportsCount.textContent = String(reports.length);
@@ -169,6 +215,10 @@
     load('/v1/ops/metrics', renderMetrics, (msg) => {
       refs.metrics.innerHTML = kpiCard('Sin datos', '—', msg, 'crimson', '⚠️');
     });
+    load('/v1/ops/alerts', renderAlerts, (msg) => {
+      refs.alerts.innerHTML = kpiCard('Sin datos', '—', msg, 'crimson', '⚠️');
+      refs.routes.innerHTML = `<tr><td colspan="5">${esc(msg)}</td></tr>`;
+    });
     load('/v1/ops/ugc/reports?limit=50', renderReports, (msg) => {
       refs.reports.innerHTML = `<tr><td colspan="6">${esc(msg)}</td></tr>`;
     });
@@ -218,6 +268,9 @@
         refs = {
           health: document.getElementById('ops-health-kpis'),
           metrics: document.getElementById('ops-metrics-kpis'),
+          alerts: document.getElementById('ops-alerts-kpis'),
+          alertsUpdated: document.getElementById('ops-alerts-updated'),
+          routes: document.getElementById('ops-routes-body'),
           reports: document.getElementById('ops-reports-body'),
           reportsCount: document.getElementById('ops-reports-count'),
           blocked: document.getElementById('ops-blocked-body'),
