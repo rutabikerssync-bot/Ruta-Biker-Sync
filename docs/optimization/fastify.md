@@ -14,14 +14,14 @@ Fecha: 2026-11-29. Diagnóstico inicial sobre `backend/src`, `backend/scripts` y
 | `backend/src/index.ts:2,6` | Tras P2: importa el singleton `pool` de `db/pool.js`; ya no llama a `createPgPool()` |
 | `index.ts:14-19` | Se inyecta al app con `buildApp({ db: pool, logger: false })` |
 | `app.ts:520-534` | `buildApp({ db, … })` mantiene `db` en closure; todas las rutas usan `await db.query(...)` |
-| `app.ts:2023-2028` | `getRlsPool()` hace cast a `Pool` para recuperar `.connect()` y pasar RLS |
+| `app.ts:2022-2029` | Tras P5: `getRlsPool()` usa el type guard `isRlsDbExecutor()` y devuelve `RlsDbExecutor \| null` sin casts |
 | `withUserDb.ts:16-19` | `pool.connect()` + `set_config('app.user_id', uid, true)` + `release()` |
 
 ### Observaciones
 
 1. **Dos pools reales en Runtime (diagnóstico inicial; P2 aplicado)**: el singleton de `pool.ts` y el de `index.ts`. `max=50` cada uno → hasta 100 conexiones, igual que `max_connections=100` del servidor. Además, `modules/groups/tier.ts` usaba el singleton por defecto en vez del `db` inyectado, por lo que los tests con fake `db` no interceptaban ese módulo. Tras P2, `index.ts` reutiliza el singleton y `tier.ts` exige `db: DbExecutor`.
 2. **Sin `statement_timeout` ni `query_timeout` (diagnóstico inicial; P1 aplicado)**: una consulta con N+1 o un `Seq Scan` grande puede ocupar un cliente indefinidamente; con `connectionTimeoutMillis=5000` los demás requests empiezan a fallar. Se añadió `statement_timeout: 15000` (servidor) y `query_timeout: 20000` (cliente `pg`).
-3. `DbExecutor` (`pool.ts:6-9`) solo expone `query`/`end`; por eso `getRlsPool()` necesita un cast. Recomendación: ampliar la interfaz con `connect?()` o inyectar explícitamente un `rlsDb`.
+3. `DbExecutor` solo exponía `query`/`end`; por eso `getRlsPool()` necesitaba un cast (diagnóstico inicial; P5 aplicado). Ahora declara `connect?(): Promise<Client>` y `RlsDbExecutor` refina el retorno a `Promise<PoolClient>`.
 4. Scripts fuera de `src` (`seed_live.js:3`, `test_pg.js:6`, `test_pg_win.js:2`, `update_logo_db.js:4`) crean `new Pool(...)` sin `max`/timeouts; son herramientas de desarrollo, no Runtime.
 
 ## 2. N+1 con mayor impacto
@@ -74,7 +74,7 @@ Detalle y propuestas de reescritura en [`consultas_optimizadas.md §4`](consulta
 | 2 (P2) | Un solo pool inyectado | **Aplicado** (ver §8) |
 | 3 (P3) | Batch de N+1 | **Diferido** (fase posterior) |
 | 4 (P4) | `LIMIT` + cursor | **Diferido** (fase posterior) |
-| 5 (P5) | Tipar `connect()` en `DbExecutor` | Pendiente en esta fase |
+| 5 (P5) | Tipar `connect()` en `DbExecutor` | **Aplicado** (ver §9) |
 | 6 | Tests de regresión de queries por request | **Diferido** junto con P3/P4 |
 
 ## 7. Registro P1 — timeouts
@@ -102,3 +102,19 @@ Tiempo total del archivo: 36,7 s. Sin este test, la configuración podría queda
 3. Con el **mismo singleton**, `withUserDb` crea una ruta del club A visible para un miembro A, invisible para un líder B, y una consulta sin identidad devuelve 0 filas. RLS sigue activo y no hay identidad residual.
 
 Resultado: 3 tests en 447 ms. `backend/src/app.ts` no se modificó en esta tarea.
+
+## 9. Registro P5 — `connect()` tipado
+
+**Cambio:**
+- `backend/src/db/pool.ts`: `DbExecutor.connect?: () => Promise<Client>` y `RlsDbExecutor = Omit<DbExecutor, 'connect'> & { connect: () => Promise<PoolClient> }`. Se usa `Client` en la interfaz base porque `PoolClient extends Client` y hereda `connect(): Promise<Client>`; si se usara `PoolClient` directamente, un `PoolClient` dejaría de ser asignable a `DbExecutor`.
+- `backend/src/app.ts`: eliminados `import type { Pool }`, `db as unknown as { connect?: unknown }` y `db as Pool`. `getRlsPool()` usa un type guard (`isRlsDbExecutor`) y no contiene ningún cast.
+- `backend/src/db/withUserDb.ts`, `backend/src/lib/rideLifecycleRoutes.ts` y `backend/src/lib/publicRides.ts`: sus firmas pasan de `Pool` a `RlsDbExecutor`, para que el tipo del cliente transaccional sea el mismo en toda la cadena RLS.
+
+**Prueba:** `backend/test/rls_connect_typing.test.ts` (4 tests):
+
+1. El código contiene `connect?(): Promise<Client>` y la especialización con `Promise<PoolClient>`.
+2. `app.ts` ya no contiene `as unknown as {…connect…}`, `db as Pool` ni `db as RlsDbExecutor`; `getRlsPool()` usa el type guard.
+3. Un `DbExecutor` sin `connect()` hace que `/v1/routes/:id/roster` responda `503 DB_UNAVAILABLE`.
+4. Un `DbExecutor` con `connect()` tipado llega a la ruta RLS y responde `404 ROUTE_NOT_FOUND` con el fake client.
+
+Además, `npm run typecheck` pasa sin errores. Resultado: 4 tests en 145 ms.

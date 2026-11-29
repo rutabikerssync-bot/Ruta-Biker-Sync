@@ -7,8 +7,7 @@
  * explícitamente públicos (club, capitán alias, recorrido, paradas y redes del club).
  */
 import { randomBytes } from 'node:crypto';
-import type { Pool } from 'pg';
-import type { DbExecutor } from '../db/pool.js';
+import type { DbExecutor, RlsDbExecutor } from '../db/pool.js';
 import { withUserDb } from '../db/withUserDb.js';
 
 type Row = Record<string, any>;
@@ -61,7 +60,7 @@ export async function generateUniquePublicSlug(db: DbExecutor, title: string): P
 
 /** Alias reales de los confirmados. Nunca correos, teléfonos ni posiciones. */
 export async function getConfirmedParticipantAliases(
-  pool: Pool,
+  pool: RlsDbExecutor,
   uid: string,
   routeId: string
 ): Promise<Array<{ alias: string }>> {
@@ -179,7 +178,7 @@ async function readListingParticipants(db: DbExecutor, routeId: string) {
 
 export async function refreshPublicRideParticipants(
   db: DbExecutor,
-  pool: Pool,
+  pool: RlsDbExecutor,
   uid: string,
   routeId: string
 ): Promise<void> {

@@ -1,4 +1,5 @@
-import type { Pool, PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
+import type { RlsDbExecutor } from './pool.js';
 
 /**
  * Ejecuta `fn` con la identidad del usuario inyectada en la sesión de PostgreSQL.
@@ -9,7 +10,7 @@ import type { Pool, PoolClient } from 'pg';
  * una misma conexión atiende varios requests.
  */
 export async function withUserDb<T>(
-  pool: Pool,
+  pool: RlsDbExecutor,
   uid: string,
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {

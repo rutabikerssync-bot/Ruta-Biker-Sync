@@ -1,4 +1,4 @@
-import pg, { type Pool, type QueryResult, type QueryResultRow } from 'pg';
+import pg, { type Client, type Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +6,17 @@ import { fileURLToPath } from 'node:url';
 export interface DbExecutor {
   query<R extends QueryResultRow = any>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
   end(): Promise<void>;
+  /**
+   * Presente en pg.Pool; ausente en mocks/degradados. Se tipa como Client
+   * porque PoolClient extiende Client y hereda connect(): Promise<Client>.
+   */
+  connect?: () => Promise<Client>;
 }
+
+/** DbExecutor con sesión transaccional real (PoolClient) para RLS. */
+export type RlsDbExecutor = Omit<DbExecutor, 'connect'> & {
+  connect: () => Promise<PoolClient>;
+};
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 

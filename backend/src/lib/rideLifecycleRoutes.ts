@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { Pool, PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import type { DbExecutor } from '../db/pool.js';
+import type { DbExecutor, RlsDbExecutor } from '../db/pool.js';
 import { withUserDb } from '../db/withUserDb.js';
 
 const uuidSchema = z.string().uuid();
@@ -78,7 +78,7 @@ type LeaderActionResult =
 export function registerRideLifecycleRoutes(
   app: FastifyInstance,
   _db: DbExecutor,
-  getRlsPool: () => Pool | null
+  getRlsPool: () => RlsDbExecutor | null
 ) {
   async function loadLeaderRoute(
     client: PoolClient,

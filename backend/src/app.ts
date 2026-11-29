@@ -13,8 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Pool } from 'pg';
-import type { DbExecutor } from './db/pool.js';
+import type { DbExecutor, RlsDbExecutor } from './db/pool.js';
 import { withUserDb } from './db/withUserDb.js';
 import {
   escapeHtml,
@@ -2018,11 +2017,15 @@ export async function buildApp({
   // hace el aislamiento por club; aqui solo se anaden las reglas por rol.
   // ---------------------------------------------------------------------------
 
-  // El modo degradado de index.ts usa un DbExecutor sin .connect(): responder 503
-  // evita simular un aislamiento que PostgreSQL no esta aplicando.
-  function getRlsPool(): Pool | null {
-    const maybePool = db as unknown as { connect?: unknown };
-    return typeof maybePool.connect === 'function' ? (db as Pool) : null;
+  // El modo degradado usa un DbExecutor sin .connect(): responder 503 evita
+  // simular un aislamiento que PostgreSQL no está aplicando. `connect?()` ya
+  // está tipado en DbExecutor, así que no hace falta ningún cast.
+  function isRlsDbExecutor(candidate: DbExecutor): candidate is RlsDbExecutor {
+    return typeof candidate.connect === 'function';
+  }
+
+  function getRlsPool(): RlsDbExecutor | null {
+    return isRlsDbExecutor(db) ? db : null;
   }
 
   registerRideLifecycleRoutes(app, db, getRlsPool);
