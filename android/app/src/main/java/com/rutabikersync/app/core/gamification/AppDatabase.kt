@@ -9,6 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 import com.rutabikersync.app.core.clubroutes.ClubRouteDao
 import com.rutabikersync.app.core.clubroutes.ClubRouteEntity
+import com.rutabikersync.app.core.clubroutes.RideRouteStateEntity
+import com.rutabikersync.app.core.clubroutes.RideRosterCacheEntity
 import com.rutabikersync.app.core.clubroutes.RsvpOutboxDao
 import com.rutabikersync.app.core.clubroutes.RideLifecycleOutboxDao
 import com.rutabikersync.app.core.clubroutes.RideLifecycleOutboxEntity
@@ -30,9 +32,11 @@ import com.rutabikersync.app.core.mesh.sos.PendingSosRetryEntity
         RsvpEntity::class,
         RsvpSummaryEntity::class,
         RsvpOutboxEntity::class,
-        RideLifecycleOutboxEntity::class
+        RideLifecycleOutboxEntity::class,
+        RideRosterCacheEntity::class,
+        RideRouteStateEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -93,6 +97,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Cache del roster real y de las fases de la rodada. No guarda GPS,
+         * secretos ni ficha médica: solo lo que devuelve /v1/routes/:id/roster.
+         */
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS ride_roster_cache (" +
+                        "routeId TEXT NOT NULL, userId TEXT NOT NULL, displayName TEXT, " +
+                        "clubRole TEXT, isLeader INTEGER NOT NULL, status TEXT NOT NULL, " +
+                        "onSiteAt TEXT, homeAt TEXT, respondedAt TEXT, fetchedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(routeId, userId))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS ride_route_state_cache (" +
+                        "routeId TEXT NOT NULL PRIMARY KEY, startsAt TEXT, outboundStartedAt TEXT, " +
+                        "destinationReachedAt TEXT, returnStartedAt TEXT, completedAt TEXT, " +
+                        "fetchedAt INTEGER NOT NULL)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -100,7 +126,10 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ruta_biker_sync.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(
+                        MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                        MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

@@ -16,8 +16,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.rutabikersync.app.core.mesh.BleMeshService
 import com.rutabikersync.app.feature.auth.AuthState
 import com.rutabikersync.app.feature.auth.AuthViewModel
@@ -62,6 +65,10 @@ class MainActivity : ComponentActivity() {
         handleDeepLink(intent)
         com.rutabikersync.app.core.network.ClubApiClient.getInstance().initContext(applicationContext)
         com.rutabikersync.app.feature.groups.ClubRepository.getInstance().syncWithLocalProfile(applicationContext)
+        // Perfil del club y rodadas: pintar desde caché antes de esperar a la red.
+        lifecycleScope.launch(Dispatchers.IO) {
+            com.rutabikersync.app.feature.groups.ClubRepository.getInstance().restoreCachedClubs()
+        }
         com.rutabikersync.app.core.network.RutaBikerMessagingService.syncFcmToken(applicationContext)
 
         // Configuración segura de barras del sistema (Dark Elite: post-decorView para evitar NPE en HyperOS / Android 14)

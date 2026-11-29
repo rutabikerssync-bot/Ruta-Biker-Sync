@@ -48,4 +48,20 @@ class ClubProfileStore(private val context: Context) {
                 profileJson = json
             )
         }.first()
+
+    /** Todos los perfiles guardados, para hidratar la UI antes de la red. */
+    suspend fun getAll(): List<CachedClubProfile> =
+        context.clubProfileDataStore.data.map { prefs ->
+            prefs.asMap().mapNotNull { (key, value) ->
+                val name = key.name
+                if (!name.startsWith("profile_json_")) return@mapNotNull null
+                val groupId = name.removePrefix("profile_json_")
+                val json = value as? String ?: return@mapNotNull null
+                CachedClubProfile(
+                    groupId = groupId,
+                    profileVersion = prefs[intPreferencesKey("profile_version_$groupId")],
+                    profileJson = json
+                )
+            }
+        }.first()
 }

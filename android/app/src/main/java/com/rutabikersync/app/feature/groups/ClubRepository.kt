@@ -6,6 +6,9 @@ import com.rutabikersync.app.core.gamification.AppDatabase
 import com.rutabikersync.app.core.network.ClubApiClient
 import com.rutabikersync.app.ui.components.skeleton.ErrorKind
 import com.rutabikersync.app.ui.components.skeleton.UiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +48,14 @@ class ClubRepository(
     val apiClient: ClubApiClient = ClubApiClient.getInstance(),
     private val profileStore: ClubProfileStore? = null
 ) {
+
+    /**
+     * En producción el repositorio singleton no recibe el store por constructor:
+     * se resuelve desde el Context ya inicializado de ClubApiClient. En tests JVM
+     * se usa el store inyectado, sin exigir Android.
+     */
+    private fun resolveProfileStore(): ClubProfileStore? =
+        profileStore ?: apiClient.appContext?.let(::ClubProfileStore)
 
     /** Fase 5: fachada cache-first. Se construye bajo demanda para no exigir Context en tests JVM. */
     val clubRoutes: ClubRoutesRepository by lazy {
@@ -385,6 +396,10 @@ class ClubRepository(
      */
     suspend fun syncClubsAndInvitations(): Result<Unit> {
         return try {
+            coroutineScope {
+            // Las lecturas independientes se lanzan en paralelo; el procesamiento
+            // sigue siendo secuencial para no pisar _groups ni invitaciones.
+            val myInvitationsCall = async(Dispatchers.IO) { apiClient.getMyInvitations() }
             // 1. Grupos del usuario en backend
             val groupsRes = apiClient.getMyGroups().getOrNull()
             if (groupsRes != null && groupsRes.isSuccess && groupsRes.body != null) {
@@ -470,7 +485,10 @@ class ClubRepository(
                         // Propagación por versión: el detalle con ?since devuelve 304
                         // cuando no hay cambios y no debe reescribir la UI local.
                         val localVersion = _groups.value.firstOrNull { it.id == gId }?.profileVersion
-                        val detailRes = apiClient.getGroupDetail(gId, localVersion).getOrNull()
+                        val detailCall = async(Dispatchers.IO) { apiClient.getGroupDetail(gId, localVersion) }
+                        val membersCall = async(Dispatchers.IO) { apiClient.getGroupMembers(gId) }
+                        val groupInvitesCall = async(Dispatchers.IO) { apiClient.getGroupInvitations(gId) }
+                        val detailRes = detailCall.await().getOrNull()
                         if (detailRes != null && detailRes.statusCode == 304) {
                             // Sin cambios: conservar el estado local intacto.
                         } else if (detailRes != null && detailRes.isSuccess && detailRes.body != null) {
@@ -490,12 +508,12 @@ class ClubRepository(
                                     ) else it
                                 }
                                 // Lectura inmediata en el próximo arranque, sin esperar a la red.
-                                profileStore?.save(gId, remoteVersion, gObj.toString())
+                                resolveProfileStore()?.save(gId, remoteVersion, gObj.toString())
                             }
                         }
 
                         // Sincronizar líderes y miembros del grupo si tenemos acceso
-                        val memRes = apiClient.getGroupMembers(gId).getOrNull()
+                        val memRes = membersCall.await().getOrNull()
                         if (memRes != null && memRes.isSuccess && memRes.body != null) {
                             val leadersArr = memRes.body["leaders"] as? kotlinx.serialization.json.JsonArray
                             val membersArr = memRes.body["members"] as? kotlinx.serialization.json.JsonArray
@@ -586,7 +604,7 @@ class ClubRepository(
                         }
 
                         // Sincronizar invitaciones emitidas de este club con backend
-                        val groupInvRes = apiClient.getGroupInvitations(gId).getOrNull()
+                        val groupInvRes = groupInvitesCall.await().getOrNull()
                         if (groupInvRes != null && groupInvRes.isSuccess && groupInvRes.body != null) {
                             val groupInvs = groupInvRes.body["invitations"] as? kotlinx.serialization.json.JsonArray
                             if (groupInvs != null) {
@@ -627,7 +645,7 @@ class ClubRepository(
             }
 
             // 2. Invitaciones del usuario en backend
-            val invRes = apiClient.getMyInvitations().getOrNull()
+            val invRes = myInvitationsCall.await().getOrNull()
             if (invRes != null && invRes.isSuccess && invRes.body != null) {
                 val invArr = invRes.body["invitations"] as? kotlinx.serialization.json.JsonArray
                 if (invArr != null) {
@@ -653,6 +671,7 @@ class ClubRepository(
                 }
             }
             Result.success(Unit)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -791,6 +810,56 @@ class ClubRepository(
                 apiClient.currentUserId = uid
             }
         } catch (_: Throwable) {}
+    }
+
+    /**
+     * Hidrata los clubes desde `rbs_club_profile_cache` ANTES de la red.
+     * Solo usa campos que el backend devolvió en su día: members queda vacío
+     * y se completará con `/groups/:id/members` cuando llegue la sincronización.
+     */
+    suspend fun restoreCachedClubs() {
+        val store = resolveProfileStore() ?: return
+        val cached = store.getAll()
+        if (cached.isEmpty()) return
+        val restored = cached.mapNotNull { item ->
+            val json = try {
+                kotlinx.serialization.json.Json.parseToJsonElement(item.profileJson)
+                    as? kotlinx.serialization.json.JsonObject
+            } catch (_: Exception) {
+                null
+            } ?: return@mapNotNull null
+            val id = json["id"]?.asString() ?: item.groupId
+            val name = json["name"]?.asString() ?: return@mapNotNull null
+            val leaderId = json["principalLeader"].asString()
+                ?: json["principalLeaderId"].asString().orEmpty()
+            ClubGroupModel(
+                id = id,
+                countryCode = json["countryCode"].asString() ?: "MX",
+                name = name,
+                nameNormalized = ClubRulesEngine.normalizeGroupName(name),
+                logoPhashHex = json["logoPhashHex"].asString() ?: "0000000000000000",
+                principalLeaderId = leaderId,
+                leaderIds = listOf(leaderId).filter { it.isNotBlank() },
+                members = emptyList(),
+                tier = ClubTier.fromCode(json["tier"].asString() ?: "RC"),
+                foundationDate = json["foundationDate"].asString() ?: "2018-05-15",
+                city = json["city"].asString(),
+                logoCustomUri = json["logoUrl"].asString(),
+                colorsDescription = json["colorsDescription"].asString() ?: "Negro y Oro",
+                clubSiglas = json["clubSiglas"].asString().orEmpty(),
+                traditionType = json["traditionType"].asString().orEmpty(),
+                directivaScope = json["directivaScope"].asString().orEmpty(),
+                directivaRegion = json["directivaRegion"].asString().orEmpty(),
+                motto = json["motto"].asString().orEmpty(),
+                profileVersion = item.profileVersion,
+                facebookUrl = json["facebookUrl"].asString(),
+                instagramUrl = json["instagramUrl"].asString(),
+                whatsappGroupUrl = json["whatsappGroupUrl"].asString()
+            )
+        }
+        if (restored.isEmpty()) return
+        val knownIds = _groups.value.map { it.id }.toSet()
+        _groups.value = _groups.value + restored.filterNot { it.id in knownIds }
     }
 
     /**

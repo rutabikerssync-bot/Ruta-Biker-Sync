@@ -89,6 +89,10 @@ class Phase1ViewModel(
     private val _clubRsvpByRoute = MutableStateFlow<Map<String, String>>(emptyMap())
     val clubRsvpByRoute: StateFlow<Map<String, String>> = _clubRsvpByRoute.asStateFlow()
 
+    /** Contadores del resumen real del backend; evita volver a pedir RSVP desde la UI. */
+    private val _rsvpSummaryByRoute = MutableStateFlow<Map<String, Int?>>(emptyMap())
+    val rsvpSummaryByRoute: StateFlow<Map<String, Int?>> = _rsvpSummaryByRoute.asStateFlow()
+
     private val _rideRoster = MutableStateFlow<RideRoster?>(null)
     val rideRoster: StateFlow<RideRoster?> = _rideRoster.asStateFlow()
 
@@ -113,20 +117,50 @@ class Phase1ViewModel(
         _showClubRoutes.value = false
     }
 
+    private fun paintRoutes(routes: List<ClubRouteEntity>) {
+        _clubRoutes.value = routes
+        _nextClubRoute.value = ClubRsvpUi.nextRoute(routes)
+    }
+
+    /** `fromCache=true` pinta Room/DataStore; `false` aplica la respuesta ya sincronizada. */
+    private suspend fun paintRsvpViews(routes: List<ClubRouteEntity>, fromCache: Boolean) {
+        val userId = repository.currentUser.value.id
+        val statuses = mutableMapOf<String, String>()
+        val totals = mutableMapOf<String, Int?>()
+        routes.forEach { route ->
+            val view = if (fromCache) {
+                repository.clubRoutes.cachedRsvps(route.id)
+            } else {
+                repository.clubRoutes.loadRsvps(route.id)
+            }
+            view.rsvps.firstOrNull { it.userId == userId }?.status?.let { statuses[route.id] = it }
+            view.summary?.total?.let { totals[route.id] = it }
+        }
+        _clubRsvpByRoute.value = statuses
+        _rsvpSummaryByRoute.value = totals
+    }
+
+    /**
+     * Cache-first: la lista y los contadores se pintan antes de cualquier red;
+     * el refresco se encadena después y vuelve a pintar cuando llega.
+     */
     fun loadClubRoutes(groupId: String) {
         viewModelScope.launch {
             try {
-                val routes = repository.clubRoutes.loadRoutes(groupId)
-                _clubRoutes.value = routes
-                _nextClubRoute.value = ClubRsvpUi.nextRoute(routes)
-                val userId = repository.currentUser.value.id
-                _clubRsvpByRoute.value = routes.mapNotNull { route ->
-                    val mine = repository.clubRoutes.loadRsvps(route.id)
-                        .rsvps.firstOrNull { it.userId == userId }
-                    mine?.status?.let { route.id to it }
-                }.toMap()
+                val cached = repository.clubRoutes.cachedRoutes(groupId)
+                paintRoutes(cached)
+                paintRsvpViews(cached, fromCache = true)
             } catch (_: Exception) {
-                // Sin Context inicializado (tests JVM) o sin red: se conserva la caché ya pintada.
+                // Sin Context inicializado (tests JVM): se conserva lo ya pintado.
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val fresh = repository.clubRoutes.loadRoutes(groupId)
+                    paintRoutes(fresh)
+                    paintRsvpViews(fresh, fromCache = false)
+                } catch (_: Exception) {
+                    // Sin red: la caché ya está en pantalla y sigue siendo válida.
+                }
             }
         }
     }
@@ -157,24 +191,48 @@ class Phase1ViewModel(
     fun loadUpcomingRideRoster(groupId: String) {
         viewModelScope.launch {
             try {
-                val routes = repository.clubRoutes.loadRoutes(groupId)
-                val next = ClubRsvpUi.nextRoute(routes) ?: return@launch
-                com.rutabikersync.app.feature.routes.RideScheduleRepository.syncFromClubRoute(next)
-                loadRideRoster(next.id)
+                // Primero lo que ya está en Room: la cabina y el horario aparecen sin red.
+                val cached = repository.clubRoutes.cachedRoutes(groupId)
+                var next = ClubRsvpUi.nextRoute(cached)
+                if (next != null) {
+                    RideScheduleRepository.syncFromClubRoute(next)
+                    loadRideRoster(next.id)
+                }
+                // Después se reconcilia con el backend; si no había caché, esta es
+                // la única fuente posible en el primer arranque.
+                val fresh = repository.clubRoutes.loadRoutes(groupId)
+                next = ClubRsvpUi.nextRoute(fresh)
+                if (next != null) {
+                    RideScheduleRepository.syncFromClubRoute(next)
+                    if (_rideRoster.value?.routeId != next.id) loadRideRoster(next.id)
+                }
             } catch (_: Exception) {
                 // Conservar el roster ya cargado/caché durante una caída de red.
             }
         }
     }
 
+    private fun paintRoster(roster: RideRoster) {
+        _rideRoster.value = roster
+        _rideRosterError.value = null
+        RideScheduleRepository.setReturnPhase(roster.returnStartedAt != null)
+    }
+
     fun loadRideRoster(routeId: String) {
         viewModelScope.launch {
+            val cached = try {
+                repository.clubRoutes.cachedRideRoster(routeId)
+            } catch (_: Exception) {
+                null
+            }
+            // Sin caché no mostramos error todavía: la petición de red va en
+            // camino y un mensaje momentáneo sería ruido en el primer arranque.
+            if (cached != null) paintRoster(cached)
+
             try {
                 val fresh = repository.clubRoutes.loadRideRoster(routeId)
                 if (fresh != null) {
-                    _rideRoster.value = fresh
-                    _rideRosterError.value = null
-                    RideScheduleRepository.setReturnPhase(fresh.returnStartedAt != null)
+                    paintRoster(fresh)
                 } else if (_rideRoster.value?.routeId != routeId) {
                     _rideRosterError.value = "No se pudo cargar la lista real de participantes."
                 }

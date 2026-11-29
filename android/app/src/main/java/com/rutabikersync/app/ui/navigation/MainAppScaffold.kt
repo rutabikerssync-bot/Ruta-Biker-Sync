@@ -738,6 +738,8 @@ private fun RidesReleaseHomeScreen(
     val startRideScope = rememberCoroutineScope()
     val activity = context as? Activity
     val rideState by RideService.sharedState.collectAsState()
+    val rideActiveNow = rideState.lifecycleState == RideLifecycleState.RUNNING ||
+        rideState.lifecycleState == RideLifecycleState.CONFIRMING_STOP
     val currentRide by RideScheduleRepository.currentRide.collectAsState()
     val groups by phase1ViewModel.repository.groups.collectAsState()
     val currentUser by phase1ViewModel.repository.currentUser.collectAsState()
@@ -766,10 +768,13 @@ private fun RidesReleaseHomeScreen(
             phase1ViewModel.loadUpcomingRideRoster(primaryGroup.id)
         }
     }
-    LaunchedEffect(rideRoster?.routeId) {
+    LaunchedEffect(rideRoster?.routeId, rideActiveNow) {
         val routeId = rideRoster?.routeId ?: return@LaunchedEffect
+        // En rodada activa se mantiene la cadencia de 3 s; fuera de ella se
+        // espacia a 15 s para no encadenar peticiones durante el arranque.
+        val intervalMs = if (rideActiveNow) 3_000L else 15_000L
         while (isActive) {
-            delay(3000L)
+            delay(intervalMs)
             phase1ViewModel.loadRideRoster(routeId)
         }
     }

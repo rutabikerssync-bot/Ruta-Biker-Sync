@@ -94,7 +94,7 @@ class ClubRoutesInformationalTest {
         )
         assertTrue(routesScreen.contains("\"Participantes: \$countText\""))
         assertTrue(routesScreen.contains("participantCounts[route.id]?.toString()"))
-        assertTrue(groupTab.contains("loadRsvps(route.id).summary?.total"))
+        assertTrue(groupTab.contains("viewModel.rsvpSummaryByRoute.collectAsState()"))
         assertTrue(groupTab.contains("participantCounts = participantCounts"))
     }
 

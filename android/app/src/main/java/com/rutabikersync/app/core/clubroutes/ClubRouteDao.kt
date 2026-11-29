@@ -46,6 +46,21 @@ interface ClubRouteDao {
 
     @Query("SELECT COUNT(*) FROM club_routes_cache")
     suspend fun cachedRouteCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRosterParticipants(participants: List<RideRosterCacheEntity>)
+
+    @Query("SELECT * FROM ride_roster_cache WHERE routeId = :routeId ORDER BY userId")
+    suspend fun getRosterParticipants(routeId: String): List<RideRosterCacheEntity>
+
+    @Query("DELETE FROM ride_roster_cache WHERE routeId = :routeId")
+    suspend fun deleteRosterForRoute(routeId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRouteState(state: RideRouteStateEntity)
+
+    @Query("SELECT * FROM ride_route_state_cache WHERE routeId = :routeId")
+    suspend fun getRouteState(routeId: String): RideRouteStateEntity?
 }
 
 /**
@@ -57,6 +72,8 @@ class InMemoryClubRouteDao : ClubRouteDao {
     private val routes = linkedMapOf<String, ClubRouteEntity>()
     private val rsvps = linkedMapOf<Pair<String, String>, RsvpEntity>()
     private val summaries = linkedMapOf<String, RsvpSummaryEntity>()
+    private val roster = linkedMapOf<Pair<String, String>, RideRosterCacheEntity>()
+    private val routeStates = linkedMapOf<String, RideRouteStateEntity>()
 
     override suspend fun upsertRoutes(items: List<ClubRouteEntity>) {
         items.forEach { routes[it.id] = it }
@@ -94,4 +111,21 @@ class InMemoryClubRouteDao : ClubRouteDao {
     override suspend fun getSummary(routeId: String): RsvpSummaryEntity? = summaries[routeId]
 
     override suspend fun cachedRouteCount(): Int = routes.size
+
+    override suspend fun upsertRosterParticipants(participants: List<RideRosterCacheEntity>) {
+        participants.forEach { roster[it.routeId to it.userId] = it }
+    }
+
+    override suspend fun getRosterParticipants(routeId: String): List<RideRosterCacheEntity> =
+        roster.values.filter { it.routeId == routeId }.sortedBy { it.userId }
+
+    override suspend fun deleteRosterForRoute(routeId: String) {
+        roster.keys.removeAll { it.first == routeId }
+    }
+
+    override suspend fun upsertRouteState(state: RideRouteStateEntity) {
+        routeStates[state.routeId] = state
+    }
+
+    override suspend fun getRouteState(routeId: String): RideRouteStateEntity? = routeStates[routeId]
 }

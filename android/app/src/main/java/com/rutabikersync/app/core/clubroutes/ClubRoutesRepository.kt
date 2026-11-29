@@ -212,20 +212,53 @@ class ClubRoutesRepository(
         val res = api.getRideRoster(routeId).getOrNull() ?: return null
         if (!res.isSuccess || res.body == null) return null
         val route = res.body["route"] as? JsonObject ?: return null
+        val rosterRows = mutableListOf<RideRosterCacheEntity>()
         val participants = (res.body["participants"] as? JsonArray)?.mapNotNull { element ->
             val o = element as? JsonObject ?: return@mapNotNull null
             val userId = o["userId"].asNullableText() ?: return@mapNotNull null
+            val rawDisplayName = o["displayName"].asNullableText()
+            val clubRole = o["clubRole"].asNullableText()
+            val isLeader = o["isLeader"].asNullableText() == "true"
+            val status = o["status"].asNullableText() ?: "pending"
+            val onSiteAt = o["onSiteAt"].asNullableText()
+            val homeAt = o["homeAt"].asNullableText()
+            val respondedAt = o["respondedAt"].asNullableText()
+            // Persistimos solo lo real: el "Piloto" es un fallback de UI, no un dato.
+            rosterRows += RideRosterCacheEntity(
+                routeId = routeId,
+                userId = userId,
+                displayName = rawDisplayName,
+                clubRole = clubRole,
+                isLeader = isLeader,
+                status = status,
+                onSiteAt = onSiteAt,
+                homeAt = homeAt,
+                respondedAt = respondedAt
+            )
             RideRosterParticipant(
                 userId = userId,
-                displayName = o["displayName"].asNullableText() ?: "Piloto",
-                clubRole = o["clubRole"].asNullableText(),
-                isLeader = o["isLeader"].asNullableText() == "true",
-                status = o["status"].asNullableText() ?: "pending",
-                onSiteAt = o["onSiteAt"].asNullableText(),
-                homeAt = o["homeAt"].asNullableText(),
-                respondedAt = o["respondedAt"].asNullableText()
+                displayName = rawDisplayName ?: "Piloto",
+                clubRole = clubRole,
+                isLeader = isLeader,
+                status = status,
+                onSiteAt = onSiteAt,
+                homeAt = homeAt,
+                respondedAt = respondedAt
             )
         } ?: emptyList()
+
+        routeDao.deleteRosterForRoute(routeId)
+        if (rosterRows.isNotEmpty()) routeDao.upsertRosterParticipants(rosterRows)
+        routeDao.upsertRouteState(
+            RideRouteStateEntity(
+                routeId = routeId,
+                startsAt = route["starts_at"].asNullableText(),
+                outboundStartedAt = route["outbound_started_at"].asNullableText(),
+                destinationReachedAt = route["destination_reached_at"].asNullableText(),
+                returnStartedAt = route["return_started_at"].asNullableText(),
+                completedAt = route["completed_at"].asNullableText()
+            )
+        )
 
         // Misma caché usada por el outbox: estados recientes disponibles sin red.
         routeDao.insertRsvps(
@@ -247,6 +280,42 @@ class ClubRoutesRepository(
             destinationReachedAt = route["destination_reached_at"].asNullableText(),
             returnStartedAt = route["return_started_at"].asNullableText(),
             completedAt = route["completed_at"].asNullableText(),
+            participants = participants
+        )
+    }
+
+    /** Rutas ya persistidas: se pintan sin esperar red. */
+    suspend fun cachedRoutes(groupId: String): List<ClubRouteEntity> = routeDao.getRoutes(groupId)
+
+    /** RSVP y resumen ya persistidos: se pintan sin esperar red. */
+    suspend fun cachedRsvps(routeId: String): RsvpView =
+        RsvpView(routeDao.getRsvps(routeId), routeDao.getSummary(routeId))
+
+    /**
+     * Roster ya persistido. Devuelve null si nunca se sincronizó esa ruta:
+     * nunca se inventan participantes ni fases.
+     */
+    suspend fun cachedRideRoster(routeId: String): RideRoster? {
+        val state = routeDao.getRouteState(routeId) ?: return null
+        val participants = routeDao.getRosterParticipants(routeId).map { row ->
+            RideRosterParticipant(
+                userId = row.userId,
+                displayName = row.displayName ?: "Piloto",
+                clubRole = row.clubRole,
+                isLeader = row.isLeader,
+                status = row.status,
+                onSiteAt = row.onSiteAt,
+                homeAt = row.homeAt,
+                respondedAt = row.respondedAt
+            )
+        }
+        return RideRoster(
+            routeId = routeId,
+            startsAt = state.startsAt,
+            outboundStartedAt = state.outboundStartedAt,
+            destinationReachedAt = state.destinationReachedAt,
+            returnStartedAt = state.returnStartedAt,
+            completedAt = state.completedAt,
             participants = participants
         )
     }
