@@ -46,6 +46,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,22 +61,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.rutabikersync.app.R
 import com.rutabikersync.app.core.network.ClubApiClient
 import com.rutabikersync.app.feature.auth.ProfileRepository
 import com.rutabikersync.app.feature.auth.UserProfile
 import com.rutabikersync.app.feature.auth.Visibility
-import com.rutabikersync.app.feature.badges.BikerRank
 import com.rutabikersync.app.feature.badges.GamificationProfileScreen
+import com.rutabikersync.app.feature.badges.toTacticalBadges
+import com.rutabikersync.app.feature.groups.ClubRepository
 import com.rutabikersync.app.feature.legal.LegalTermsDialog
 import com.rutabikersync.app.feature.profile.garage.BikeGarageRepository
 import com.rutabikersync.app.feature.profile.garage.GarageStatus
 import com.rutabikersync.app.feature.rides.RideHistoryScreen
+import com.rutabikersync.app.feature.routes.RideScheduleRepository
 import com.rutabikersync.app.ui.components.AppIcons
 import com.rutabikersync.app.ui.components.HeritageAchievementBadge
 import com.rutabikersync.app.ui.components.HeritageBevelCard
@@ -96,6 +102,7 @@ fun ProfileScreen(
     onLogout: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val repository = remember { ProfileRepository(context) }
     val garageRepository = remember { BikeGarageRepository(context) }
@@ -103,11 +110,35 @@ fun ProfileScreen(
     val apiClient = remember { ClubApiClient.getInstance() }
     var garageState by remember { mutableStateOf(garageRepository.loadState()) }
     val gamificationProfile by gamificationRepository.profileFlow.collectAsState()
+    val rideHistory by RideScheduleRepository.rideHistory.collectAsState()
+    val clubGroups by ClubRepository.getInstance().groups.collectAsState()
     var activeSection by remember { mutableStateOf(0) } // 0: Piloto, 1: Mi Moto, 2: Garage
 
-    LaunchedEffect(activeSection) {
-        if (activeSection == 0) {
-            val uid = com.rutabikersync.app.feature.groups.ClubRepository.getInstance().currentUser.value.id
+    LaunchedEffect(Unit) {
+        RideScheduleRepository.initialize(context)
+    }
+
+    var showEditScreen by remember { mutableStateOf(false) }
+    var showSupportScreen by remember { mutableStateOf(false) }
+    var showGamificationProfile by remember { mutableStateOf(false) }
+    var showRideHistory by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                gamificationRepository.refreshProfile()
+                garageState = garageRepository.loadState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(activeSection, showGamificationProfile) {
+        gamificationRepository.refreshProfile()
+        garageState = garageRepository.loadState()
+        if (activeSection == 0 || showGamificationProfile) {
+            val uid = ClubRepository.getInstance().currentUser.value.id
             gamificationRepository.syncFromBackend(apiClient, uid)
             gamificationRepository.refreshProfile()
         } else if (activeSection == 1 || activeSection == 2) {
@@ -131,11 +162,6 @@ fun ProfileScreen(
             )
         )
     }
-
-    var showEditScreen by remember { mutableStateOf(false) }
-    var showSupportScreen by remember { mutableStateOf(false) }
-    var showGamificationProfile by remember { mutableStateOf(false) }
-    var showRideHistory by remember { mutableStateOf(false) }
 
     // Diálogos de Ajustes del Sistema y Sesión
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -174,15 +200,28 @@ fun ProfileScreen(
     }
 
     if (showGamificationProfile) {
+        val activeClubName = clubGroups.firstOrNull()?.name ?: "Independiente"
+        val totalRelays = remember(rideHistory) { rideHistory.sumOf { it.relaysCount } }
+        val totalSosAssists = remember(rideHistory) { rideHistory.sumOf { it.sosAssistsCount } }
+        val tacticalBadges = remember(gamificationProfile.badges) {
+            gamificationProfile.badges.toTacticalBadges()
+        }
+        val formattedTotalKm = String.format(java.util.Locale.US, "%.1f", gamificationProfile.totalKm)
+        val unlockedCount = gamificationProfile.badges.count { it.unlocked }
+        val totalBadgesCount = gamificationProfile.badges.size
+
         GamificationProfileScreen(
             pilotName = profile.aliasBiker.replace("Capit?n", "Capitán").ifBlank { "Capitán Oscar" },
-            clubName = "Águilas del Camino MC",
-            currentXp = 0,
-            currentRank = BikerRank.NOVATO,
-            nextRank = BikerRank.RIDER,
-            nextRankXp = 100,
-            activeStreakMonths = 0,
-            totalMeshKm = 0.0,
+            clubName = activeClubName,
+            currentXp = gamificationProfile.xp,
+            currentRank = gamificationProfile.rank,
+            nextRank = gamificationProfile.nextRank,
+            nextRankXp = gamificationProfile.nextRank?.minXp ?: gamificationProfile.xp,
+            activeStreakMonths = gamificationProfile.streakMonths,
+            totalMeshKm = gamificationProfile.totalKm,
+            totalRelays = totalRelays,
+            totalSosAssists = totalSosAssists,
+            badges = tacticalBadges,
             onOpenRideHistory = {
                 showGamificationProfile = false
                 showRideHistory = true
@@ -199,11 +238,13 @@ fun ProfileScreen(
                         ╚══════════════════════════════════════╝
                         
                         👤 Piloto: ${profile.aliasBiker}
-                        ⚔️ Moto: ${profile.motorcycleBrand} ${profile.motorcycleModel}
-                        🎖️ Rango: Novato
-                        💎 XP Acumulado: 0 XP
-                        📡 Km en Malla Táctica: 0 km
-                        🔥 Racha Activa: 0 meses
+                        ⚔️ Club: $activeClubName
+                        🏍️ Moto: ${profile.motorcycleBrand} ${profile.motorcycleModel}
+                        🎖️ Rango: ${gamificationProfile.rank.title}
+                        💎 XP Acumulado: ${gamificationProfile.xp} XP
+                        📡 Km en Malla Táctica: $formattedTotalKm km
+                        🔥 Racha Activa: ${gamificationProfile.streakMonths} meses
+                        🏆 Insignias: $unlockedCount / $totalBadgesCount desbloqueadas
                         
                         ⚡ ¡Conectado y transmitiendo en la malla táctica off-grid!
                         #RutaBikerSync #HermandadBiker #MallaTactical
@@ -364,7 +405,7 @@ fun ProfileScreen(
                             fontSize = 11.sp
                         )
                         Text(
-                            text = "Novato",
+                            text = gamificationProfile.rank.title,
                             color = Color(0xFFD4AF37),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold

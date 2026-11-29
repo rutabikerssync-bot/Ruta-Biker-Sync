@@ -230,6 +230,15 @@ class RideSessionController(
     var onRideDistanceKmRecorded: ((Int) -> Unit)? = null
     /** Fase 6 Gamificación: registra kilometraje real acumulado de la rodada en el perfil local. */
     var onRideGamificationKmRecorded: ((Double) -> Unit)? = null
+    /** Bitácora de Rodadas: consolida la rodada completada con el kilometraje real del odómetro. */
+    var onRideBitacoraRecorded: ((CompletedRideBitacoraSummary) -> Unit)? = null
+
+    data class CompletedRideBitacoraSummary(
+        val rideId: String,
+        val distanceKm: Double,
+        val durationMinutes: Int,
+        val participantsCount: Int
+    )
 
     val batteryAwareness: BatteryAwareness = BatteryAwareness()
     val manufacturerBatteryGuide: ManufacturerBatteryGuide = ManufacturerBatteryGuide()
@@ -989,6 +998,21 @@ class RideSessionController(
             if (!_state.value.isUsingSimulatedTransport) {
                 if (odo.totalAccumulatedKm >= 0.05) {
                     runCatching { onRideGamificationKmRecorded?.invoke(odo.totalAccumulatedKm) }
+                    val durationMinutes = (((System.currentTimeMillis() - _state.value.startedAtEpochMs).coerceAtLeast(0L)) / 60_000L)
+                        .toInt()
+                        .coerceAtLeast(1)
+                    val participantsCount = ((relayEngine?.peers?.value?.size ?: 0) + 1).coerceAtLeast(1)
+                    val roundedKm = kotlin.math.round(odo.totalAccumulatedKm * 10.0) / 10.0
+                    runCatching {
+                        onRideBitacoraRecorded?.invoke(
+                            CompletedRideBitacoraSummary(
+                                rideId = currentRideId,
+                                distanceKm = roundedKm,
+                                durationMinutes = durationMinutes,
+                                participantsCount = participantsCount
+                            )
+                        )
+                    }
                 }
                 val rideKm = kotlin.math.round(odo.totalAccumulatedKm).toInt()
                 if (rideKm > 0) {
@@ -1879,6 +1903,29 @@ class RideService : Service() {
                     )
                 }
             }
+        }
+        com.rutabikersync.app.feature.routes.RideScheduleRepository.initialize(applicationContext)
+        controller.onRideBitacoraRecorded = { summary ->
+            val activeScheduled = com.rutabikersync.app.feature.routes.RideScheduleRepository.currentRide.value
+            val isFreeRide = summary.rideId == "ride-live-01"
+            val title = activeScheduled?.title
+                ?: if (isFreeRide) "Ruta Libre" else "Rodada en Convoy"
+            val origin = "Punto de salida"
+            val destination = activeScheduled?.selectedRoute?.name ?: "Destino"
+            val clubName = if (isFreeRide) "Ruta Libre" else (activeScheduled?.title ?: "Motoclub")
+            val xp = kotlin.math.round(summary.distanceKm * 10.0).toInt().coerceAtLeast(1)
+            com.rutabikersync.app.feature.routes.RideScheduleRepository.recordCompletedRideWithMetrics(
+                title = title,
+                originName = origin,
+                destinationName = destination,
+                distanceKm = summary.distanceKm,
+                meshKm = summary.distanceKm,
+                durationMinutes = summary.durationMinutes,
+                xpEarned = xp,
+                clubName = clubName,
+                confirmedParticipantsCount = summary.participantsCount,
+                rideId = "ride_${summary.rideId}_${System.currentTimeMillis()}"
+            )
         }
         activeController = controller
         _activeControllerFlow.value = controller

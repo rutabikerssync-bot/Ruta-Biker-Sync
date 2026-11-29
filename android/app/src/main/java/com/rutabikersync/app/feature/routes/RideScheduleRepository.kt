@@ -203,6 +203,97 @@ object RideScheduleRepository {
     private val _rideHistory = MutableStateFlow<List<RideHistoryItem>>(emptyList())
     val rideHistory: StateFlow<List<RideHistoryItem>> = _rideHistory.asStateFlow()
 
+    private const val HISTORY_PREFS_NAME = "rbs_ride_history_prefs"
+    private const val KEY_RIDE_HISTORY_JSON = "ride_history_json_v1"
+    private const val MAX_PERSISTED_HISTORY = 100
+
+    @Volatile
+    private var historyPrefs: android.content.SharedPreferences? = null
+
+    /**
+     * Inicializa la persistencia local de la Bitácora de Rodadas.
+     * Idempotente; seguro de llamar en App.onCreate() y RideService.onCreate().
+     */
+    @Synchronized
+    fun initialize(context: android.content.Context) {
+        if (historyPrefs != null) return
+        val prefs = context.applicationContext.getSharedPreferences(HISTORY_PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        historyPrefs = prefs
+        val raw = prefs.getString(KEY_RIDE_HISTORY_JSON, null)
+        if (!raw.isNullOrBlank() && _rideHistory.value.isEmpty()) {
+            _rideHistory.value = deserializeHistory(raw)
+        }
+    }
+
+    private fun persistHistory(items: List<RideHistoryItem>) {
+        val prefs = historyPrefs ?: return
+        runCatching {
+            val arr = org.json.JSONArray()
+            items.take(MAX_PERSISTED_HISTORY).forEach { item ->
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("id", item.id)
+                        put("title", item.title)
+                        put("dateFormatted", item.dateFormatted)
+                        put("originName", item.originName)
+                        put("destinationName", item.destinationName)
+                        put("distanceKm", item.distanceKm)
+                        put("durationMinutes", item.durationMinutes)
+                        put("avgSpeedKmh", item.avgSpeedKmh)
+                        put("confirmedParticipantsCount", item.confirmedParticipantsCount)
+                        put("safeHomeCount", item.safeHomeCount)
+                        put("roadType", item.roadType)
+                        put("badgeStatus", item.badgeStatus)
+                        put("leadRider", item.leadRider)
+                        put("notes", item.notes)
+                        put("meshKm", item.meshKm)
+                        put("xpEarned", item.xpEarned)
+                        put("clubName", item.clubName)
+                        put("roleInRide", item.roleInRide)
+                        put("relaysCount", item.relaysCount)
+                        put("sosAssistsCount", item.sosAssistsCount)
+                        put("timestampEpochMs", item.timestampEpochMs)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_RIDE_HISTORY_JSON, arr.toString()).apply()
+        }
+    }
+
+    private fun deserializeHistory(raw: String): List<RideHistoryItem> = runCatching {
+        val arr = org.json.JSONArray(raw)
+        buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(
+                    RideHistoryItem(
+                        id = obj.optString("id", "ride_$i"),
+                        title = obj.optString("title", "Rodada en Convoy"),
+                        dateFormatted = obj.optString("dateFormatted", ""),
+                        originName = obj.optString("originName", "Punto de salida"),
+                        destinationName = obj.optString("destinationName", "Destino"),
+                        distanceKm = obj.optDouble("distanceKm", 0.0),
+                        durationMinutes = obj.optInt("durationMinutes", 0),
+                        avgSpeedKmh = obj.optInt("avgSpeedKmh", 0),
+                        confirmedParticipantsCount = obj.optInt("confirmedParticipantsCount", 1),
+                        safeHomeCount = obj.optInt("safeHomeCount", 1),
+                        roadType = obj.optString("roadType", "Carretera nacional / Convoy"),
+                        badgeStatus = obj.optString("badgeStatus", "✅ Completada"),
+                        leadRider = obj.optString("leadRider", "Capitán de Ruta"),
+                        notes = obj.optString("notes", ""),
+                        meshKm = obj.optDouble("meshKm", 0.0),
+                        xpEarned = obj.optInt("xpEarned", 0),
+                        clubName = obj.optString("clubName", "Ruta Biker Sync"),
+                        roleInRide = obj.optString("roleInRide", "Piloto"),
+                        relaysCount = obj.optInt("relaysCount", 0),
+                        sosAssistsCount = obj.optInt("sosAssistsCount", 0),
+                        timestampEpochMs = obj.optLong("timestampEpochMs", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
     /**
      * Sustituye la ruta activa por una recalculada sobre vías reales, manteniendo
      * sincronizadas la distancia y la duración que se muestran en la cabina.
@@ -232,6 +323,7 @@ object RideScheduleRepository {
      */
     fun clearHistory() {
         _rideHistory.value = emptyList()
+        historyPrefs?.edit()?.remove(KEY_RIDE_HISTORY_JSON)?.apply()
     }
 
     /**
@@ -244,12 +336,14 @@ object RideScheduleRepository {
     /**
      * Registra una rodada completada al inicio de la lista de historial con métricas analíticas.
      */
+    @Synchronized
     fun recordCompletedRide(
         item: RideHistoryItem
     ) {
-        val currentList = _rideHistory.value.toMutableList()
+        val currentList = _rideHistory.value.filterNot { it.id == item.id }.toMutableList()
         currentList.add(0, item)
         _rideHistory.value = currentList
+        persistHistory(currentList)
     }
 
     /**
@@ -268,10 +362,11 @@ object RideScheduleRepository {
         roleInRide: String = "Punta",
         relaysCount: Int = 0,
         sosAssistsCount: Int = 0,
-        confirmedParticipantsCount: Int = 1
+        confirmedParticipantsCount: Int = 1,
+        rideId: String? = null
     ) {
         val item = RideHistoryItem(
-            id = "ride_${System.currentTimeMillis()}",
+            id = rideId ?: "ride_${System.currentTimeMillis()}",
             title = title,
             dateFormatted = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date()),
             originName = originName,

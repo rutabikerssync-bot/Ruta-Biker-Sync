@@ -6,6 +6,7 @@ import android.app.Activity
 import androidx.compose.ui.platform.LocalContext
 import com.rutabikersync.app.feature.qr.QrScannerHelper
 import com.rutabikersync.app.feature.badges.GamificationProfileScreen
+import com.rutabikersync.app.feature.badges.toTacticalBadges
 import com.rutabikersync.app.feature.rides.RideHistoryScreen
 import com.rutabikersync.app.ui.theme.HeritageBrassGold
 import androidx.compose.foundation.horizontalScroll
@@ -3584,21 +3585,26 @@ fun ProfileAndAuthTabScreen(
         viewModel.repository.resolveUiState(user) { false }
     }
 
-    val validRides = user.validRides
-    val rankInfo = when {
-        validRides >= 50 -> RankXpInfo("Leyenda", "Máximo Rango", 5000 + (validRides - 50) * 10, 5000)
-        validRides >= 25 -> RankXpInfo("Élite", "Leyenda", 2000 + (validRides - 25) * 120, 5000)
-        validRides >= 10 -> RankXpInfo("Veterano", "Élite", 500 + (validRides - 10) * 100, 2000)
-        validRides >= 3 -> RankXpInfo("Rider", "Veterano", 100 + (validRides - 3) * 55, 500)
-        else -> RankXpInfo("Novato", "Rider", validRides * 30, 100)
+    val gamificationRepo = remember { com.rutabikersync.app.feature.badges.GamificationRepository(context) }
+    val gamificationProfile by gamificationRepo.profileFlow.collectAsState()
+    val rideHistory by com.rutabikersync.app.feature.routes.RideScheduleRepository.rideHistory.collectAsState()
+
+    LaunchedEffect(showGamificationProfile) {
+        gamificationRepo.refreshProfile()
     }
 
-    val progressFraction = if (rankInfo.nextXp > rankInfo.currentXp) {
-        (rankInfo.currentXp.toFloat() / rankInfo.nextXp.toFloat()).coerceIn(0.06f, 1f)
-    } else 1f
+    val validRides = gamificationProfile.validRidesCount.coerceAtLeast(user.validRides)
+    val rankInfo = RankXpInfo(
+        rankTitle = gamificationProfile.rank.title,
+        nextRankTitle = gamificationProfile.nextRank?.title ?: "Máximo Rango",
+        currentXp = gamificationProfile.xp,
+        nextXp = gamificationProfile.nextRank?.minXp ?: gamificationProfile.xp
+    )
 
-    val totalKm = if (validRides > 0) validRides * 120 else 0
-    val streakMonths = if (validRides > 0) 1 else 0
+    val progressFraction = gamificationProfile.xpProgressPercent.coerceIn(0.06f, 1f)
+
+    val totalKm = gamificationProfile.totalKm
+    val streakMonths = gamificationProfile.streakMonths
 
     if (showRideHistory) {
         RideHistoryScreen(
@@ -3608,30 +3614,28 @@ fun ProfileAndAuthTabScreen(
     }
 
     if (showGamificationProfile) {
-        val currentRankEnum = when (rankInfo.rankTitle) {
-            "Leyenda" -> com.rutabikersync.app.feature.badges.BikerRank.LEYENDA
-            "Élite" -> com.rutabikersync.app.feature.badges.BikerRank.ELITE
-            "Veterano" -> com.rutabikersync.app.feature.badges.BikerRank.VETERANO
-            "Rider" -> com.rutabikersync.app.feature.badges.BikerRank.RIDER
-            else -> com.rutabikersync.app.feature.badges.BikerRank.NOVATO
+        val currentClubName = viewModel.repository.groups.value.firstOrNull()?.name ?: "Independiente"
+        val totalRelays = remember(rideHistory) { rideHistory.sumOf { item -> item.relaysCount } }
+        val totalSosAssists = remember(rideHistory) { rideHistory.sumOf { item -> item.sosAssistsCount } }
+        val tacticalBadges = remember(gamificationProfile.badges) {
+            gamificationProfile.badges.toTacticalBadges()
         }
-        val nextRankEnum = when (rankInfo.nextRankTitle) {
-            "Leyenda" -> com.rutabikersync.app.feature.badges.BikerRank.LEYENDA
-            "Élite" -> com.rutabikersync.app.feature.badges.BikerRank.ELITE
-            "Veterano" -> com.rutabikersync.app.feature.badges.BikerRank.VETERANO
-            "Rider" -> com.rutabikersync.app.feature.badges.BikerRank.RIDER
-            else -> null
-        }
-        val currentClubName = viewModel.repository.groups.value.firstOrNull()?.name ?: "Águilas del Camino MC"
+        val formattedTotalKm = String.format(java.util.Locale.US, "%.1f", totalKm)
+        val unlockedCount = gamificationProfile.badges.count { it.unlocked }
+        val totalBadgesCount = gamificationProfile.badges.size
+
         GamificationProfileScreen(
             pilotName = user.displayName.ifBlank { "Piloto Activo" },
             clubName = currentClubName,
-            currentXp = rankInfo.currentXp,
-            currentRank = currentRankEnum,
-            nextRank = nextRankEnum,
-            nextRankXp = rankInfo.nextXp,
+            currentXp = gamificationProfile.xp,
+            currentRank = gamificationProfile.rank,
+            nextRank = gamificationProfile.nextRank,
+            nextRankXp = gamificationProfile.nextRank?.minXp ?: gamificationProfile.xp,
             activeStreakMonths = streakMonths,
-            totalMeshKm = totalKm.toDouble(),
+            totalMeshKm = totalKm,
+            totalRelays = totalRelays,
+            totalSosAssists = totalSosAssists,
+            badges = tacticalBadges,
             onOpenRideHistory = {
                 showGamificationProfile = false
                 showRideHistory = true
@@ -3649,16 +3653,11 @@ fun ProfileAndAuthTabScreen(
                         
                         👤 Piloto: ${user.displayName.ifBlank { "Piloto Activo" }}
                         ⚔️ Club: $currentClubName
-                        🎖️ Rango: ${rankInfo.rankTitle}
-                        💎 XP Acumulado: ${rankInfo.currentXp} XP
-                        📡 Km en Malla Táctica: $totalKm km
+                        🎖️ Rango: ${gamificationProfile.rank.title}
+                        💎 XP Acumulado: ${gamificationProfile.xp} XP
+                        📡 Km en Malla Táctica: $formattedTotalKm km
                         🔥 Racha Activa: $streakMonths meses
-                        
-                        🏆 Insignias de Honor: 7 / 10 obtenidas
-                        🛡️ Piloto Protegido (Oro)
-                        📡 Sin Cobertura (Plata)
-                        🚑 Convoy Seguro (Oro)
-                        🆘 Primer SOS (Legendario)
+                        🏆 Insignias: $unlockedCount / $totalBadgesCount desbloqueadas
                         
                         ⚡ ¡Conectado y transmitiendo en la malla táctica off-grid!
                         #RutaBikerSync #HermandadBiker #MallaTactical

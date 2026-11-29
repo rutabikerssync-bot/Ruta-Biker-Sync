@@ -748,6 +748,47 @@ fun BadgeGridItem(
 }
 
 /**
+ * Convierte el catálogo real de [BadgeItem] de [GamificationRepository] a [TacticalBadge]
+ * para mostrar el progreso real en [GamificationProfileScreen].
+ */
+fun List<BadgeItem>.toTacticalBadges(): List<TacticalBadge> {
+    val dateFormat = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale("es", "ES"))
+    return map { item ->
+        val emoji = when (item.family) {
+            BadgeFamily.KILOMETRAJE -> "🛣️"
+            BadgeFamily.RACHA -> "🔥"
+            BadgeFamily.EXPERIENCIA -> "📡"
+            BadgeFamily.HONOR -> "🛡️"
+            BadgeFamily.RANGO -> "🎖️"
+            BadgeFamily.CLUB -> "👑"
+            BadgeFamily.TODAS -> "🏅"
+        }
+        val tier = when {
+            item.code in setOf("legendario", "nomada", "racha_12", "primer_sos") -> "LEGENDARIO"
+            item.code in setOf("aventurero", "trotamundos", "cartografo", "racha_6", "racha_3") -> "ORO"
+            item.code in setOf("viajero", "explorador", "sin_cobertura", "rodada_nocturna", "montana") -> "PLATA"
+            else -> "BRONCE"
+        }
+        val unlockCondition = if (item.maxProgress > 0.0 && item.unit.isNotBlank()) {
+            "Meta: ${item.maxProgress.toInt()} ${item.unit}. ${item.description}"
+        } else {
+            item.description
+        }
+        TacticalBadge(
+            id = item.id,
+            title = item.name,
+            description = item.description,
+            howToUnlock = unlockCondition,
+            iconEmoji = emoji,
+            isUnlocked = item.unlocked,
+            unlockedDate = item.unlockedAtMillis?.let { dateFormat.format(java.util.Date(it)) },
+            tier = tier,
+            badgeRes = item.iconRes
+        )
+    }
+}
+
+/**
  * Catálogo canónico de insignias oficiales (GAMIFICATION.md).
  */
 fun defaultTacticalBadges(): List<TacticalBadge> = listOf(
