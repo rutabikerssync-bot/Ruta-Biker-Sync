@@ -28,6 +28,7 @@ import {
   type PublicRideRouteRow
 } from './lib/publicRides.js';
 import { renderRideDetailHtml, renderRidesBoardHtml } from './lib/publicRidesPage.js';
+import { containsObjectionableContent } from './lib/ugcFilter.js';
 import {
   canTransition,
   type RsvpStatus,
@@ -188,6 +189,7 @@ const LoginBodySchema = z.object({
   displayName: z.string().min(2).max(60).optional(),
   countryCode: CountryCodeSchema.default('MX'),
   acceptedTermsAndConvivencia: z.boolean(),
+  isAdultConfirmed: z.boolean().optional(),
   policyVersion: z.string().default('1.0'),
   activateLeaderDemo: z.boolean().optional()
 });
@@ -303,6 +305,9 @@ const PublicRideJoinSchema = z.object({
   contactChannel: z.string().min(3).max(500),
   acceptTerms: z.literal(true, {
     message: 'Debes aceptar la Política de Privacidad y los Términos de Convivencia.'
+  }),
+  isAdultConfirmed: z.literal(true, {
+    message: 'Debes confirmar que eres mayor de 18 años para solicitar unirte.'
   })
 });
 
@@ -747,9 +752,17 @@ export async function buildApp({
       displayName,
       countryCode,
       acceptedTermsAndConvivencia,
+      isAdultConfirmed,
       policyVersion,
       activateLeaderDemo
     } = parsed.data;
+
+    if (isAdultConfirmed === false) {
+      return reply.code(403).send({
+        error: 'UNDERAGE_USER_BLOCKED',
+        message: 'Ruta Biker Sync es una plataforma exclusiva para mayores de 18 años.'
+      });
+    }
 
     const clientIp = getClientIp(req);
     const authRateLimited = await checkAndEnforceAuthRateLimit(clientIp, reply);
@@ -6867,6 +6880,16 @@ export async function buildApp({
       const parsed = PublicRideJoinSchema.safeParse(req.body);
       if (!parsed.success) {
         return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
+      }
+      if (
+        containsObjectionableContent(parsed.data.riderName) ||
+        containsObjectionableContent(parsed.data.bikeModel) ||
+        containsObjectionableContent(parsed.data.contactChannel)
+      ) {
+        return reply.code(400).send({
+          error: 'OBJECTIONABLE_CONTENT',
+          message: 'El contenido ingresado incumple nuestras normas de convivencia.'
+        });
       }
       const listingRes = await db.query(
         `SELECT route_id, slug, status FROM public_ride_listings

@@ -220,6 +220,19 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
     });
     expect(missingConsent.statusCode).toBe(400);
 
+    const offensive = await app.inject({
+      method: 'POST',
+      url: `/rodadas/${publicSlug}/join`,
+      payload: {
+        riderName: 'te voy a matar',
+        contactChannel: '@bad',
+        acceptTerms: true,
+        isAdultConfirmed: true
+      }
+    });
+    expect(offensive.statusCode).toBe(400);
+    expect(offensive.json().error).toBe('OBJECTIONABLE_CONTENT');
+
     const res = await app.inject({
       method: 'POST',
       url: `/rodadas/${publicSlug}/join`,
@@ -227,7 +240,8 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
         riderName: 'Nuevo Biker',
         bikeModel: 'Yamaha MT-09',
         contactChannel: '@nuevobiker',
-        acceptTerms: true
+        acceptTerms: true,
+        isAdultConfirmed: true
       }
     });
     expect(res.statusCode).toBe(201);
@@ -247,7 +261,12 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
     const duplicate = await app.inject({
       method: 'POST',
       url: `/rodadas/${publicSlug}/join`,
-      payload: { riderName: 'Otro Biker', contactChannel: '@nuevobiker', acceptTerms: true }
+      payload: {
+        riderName: 'Otro Biker',
+        contactChannel: '@nuevobiker',
+        acceptTerms: true,
+        isAdultConfirmed: true
+      }
     });
     expect(duplicate.statusCode).toBe(200);
     expect(duplicate.json().status).toBe('pending');
@@ -352,5 +371,17 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
     });
     expect(blocked.statusCode).toBe(429);
     expect(blocked.json().error).toBe('ADMIN_RATE_LIMITED');
+
+    const underage = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/login',
+      payload: {
+        email: 'menor@rbs.test',
+        acceptedTermsAndConvivencia: true,
+        isAdultConfirmed: false
+      }
+    });
+    expect(underage.statusCode).toBe(403);
+    expect(underage.json().error).toBe('UNDERAGE_USER_BLOCKED');
   });
 });

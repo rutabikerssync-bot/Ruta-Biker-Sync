@@ -17,11 +17,11 @@
 | Anuncios | No | Sin SDK de anuncios en la app. Los banners propios están en el sitio web, no en el cliente Android. |
 | Interacción con otros usuarios | Sí | Chat, invitaciones, rodadas y miembros del club. |
 | Contenido generado por usuarios | Sí | Mensajes, nombres, avatares y clips PTT, moderados por los líderes del club. |
-| Público objetivo | Adultos y mayores de 13 años con supervisión de adulto responsable en clubes con menores | Criterio de seguridad vial y de la política de privacidad publicada. |
+| Público objetivo | Solo adultos (18+) | Aplicación exclusiva para mayores de 18 años por seguridad vial, chat/PTT, ubicación en rodada y ficha médica. |
 
 ## 2. Clasificación propuesta
 
-**Propuesta:** `Teen` (12+) por contenido generado por usuarios (chat/voz) y compras en la app. Si Console, con las respuestas anteriores, asigna `Everyone 10+`, esa será la clasificación vigente; no se inventa un resultado.
+**Propuesta:** **18+ (Solo adultos)** en *Target audience* de Play Console, coherente con el gate 18+ en app/web, contenido generado por usuarios (chat/voz) y compras en la app. La clasificación IARC definitiva la asigna Play Console al enviar el cuestionario.
 
 ## 3. Pasos en Console
 

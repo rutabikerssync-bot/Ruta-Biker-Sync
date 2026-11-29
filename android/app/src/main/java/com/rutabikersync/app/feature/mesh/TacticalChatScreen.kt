@@ -72,6 +72,7 @@ fun TacticalChatScreen(
     onSendMessage: (targetShortId: UShort, text: String) -> Unit = { _, _ -> },
     onNavigateBack: () -> Unit = {}
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
     val messages by TacticalChatStore.messages.collectAsState()
     val listState = rememberLazyListState()
@@ -477,6 +478,14 @@ fun TacticalChatScreen(
                             .clickable(enabled = textInput.isNotBlank()) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 val msgText = textInput.trim()
+                                if (com.rutabikersync.app.core.moderation.UgcModerationFilter.containsObjectionableContent(msgText)) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Mensaje bloqueado: contiene lenguaje prohibido por las normas de convivencia.",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@clickable
+                                }
                                 val target = if (isUnicastMode) selectedTargetShortId else TextMessagePacket.BROADCAST_TARGET
                                 val newMsg = TacticalChatMessage(
                                     senderShortId = localShortId,

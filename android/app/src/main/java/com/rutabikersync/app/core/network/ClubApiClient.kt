@@ -220,7 +220,8 @@ class ClubApiClient(
         displayName: String,
         countryCode: String,
         acceptedTermsAndConvivencia: Boolean,
-        activateLeaderDemo: Boolean
+        activateLeaderDemo: Boolean,
+        isAdultConfirmed: Boolean = true
     ): Result<ApiResponse> = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
             put("email", email)
@@ -228,6 +229,7 @@ class ClubApiClient(
             put("displayName", displayName)
             put("countryCode", countryCode)
             put("acceptedTermsAndConvivencia", acceptedTermsAndConvivencia)
+            put("isAdultConfirmed", isAdultConfirmed)
             put("activateLeaderDemo", activateLeaderDemo)
         }
         val res = executeRequest("POST", "/v1/auth/login", payload)

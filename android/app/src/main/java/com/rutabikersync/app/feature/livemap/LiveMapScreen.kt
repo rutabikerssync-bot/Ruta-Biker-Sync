@@ -196,6 +196,7 @@ fun LiveMapScreen(
     val currentlyPlayingClip by voicePlayerQueue.currentlyPlaying.collectAsState()
     val playbackProgress by voicePlayerQueue.playbackProgress.collectAsState()
     val mutedSenders by voicePlayerQueue.mutedSenders.collectAsState()
+    val blockedUserKeys by com.rutabikersync.app.core.moderation.BlockedUsersStore.blockedKeys.collectAsState()
 
     // Fix funcional PTT (Hito 7.0.3): el botón usa el MISMO MeshRelayEngine activo del
     // RideService. PttAudioEngine ya implementa AudioRecord → Opus → ChaCha20 → VoicePacket
@@ -2271,6 +2272,7 @@ fun LiveMapScreen(
                         )
                         state.markers.forEach { marker ->
                             val isMuted = mutedSenders.contains(marker.shortId)
+                            val isBlocked = blockedUserKeys.contains(marker.shortId.toString())
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2317,6 +2319,31 @@ fun LiveMapScreen(
                                             Text(
                                                 text = if (isMuted) "Activar" else "Silenciar",
                                                 color = if (isMuted) HeritageGreen else HeritageRustRed,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (isBlocked) HeritageRustRed else HeritageCard)
+                                                .border(1.dp, if (isBlocked) HeritageRustRed else HeritageBorder, RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    val key = marker.shortId.toString()
+                                                    if (isBlocked) {
+                                                        com.rutabikersync.app.core.moderation.BlockedUsersStore.unblockUser(key)
+                                                        actionFeedback = "🔓 Usuario ${marker.fullName} desbloqueado"
+                                                    } else {
+                                                        com.rutabikersync.app.core.moderation.BlockedUsersStore.blockUser(key)
+                                                        if (!isMuted) voicePlayerQueue.toggleMuteSender(marker.shortId)
+                                                        actionFeedback = "🚫 ${marker.fullName} bloqueado (chat y audio ocultos)"
+                                                    }
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isBlocked) "Desbloq." else "Bloquear",
+                                                color = if (isBlocked) Color.White else HeritageRustRed,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -2376,15 +2403,16 @@ fun LiveMapScreen(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "El reporte llega a los líderes del grupo y queda en auditoría sin audio ni ubicación (RULES R13.2).",
+                            text = "El reporte se envía a la Mesa Directiva y a moderación (atención en ≤24 h) sin exponer audio ni ubicación (RULES R13.2).",
                             color = HeritageLeatherMuted,
                             fontSize = 11.sp
                         )
                         val reasons = listOf(
                             "dangerous" to "Conducta peligrosa en ruta",
-                            "abuse" to "Insultos o agresividad por voz",
+                            "abuse" to "Insultos, lenguaje ofensivo o amenazas",
                             "harassment" to "Acoso a otros participantes",
-                            "other" to "Otro motivo"
+                            "objectionable_content" to "Contenido sexual, odio o violencia",
+                            "impersonation" to "Suplantación o perfil falso"
                         )
                         reasons.forEach { (code, label) ->
                             val isSelected = reportReason == code
@@ -2416,8 +2444,50 @@ fun LiveMapScreen(
                     androidx.compose.material3.Button(
                         onClick = {
                             val targetName = reported.fullName
+                            val targetShortId = reported.shortId
+                            val reasonCode = reportReason
+                            val activeRideId = rideServiceState.rideId
                             reportingMarker = null
-                            actionFeedback = "🛡️ Reporte enviado a la Mesa Directiva contra $targetName (R13.1)"
+                            actionFeedback = "⏳ Enviando reporte contra $targetName..."
+                            coroutineScope.launch {
+                                val clubRepo = com.rutabikersync.app.feature.groups.ClubRepository.getInstance()
+                                val activeGroup = clubRepo.groups.value.firstOrNull()
+                                val groupId = activeGroup?.id
+                                val matchedMemberId = activeGroup?.members
+                                    ?.firstOrNull { it.displayName.equals(targetName, ignoreCase = true) }
+                                    ?.userId
+                                    ?: "short-${targetShortId}"
+                                if (!groupId.isNullOrBlank()) {
+                                    val result = clubRepo.fileModerationReport(
+                                        groupId = groupId,
+                                        reportedUserId = matchedMemberId,
+                                        rideId = activeRideId,
+                                        reason = reasonCode,
+                                        note = "Reporte desde Cabina LiveMap (shortId=$targetShortId)",
+                                        reportedName = targetName
+                                    )
+                                    actionFeedback = result.fold(
+                                        onSuccess = { "🛡️ Reporte enviado a la Mesa Directiva contra $targetName (atención ≤24 h)" },
+                                        onFailure = { err -> "❌ No se pudo enviar el reporte: ${err.message ?: "error de red"}" }
+                                    )
+                                } else {
+                                    val apiRes = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+                                        .submitSupportReport(
+                                            subject = "UGC Report: $reasonCode",
+                                            message = "Reporte contra $targetName (shortId=$targetShortId, rideId=$activeRideId)"
+                                        )
+                                    actionFeedback = apiRes.fold(
+                                        onSuccess = { resp ->
+                                            if (resp.isSuccess) {
+                                                "🛡️ Reporte enviado a moderación contra $targetName (atención ≤24 h)"
+                                            } else {
+                                                "❌ No se pudo enviar el reporte (HTTP ${resp.statusCode})"
+                                            }
+                                        },
+                                        onFailure = { err -> "❌ Error de red al enviar reporte: ${err.message}" }
+                                    )
+                                }
+                            }
                         },
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = HeritageRustRed)
                     ) {

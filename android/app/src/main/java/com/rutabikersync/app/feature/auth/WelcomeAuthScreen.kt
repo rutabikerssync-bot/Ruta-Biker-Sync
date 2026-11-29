@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -96,6 +98,19 @@ fun WelcomeAuthScreen(
     var showManualEmailInput by remember { mutableStateOf(false) }
     var manualEmailInput by remember { mutableStateOf("") }
     var manualEmailError by remember { mutableStateOf(false) }
+    var isAdultConfirmed by remember {
+        mutableStateOf(authPrefs.getBoolean("is_adult_18_confirmed", false))
+    }
+    var showAdultGateError by remember { mutableStateOf(false) }
+
+    fun confirmAdultAndProceed(email: String, name: String) {
+        if (!isAdultConfirmed) {
+            showAdultGateError = true
+            return
+        }
+        authPrefs.edit().putBoolean("is_adult_18_confirmed", true).apply()
+        onGoogleAuthSuccess(email, name)
+    }
 
     // Selector nativo oficial de cuentas de Google de Android
     val accountPickerLauncher = rememberLauncherForActivityResult(
@@ -106,7 +121,7 @@ fun WelcomeAuthScreen(
             if (googleResult is GoogleSignInResult.Success) {
                 val email = googleResult.email.trim().lowercase()
                 val name = googleResult.displayName
-                onGoogleAuthSuccess(email, name)
+                confirmAdultAndProceed(email, name)
             }
         }
     }
@@ -117,7 +132,7 @@ fun WelcomeAuthScreen(
         } catch (_: Exception) {
             val fallbackEmail = rememberedGoogleEmail ?: "usuario@gmail.com"
             val fallbackName = rememberedDisplayName ?: "Piloto"
-            onGoogleAuthSuccess(fallbackEmail, fallbackName)
+            confirmAdultAndProceed(fallbackEmail, fallbackName)
         }
     }
 
@@ -224,6 +239,54 @@ fun WelcomeAuthScreen(
             ) {
                 val hasRememberedAccount = !rememberedGoogleEmail.isNullOrBlank()
 
+                // Declaración obligatoria de mayoría de edad (18+)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF141720),
+                    border = BorderStroke(
+                        1.dp,
+                        if (showAdultGateError && !isAdultConfirmed) Color(0xFFEF4444) else Color(0xFF282E3E)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            isAdultConfirmed = !isAdultConfirmed
+                            if (isAdultConfirmed) showAdultGateError = false
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Checkbox(
+                            checked = isAdultConfirmed,
+                            onCheckedChange = { checked ->
+                                isAdultConfirmed = checked
+                                if (checked) showAdultGateError = false
+                            },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = Color(0xFF10B981),
+                                uncheckedColor = Color(0xFF94A3B8)
+                            )
+                        )
+                        Text(
+                            text = "Confirmo que soy mayor de 18 años y acepto los Términos de Convivencia.",
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+                if (showAdultGateError && !isAdultConfirmed) {
+                    Text(
+                        text = "Debes confirmar que eres mayor de 18 años para continuar.",
+                        color = Color(0xFFEF4444),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
                 AuthActionPillCard(
                     title = if (hasRememberedAccount) {
                         "Continuar con Google"
@@ -252,10 +315,14 @@ fun WelcomeAuthScreen(
                     },
                     borderColor = Color(0xFFE5B869),
                     onClick = {
+                        if (!isAdultConfirmed) {
+                            showAdultGateError = true
+                            return@AuthActionPillCard
+                        }
                         if (hasRememberedAccount) {
                             val email = rememberedGoogleEmail!!
                             val name = rememberedDisplayName ?: email.substringBefore("@")
-                            onGoogleAuthSuccess(email, name)
+                            confirmAdultAndProceed(email, name)
                         } else {
                             launchGooglePicker()
                         }
@@ -338,7 +405,7 @@ fun WelcomeAuthScreen(
                                 onClick = {
                                     val cleaned = manualEmailInput.trim().lowercase()
                                     if (android.util.Patterns.EMAIL_ADDRESS.matcher(cleaned).matches()) {
-                                        onGoogleAuthSuccess(cleaned, cleaned.substringBefore("@"))
+                                        confirmAdultAndProceed(cleaned, cleaned.substringBefore("@"))
                                     } else {
                                         manualEmailError = true
                                     }

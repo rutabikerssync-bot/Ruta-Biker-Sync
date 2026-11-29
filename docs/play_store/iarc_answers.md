@@ -18,19 +18,19 @@
 | **Ubicación** | **Sí, en primer plano durante la rodada; no se almacena en el servidor** | No es una pregunta de clasificación IARC, pero debe ser coherente con Data Safety: `ACCESS_FINE_LOCATION`/`COARSE_LOCATION` + `FOREGROUND_SERVICE_LOCATION`; sin `ACCESS_BACKGROUND_LOCATION`. |
 | **Compras en la app** | **Sí** | Suscripción de Líder `$15/mes` y de Miembro `$2.50/mes`, gestionadas por Google Play (`docs/BACKEND_LICENSING.md`, `docs/BUSINESS_MODEL.md`). |
 | **Anuncios** | **No** | Sin SDK publicitario en el cliente Android; los banners propios son del sitio web. |
-| **Público objetivo** | **Adultos y mayores de 13 años con supervisión de un adulto responsable** | Criterio de seguridad vial y de la política de privacidad publicada. |
+| **Público objetivo** | **Solo adultos (18+)** | Aplicación exclusiva para mayores de 18 años por seguridad vial, chat/PTT, ubicación en rodada y ficha médica. |
 
 ## 2. Clasificación propuesta
 
-**Propuesta:** `Teen` (12+) por contenido generado por usuarios (chat/voz) y compras en la app.
+**Propuesta:** **18+ (Solo adultos)** en *Target audience* de Play Console, con contenido generado por usuarios (chat/voz) y compras en la app.
 
-Si Play Console, con estas respuestas, asigna `Everyone 10+` u otra categoría, **esa será la clasificación vigente**; no se inventa un resultado antes de enviar el formulario.
+La clasificación IARC definitiva la emite Play Console al enviar el formulario; no se inventa un resultado antes de enviarlo.
 
 ## 3. Pasos en Console
 
 1. App content → **Content rating** → empezar el cuestionario IARC.
 2. Responder según la tabla anterior; no marcar violencia, sexo, drogas ni apuestas.
-3. En *Target audience*, indicar adultos y mayores de 13 con supervisión cuando aplique.
+3. En *Target audience*, seleccionar **18 años en adelante (solo adultos)**.
 4. Guardar y copiar el **código IARC** y la clasificación asignada.
 5. Registrar en este archivo: clasificación real, código IARC, fecha y captura (PENDIENTE; requiere Console).
 

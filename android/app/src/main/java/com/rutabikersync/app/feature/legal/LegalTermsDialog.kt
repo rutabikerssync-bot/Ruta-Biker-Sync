@@ -288,8 +288,13 @@ private fun TermsOfServiceContent() {
         )
 
         LegalParagraph(
-            title = "1. Registro y Membresías de Club",
-            body = "La descarga de la aplicación y la cuenta de Miembro son gratuitas. La cuenta de Líder de Club requiere suscripción de $15 USD/mes gestionada vía Google Play. Cada líder administra y responde únicamente por su propio grupo (un líder = un solo grupo, D42)."
+            title = "1. Exclusivo Mayores de 18 Años, Registro y Clubes",
+            body = "Ruta Biker Sync es una plataforma exclusiva para personas mayores de 18 años. La descarga de la aplicación y la cuenta de Miembro son gratuitas. La cuenta de Líder de Club requiere suscripción de $15 USD/mes gestionada vía Google Play. Cada líder administra y responde únicamente por su propio grupo (un líder = un solo grupo, D42)."
+        )
+
+        LegalParagraph(
+            title = "5. Contenido Objetable, Bloqueo y Moderación (≤24 h)",
+            body = "Está prohibido el acoso, amenazas, discurso de odio, contenido sexual o violento, suplantación y conducción temeraria en chat, PTT o perfiles. Puedes reportar y bloquear de inmediato a cualquier usuario; los reportes son atendidos en un plazo máximo de 24 horas."
         )
 
         LegalParagraph(

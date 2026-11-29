@@ -33,6 +33,7 @@ class App : Application() {
         com.rutabikersync.app.core.mesh.sos.SosSigningHub.initialize(this)
         // P0 auditoría 2026-11-25: caché cifrada del manifiesto para arrancar sin red.
         com.rutabikersync.app.core.crypto.RideManifestKeyProvider.initialize(this)
+        com.rutabikersync.app.core.moderation.BlockedUsersStore.initialize(this)
         com.rutabikersync.app.feature.routes.RideScheduleRepository.initialize(this)
         applicationScope.launch {
             RideService.sharedState

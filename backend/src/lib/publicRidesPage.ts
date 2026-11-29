@@ -255,6 +255,10 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
           <input name="contactChannel" required minlength="3" maxlength="500" placeholder="Enlace o usuario de redes sociales">
         </label>
         <label class="ride-consent">
+          <input type="checkbox" name="isAdultConfirmed" required>
+          <span>Confirmo que soy mayor de 18 años y poseo capacidad legal para participar en rodadas.</span>
+        </label>
+        <label class="ride-consent">
           <input type="checkbox" name="acceptTerms" required>
           <span>Acepto la <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Política de Privacidad</a> y los <a href="/terms.html" target="_blank" rel="noopener noreferrer">Términos de Convivencia</a>, y autorizo compartir mi alias, moto y canal de contacto con el capitán organizador.</span>
         </label>
@@ -270,6 +274,6 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
     canonical,
     body,
     scripts: `<script type="application/json" id="rideData">${jsonForScript(ride)}</script>
-<script type="module" src="/js/rodada.js?v=20261129_5"></script>`
+<script type="module" src="/js/rodada.js?v=20261129_6"></script>`
   });
 }

@@ -24,6 +24,9 @@ object TacticalChatStore {
 
     fun addMessage(message: TacticalChatMessage) {
         if (!message.isOutgoing) {
+            if (com.rutabikersync.app.core.moderation.BlockedUsersStore.isBlocked(message.senderShortId.toString())) {
+                return
+            }
             val key = "${message.senderShortId}:${message.targetShortId}:${message.text.trim()}"
             val now = System.currentTimeMillis()
             synchronized(recentIncomingKeys) {
@@ -36,8 +39,10 @@ object TacticalChatStore {
                 recentIncomingKeys[key] = now
             }
         }
+        val filteredText = com.rutabikersync.app.core.moderation.UgcModerationFilter.censorObjectionableContent(message.text)
+        val sanitizedMessage = if (filteredText == message.text) message else message.copy(text = filteredText)
         val list = _messages.value.toMutableList()
-        list.add(message)
+        list.add(sanitizedMessage)
         _messages.value = list
     }
 
