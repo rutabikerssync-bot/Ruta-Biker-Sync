@@ -11,11 +11,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.content.ContextCompat
@@ -91,6 +95,40 @@ class MainActivity : ComponentActivity() {
             var showSplash by remember {
                 mutableStateOf(!startRidePreview && !startTacticalChat && !startMeshMonitor && !startRideHistory && !startValenciaRoute)
             }
+            var mustForceUpdate by remember { mutableStateOf(false) }
+            var forcedUpdateUrl by remember {
+                mutableStateOf("https://play.google.com/store/apps/details?id=com.rutabikersync.app")
+            }
+            var forcedUpdateNotes by remember {
+                mutableStateOf("Existe una actualización obligatoria para continuar rodando con seguridad.")
+            }
+
+            // Comprobación de versión en paralelo: el splash ya no espera a la red.
+            // Si el backend exige actualización, el diálogo bloqueante se muestra
+            // encima de la app tan pronto como llegue la respuesta.
+            LaunchedEffect(Unit) {
+                val versionRes = runCatching {
+                    com.rutabikersync.app.core.network.ClubApiClient.getInstance().checkAppVersion()
+                }.getOrNull()
+                if (versionRes?.isSuccess != true) return@LaunchedEffect
+                val body = versionRes.getOrNull()?.body ?: return@LaunchedEffect
+                val minVersionCode = runCatching {
+                    body["minVersionCode"]?.jsonPrimitive?.intOrNull
+                }.getOrNull() ?: 1
+                val forceUpdate = runCatching {
+                    body["forceUpdate"]?.jsonPrimitive?.booleanOrNull
+                }.getOrNull() ?: false
+                body["updateUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let {
+                    forcedUpdateUrl = it
+                }
+                body["releaseNotes"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let {
+                    forcedUpdateNotes = it
+                }
+                if (forceUpdate && BuildConfig.VERSION_CODE < minVersionCode) {
+                    mustForceUpdate = true
+                }
+            }
+
             RutaBikerSyncTheme(darkTheme = isDarkMode) {
                 if (showSplash) {
                     com.rutabikersync.app.feature.splash.SplashScreen(
@@ -181,6 +219,12 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
+                if (mustForceUpdate) {
+                    com.rutabikersync.app.feature.splash.ForceUpdateDialog(
+                        updateUrl = forcedUpdateUrl,
+                        releaseNotes = forcedUpdateNotes
+                    )
                 }
             }
         }

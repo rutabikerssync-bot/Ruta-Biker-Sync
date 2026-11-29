@@ -26,10 +26,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,74 +41,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rutabikersync.app.BuildConfig
 import com.rutabikersync.app.R
-import com.rutabikersync.app.core.network.ClubApiClient
 import kotlinx.coroutines.delay
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Splash Screen oficial de inicio con verificación de versiones y carga de cabina segura (D98).
- * Estética Dark Elite: Slate-950 con destellos oro y esmeralda.
+ * Splash visual:no bloquea la entrada a la app con peticiones de red.
+ * La comprobación de versión corre en paralelo desde MainActivity y muestra
+ * [ForceUpdateDialog] si el backend exige actualización obligatoria.
  */
 @Composable
 fun SplashScreen(
     onNavigateToApp: () -> Unit
 ) {
-    val context = LocalContext.current
-    var statusText by remember { mutableStateOf("Verificando actualizaciones...") }
-    var showBlockingUpdateDialog by remember { mutableStateOf(false) }
-    var updateUrl by remember { mutableStateOf("https://play.google.com/store/apps/details?id=com.rutabikersync.app") }
-    var releaseNotes by remember { mutableStateOf("Existe una actualización obligatoria para continuar rodando con seguridad.") }
-
     val progressAnim = remember { Animatable(0.1f) }
 
     LaunchedEffect(Unit) {
         progressAnim.animateTo(
-            targetValue = 0.5f,
-            animationSpec = tween(durationMillis = 600, easing = LinearEasing)
+            targetValue = 0.6f,
+            animationSpec = tween(durationMillis = 200, easing = LinearEasing)
         )
-
-        val api = ClubApiClient.getInstance()
-        val versionRes = runCatching { api.checkAppVersion() }.getOrNull()
-
-        var mustForceUpdate = false
-        if (versionRes?.isSuccess == true) {
-            val body = versionRes.getOrNull()?.body
-            val minVersionCode = runCatching { body?.get("minVersionCode")?.jsonPrimitive?.intOrNull }.getOrNull() ?: 1
-            val forceUpdate = runCatching { body?.get("forceUpdate")?.jsonPrimitive?.booleanOrNull }.getOrNull() ?: false
-            val remoteUpdateUrl = runCatching { body?.get("updateUrl")?.jsonPrimitive?.content }.getOrNull()
-            val notes = runCatching { body?.get("releaseNotes")?.jsonPrimitive?.content }.getOrNull()
-
-            if (!remoteUpdateUrl.isNullOrBlank()) {
-                updateUrl = remoteUpdateUrl
-            }
-            if (!notes.isNullOrBlank()) {
-                releaseNotes = notes
-            }
-
-            val currentCode = BuildConfig.VERSION_CODE
-            if (forceUpdate && currentCode < minVersionCode) {
-                mustForceUpdate = true
-            }
-        }
-
-        if (mustForceUpdate) {
-            progressAnim.animateTo(
-                targetValue = 1.0f,
-                animationSpec = tween(durationMillis = 300)
-            )
-            statusText = "Actualización obligatoria disponible"
-            showBlockingUpdateDialog = true
-        } else {
-            statusText = "Cabina táctica lista · Conectando..."
-            progressAnim.animateTo(
-                targetValue = 1.0f,
-                animationSpec = tween(durationMillis = 400, easing = LinearEasing)
-            )
-            delay(250)
-            onNavigateToApp()
-        }
+        progressAnim.animateTo(
+            targetValue = 1.0f,
+            animationSpec = tween(durationMillis = 120, easing = LinearEasing)
+        )
+        delay(80)
+        onNavigateToApp()
     }
 
     Box(
@@ -172,7 +125,7 @@ fun SplashScreen(
                 modifier = Modifier
                     .fillMaxWidth(0.75f)
                     .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
+                    .clip(RoundedCornerShape(6.dp)),
                 color = Color(0xFFE5B869),
                 trackColor = Color(0xFF262C3A),
             )
@@ -180,7 +133,7 @@ fun SplashScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = statusText,
+                text = "Preparando cabina táctica...",
                 color = Color(0xFF94A3B8),
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center
@@ -195,53 +148,58 @@ fun SplashScreen(
                 fontWeight = FontWeight.Medium
             )
         }
-
-        // Diálogo Bloqueante de Actualización Obligatoria
-        if (showBlockingUpdateDialog) {
-            AlertDialog(
-                onDismissRequest = { /* Bloqueante: no permite descartar */ },
-                containerColor = Color(0xFF161922),
-                shape = RoundedCornerShape(20.dp),
-                title = {
-                    Text(
-                        text = "🚀 Actualización Requerida",
-                        color = Color(0xFFE5B869),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = releaseNotes,
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = "Para garantizar la integridad del cifrado de bóveda, la malla BLE y los protocolos de emergencia vial, actualiza la aplicación.",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 12.sp
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFE5B869),
-                            contentColor = Color(0xFF0F1117)
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Actualizar en Play Store", fontWeight = FontWeight.Bold)
-                    }
-                }
-            )
-        }
     }
+}
+
+/** Diálogo bloqueante de actualización obligatoria, ahora por encima de toda la app. */
+@Composable
+fun ForceUpdateDialog(
+    updateUrl: String,
+    releaseNotes: String
+) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = { /* Bloqueante: no permite descartar */ },
+        containerColor = Color(0xFF161922),
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Text(
+                text = "🚀 Actualización Requerida",
+                color = Color(0xFFE5B869),
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = releaseNotes,
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 14.sp
+                )
+                Text(
+                    text = "Para garantizar la integridad de cifrado de bóveda, la malla BLE y los protocolos de emergencia vial, actualiza la aplicación.",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFE5B869),
+                    contentColor = Color(0xFF0F1117)
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Actualizar en Play Store", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
