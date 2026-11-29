@@ -1,0 +1,69 @@
+# Fastify y `pg.Pool`
+
+Fecha: 2026-11-29. Revisión de solo lectura sobre `backend/src`, `backend/scripts` y `backend/test`. No se modificó `backend/src/app.ts` (archivo pendiente del usuario).
+
+## 1. Configuración actual del pool
+
+| Ubicación | Valor |
+|---|---|
+| `backend/src/db/pool.ts:49` | `createPgPool(connectionString?)` — única fábrica en `src` |
+| `pool.ts:51-52` | `DATABASE_URL` / `PG_TEST_URL`; fallback `rbs` o `rbs_test` según `VITEST` |
+| `pool.ts:64-76` | `max: 50`, `min: 5`, `idleTimeoutMillis: 30000`, `connectionTimeoutMillis: 5000` |
+| `pool.ts:84-88` | `pool.on('error', …)` para clientes idle |
+| `pool.ts:96` | `export const pool = createPgPool()` — singleton creado al importar |
+| `backend/src/index.ts:6` | **Segunda instancia**: `const pool = createPgPool()` |
+| `index.ts:15-20` | Se inyecta al app con `buildApp({ db: pool, logger: false })` |
+| `app.ts:520-534` | `buildApp({ db, … })` mantiene `db` en closure; todas las rutas usan `await db.query(...)` |
+| `app.ts:2023-2028` | `getRlsPool()` hace cast a `Pool` para recuperar `.connect()` y pasar RLS |
+| `withUserDb.ts:16-19` | `pool.connect()` + `set_config('app.user_id', uid, true)` + `release()` |
+
+### Observaciones
+
+1. **Dos pools reales en Runtime**: el singleton de `pool.ts:96` y el de `index.ts:6`. `max=50` cada uno → hasta 100 conexiones, igual que `max_connections=100` del servidor. `lib/groups/tier.ts:23,87` usa el singleton por defecto en vez del `db` inyectado, por lo que **los tests que inyectan un fake `db` no interceptan ese módulo**.
+2. **Sin `statement_timeout` ni `query_timeout`**: una consulta con N+1 o un `Seq Scan` grande puede ocupar un cliente indefinidamente; con `connectionTimeoutMillis=5000` los demás requests empiezan a fallar. Recomendación: `statement_timeout: 15000` y `query_timeout: 20000` (valor a validar con SLO).
+3. `DbExecutor` (`pool.ts:6-9`) solo expone `query`/`end`; por eso `getRlsPool()` necesita un cast. Recomendación: ampliar la interfaz con `connect?()` o inyectar explícitamente un `rlsDb`.
+4. Scripts fuera de `src` (`seed_live.js:3`, `test_pg.js:6`, `test_pg_win.js:2`, `update_logo_db.js:4`) crean `new Pool(...)` sin `max`/timeouts; son herramientas de desarrollo, no Runtime.
+
+## 2. N+1 con mayor impacto
+
+| Ubicación | Patrón | Consultas por elemento |
+|---|---|---:|
+| `app.ts:5744-5827` | Cierre de rodada | 3–4 + badges |
+| `lib/clubDecisions.ts:307-320` | Listado de decisiones | 3 |
+| `app.ts:3936-3961` + `lib/fcm.ts:104,116` | Notificaciones | 2 por destinatario |
+| `app.ts:4204-4209` | Rescatistas cercanos | 1 por rescatista |
+| `app.ts:4695` / `4871` + `subscriptions.ts:365` | Reconciliación RTDN | 2 lecturas + hasta 4 escrituras por grupo |
+| `app.ts:5330` / `5713` | Participantes | 1 |
+| `app.ts:7134,7161` | Hitos de millaje/racha | 1 por hito (arrays fijos) |
+
+Detalle y propuestas de reescritura en [`consultas_optimizadas.md §4`](consultas_optimizadas.md).
+
+## 3. Listas sin límite y paginación
+
+- 40+ endpoints devuelven listas sin `LIMIT` (inventario en `diagnostico_consultas.md §4`). Los más sensibles por volumen: `/v1/groups/:id/members`, `/v1/routes/:id/rsvps`, `/v1/revocations`, `/v1/credentials`, `/v1/sos/nearby`, `/v1/users/me/export`.
+- `listAdminGroups` (`admin.ts:388`), `listAdminUsers` (`admin.ts:574`), `listAppSupportReports` (`admin.ts:916`) y `listSupportTickets` (`admin.ts:752`) usan `LIMIT … OFFSET …` más un `COUNT(*)` paralelo. `app.ts:6097` no impone tope superior al `limit` recibido.
+- Recomendación: `keyset pagination` (`WHERE (created_at, id) < ($cursor, $id)`) con `LIMIT` acotado; mantiene estabilidad bajo escrituras concurrentes y evita el `COUNT(*)` en cada página.
+
+## 4. Relación con la configuración de PostgreSQL
+
+| Parámetro PG | Valor | Efecto en Fastify |
+|---|---|---|
+| `max_connections` | 100 | Límite del servidor; dos pools de `max=50` lo agotan |
+| `connectionTimeoutMillis` | 5000 |Con `statement_timeout` ausente, el pool puede agotarse antes de que falle la consulta lenta |
+| `idleTimeoutMillis` | 30000 | 5 conexiones `min` por pool permanecen abiertas |
+| `shared_buffers` | 2 GB | Buffers calientes: Q03 pasó de `shared read=393` a `shared hit=393` |
+
+## 5. Recomendaciones priorizadas
+
+| Prioridad | Acción | Archivo |
+|---|---|---|
+| 1 | `statement_timeout` / `query_timeout` | `db/pool.ts` |
+| 2 | Un solo pool inyectado; eliminar el singleton implícito en `groups/tier.ts` | `index.ts`, `db/pool.ts`, `modules/groups/tier.ts` |
+| 3 | Batch de N+1 con `unnest` / `ANY` | `app.ts`, `lib/fcm.ts`, `lib/clubDecisions.ts` |
+| 4 | `LIMIT` por defecto + cursor en listas grandes | `app.ts`, `lib/admin.ts` |
+| 5 | Tipar `connect()` en `DbExecutor` para evitar el cast de `getRlsPool()` | `db/pool.ts`, `app.ts` |
+| 6 | Añadir tests de regresión que midan número de queries por request | `backend/test/` |
+
+## 6. Estado
+
+Ninguno de estos cambios se aplicó. `backend/src/app.ts` se dejó intacto deliberadamente: concentraba trabajo previo del usuario y las reescrituras de N+1 requieren tests funcionales adicionales. Se recomienda un commit atómico separado (`fastify: …`) para el pool y los batches.
