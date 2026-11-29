@@ -16,11 +16,26 @@ La pestaña se actualiza automáticamente cada **30 s**; el botón **🔄 Actual
 | Sección | Fuente real |
 |---|---|
 | Estado de salud | `GET /v1/ops/health`: DB, conexiones del pool, Redis (no aplica), uptime y versión. Rojo si DB o pool fallan. |
-| Métricas en vivo | `GET /v1/ops/metrics`: p95, p99, peticiones/minuto, error rate y conexiones PG activas. |
+| Métricas en vivo | `GET /v1/ops/metrics`: p95, p99, peticiones/minuto, errores esperados vs. inesperados y conexiones PG activas. |
 | Señales de riesgo | `GET /v1/ops/alerts`: SOS activos y tiempo real de resolución, eventos de rate-limit por IP, cumplimiento SLA UGC, tickets críticos/sin respuesta y rutas con más fallos o latencia. |
 | Reportes UGC pendientes | `GET /v1/ops/ugc/reports`: botones **Aprobar**, **Rechazar** y **Bloquear usuario**. Marca reportes con más de 24 h. |
 | Usuarios bloqueados | `GET /v1/ops/ugc/blocked`: botón **Desbloquear**. |
 | Rodadas públicas | `GET /v1/ops/rides/public`: indicador `REVISAR` cuando título o descripción contienen contenido objetable. |
+
+## Clasificación de errores
+
+El cierre del incidente de invitaciones (`docs/ops/incident_invitations_20261129.md`) dejó claro que contar todo `status >= 400` como fallo era engañoso: un `403 LEADER_REQUIRED` es comportamiento esperado y hacía aparecer un 50 % de error rate sin que hubiera fallo del servicio.
+
+| Categoría | Códigos | ¿Cuenta como error rate? | Métrica del panel |
+|---|---|---|---|
+| Errores esperados | `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND` | No | **Errores esperados** |
+| Errores inesperados | `500`–`599` (p. ej. `500 INTERNAL_SERVER_ERROR`, `503`) | Sí | **Errores inesperados** |
+
+Los demás `4xx` (`400`, `409`, `429`, …) no entran en ninguna de las dos categorías: siguen sumando en `requests.lastMinute` y en `byRoute[].requests`, pero no se presentan como fallos del servicio.
+
+Ejemplo del incidente: `1 × 201` + `1 × 403 LEADER_REQUIRED` → **Errores esperados 50 %**, **Errores inesperados 0 %**. Antes el panel mostraba 50 % de error rate. En operación normal, sin respuestas `5xx`, la métrica **Errores inesperados** es `0 %`.
+
+Por compatibilidad, `requests.failedLastMinute` y `requests.errorRatePctLastMinute` siguen presentes, pero ahora significan lo mismo que sus homónimos `unexpected*`: solo `5xx`. Lo mismo ocurre con `byRoute[].failed` y `byRoute[].errorRatePct`.
 
 ## Endpoints
 
@@ -29,7 +44,7 @@ Todos requieren `x-admin-key: <ADMIN_API_KEY>` (o `Authorization: Bearer <ADMIN_
 | Método | Ruta | Respuesta |
 |---|---|---|
 | `GET` | `/v1/ops/health` | `200` operativo / `503` si DB caída o pool fuera de límite. Incluye `db`, `pool`, `redis`, `uptimeSeconds`, `version`. |
-| `GET` | `/v1/ops/metrics` | `p95`, `p99`, `requests.lastMinute`, `errorRatePctLastMinute`, `connections`, `byRoute`. |
+| `GET` | `/v1/ops/metrics` | `p95`, `p99`, `requests.lastMinute`, `requests.expectedErrorsLastMinute`, `requests.expectedErrorRatePctLastMinute`, `requests.unexpectedErrorsLastMinute`, `requests.unexpectedErrorRatePctLastMinute`, `connections`, `byRoute`. |
 | `GET` | `/v1/ops/alerts` | `sos`, `rateLimit`, `ugcSla`, `support` y `routes` con las señales de riesgo reales. |
 | `GET` | `/v1/ops/ugc/reports?limit=50` | Reportes en estado `open`/`reviewing`/`escalated`, con `ageHours` y `overdue`. |
 | `POST` | `/v1/ops/ugc/reports/:id/resolve` | `{ "action": "approve" \| "reject" \| "block_user", "notes": "..." }`. `409` si ya resuelto. |
@@ -48,7 +63,7 @@ curl.exe -H "x-admin-key: $env:ADMIN_API_KEY" `
 ## Notas de precisión
 
 - Las latencias se miden **en el proceso** con hooks de Fastify; la ventana es de 5 minutos y se conservan hasta 20 000 muestras. Al reiniciar el proceso se pierden: si no hay muestras, `p95`/`p99` valen `null`.
-- `requests.lastMinute` y `errorRatePctLastMinute` cuentan las peticiones observadas en el último minuto (HTTP ≥ 400 = fallo).
+- `requests.lastMinute` cuenta todas las peticiones observadas en el último minuto. `expectedErrorsLastMinute` y `unexpectedErrorsLastMinute` cuentan solo `401/403/404` y `5xx` respectivamente; sus tasas se calculan sobre `lastMinute`. `errorRatePctLastMinute` es alias de `unexpectedErrorRatePctLastMinute` (error rate real). Con `lastMinute = 0`, las tasas son `null` y el panel muestra `0 %`.
 - `connections.total` viene de `pg_stat_activity` para la BD actual; `configuredMax` (50) debe coincidir con `max` de `src/db/pool.ts`. Si `pg_stat_activity` no está disponible, el campo es `unknown` y **no** hace fallar health.
 - No hay Redis en el stack: `redis.status = "not_applicable"`. Si se configura `REDIS_URL`, se reporta `unknown` con una nota; no se finge un chequeo que no existe.
 - El bloqueo UGC usa `users.status = 'suspended'` como fuente de verdad y deja razón/auditoría en `admin_audit_logs` (`UGC_USER_BLOCKED` / `UGC_USER_UNBLOCKED`).

@@ -5,6 +5,13 @@
  * descartan al reiniciar. Cuando no hay muestras se devuelve `null` en vez de
  * inventar un percentile. La ventana corta evita que un pico antiguo domine
  * el panel durante horas.
+ *
+ * Clasificación de respuestas (ver docs/ops/README.md):
+ * - esperadas: 401 UNAUTHORIZED, 403 FORBIDDEN, 404 NOT_FOUND. No son fallos
+ *   del servicio: NO cuentan como error rate.
+ * - inesperadas: 500..599. Son el único error rate real del panel.
+ * - cualquier otro código 4xx (400, 409, 429, ...) no se cuenta en ninguno de
+ *   los dos grupos; sigue visible en `requests.lastMinute` y en las rutas.
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -13,23 +20,37 @@ export const OPS_METRICS_WINDOW_MS = 5 * 60 * 1000;
 const MAX_SAMPLES = 20_000;
 const MAX_ROUTE_SAMPLES = 2_000;
 const MAX_ROUTES = 200;
+const EXPECTED_ERROR_STATUSES = new Set([401, 403, 404]);
+
+export function isExpectedError(statusCode: number): boolean {
+  return EXPECTED_ERROR_STATUSES.has(statusCode);
+}
+
+export function isUnexpectedError(statusCode: number): boolean {
+  return statusCode >= 500 && statusCode <= 599;
+}
 
 interface RequestSample {
   at: number;
   durationMs: number;
-  failed: boolean;
+  statusCode: number;
 }
 
 interface RouteStat {
   total: number;
-  failed: number;
+  expected: number;
+  unexpected: number;
   samples: RequestSample[];
 }
 
 export interface OpsRouteSnapshot {
   route: string;
   requests: number;
+  expectedErrors: number;
+  unexpectedErrors: number;
+  /** Alias de `unexpectedErrors` para compatibilidad con consumidores anteriores. */
   failed: number;
+  /** Porcentaje de respuestas 5xx sobre las peticiones de la ruta. */
   errorRatePct: number;
   p95: number | null;
 }
@@ -41,7 +62,13 @@ export interface OpsMetricsSnapshot {
   requests: {
     total: number;
     lastMinute: number;
+    expectedErrorsLastMinute: number;
+    expectedErrorRatePctLastMinute: number | null;
+    unexpectedErrorsLastMinute: number;
+    unexpectedErrorRatePctLastMinute: number | null;
+    /** Alias de `unexpectedErrorsLastMinute` para compatibilidad. */
     failedLastMinute: number;
+    /** Alias de `unexpectedErrorRatePctLastMinute`: error rate real (5xx). */
     errorRatePctLastMinute: number | null;
   };
   latencyMs: {
@@ -56,6 +83,10 @@ function percentile(sorted: number[], fraction: number): number | null {
   if (sorted.length === 0) return null;
   const index = Math.max(0, Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1));
   return Math.round(sorted[index] * 100) / 100;
+}
+
+function ratePct(count: number, total: number): number | null {
+  return total === 0 ? null : Math.round((count / total) * 10_000) / 100;
 }
 
 function prune(samples: RequestSample[], at: number, max: number): void {
@@ -73,16 +104,17 @@ export class OpsMetricsCollector {
   private readonly routes = new Map<string, RouteStat>();
   private total = 0;
 
-  record(durationMs: number, failed: boolean, route = 'unknown', at = Date.now()): void {
+  record(durationMs: number, statusCode: number, route = 'unknown', at = Date.now()): void {
     this.total += 1;
-    this.samples.push({ at, durationMs, failed });
+    this.samples.push({ at, durationMs, statusCode });
     prune(this.samples, at, MAX_SAMPLES);
 
     const key = this.routes.has(route) || this.routes.size < MAX_ROUTES ? route : 'other';
-    const stat = this.routes.get(key) ?? { total: 0, failed: 0, samples: [] };
+    const stat = this.routes.get(key) ?? { total: 0, expected: 0, unexpected: 0, samples: [] };
     stat.total += 1;
-    if (failed) stat.failed += 1;
-    stat.samples.push({ at, durationMs, failed });
+    if (isExpectedError(statusCode)) stat.expected += 1;
+    if (isUnexpectedError(statusCode)) stat.unexpected += 1;
+    stat.samples.push({ at, durationMs, statusCode });
     prune(stat.samples, at, MAX_ROUTE_SAMPLES);
     this.routes.set(key, stat);
   }
@@ -92,27 +124,30 @@ export class OpsMetricsCollector {
     const cutoff = now - OPS_METRICS_WINDOW_MS;
     const inWindow = this.samples.filter((sample) => sample.at >= cutoff);
     const lastMinute = inWindow.filter((sample) => sample.at >= now - 60_000);
-    const failedLastMinute = lastMinute.filter((sample) => sample.failed).length;
+    const expectedLastMinute = lastMinute.filter((sample) => isExpectedError(sample.statusCode)).length;
+    const unexpectedLastMinute = lastMinute.filter((sample) => isUnexpectedError(sample.statusCode)).length;
     const latencies = inWindow.map((sample) => sample.durationMs).sort((a, b) => a - b);
 
     const byRoute = [...this.routes.entries()]
       .map(([route, stat]) => {
         const routeSamples = stat.samples.filter((sample) => sample.at >= cutoff);
-        const failed = routeSamples.filter((sample) => sample.failed).length;
+        const expectedErrors = routeSamples.filter((sample) => isExpectedError(sample.statusCode)).length;
+        const unexpectedErrors = routeSamples.filter((sample) => isUnexpectedError(sample.statusCode)).length;
         const routeLatencies = routeSamples.map((sample) => sample.durationMs).sort((a, b) => a - b);
         return {
           route,
           requests: routeSamples.length,
-          failed,
-          errorRatePct:
-            routeSamples.length === 0
-              ? 0
-              : Math.round((failed / routeSamples.length) * 10_000) / 100,
+          expectedErrors,
+          unexpectedErrors,
+          failed: unexpectedErrors,
+          errorRatePct: ratePct(unexpectedErrors, routeSamples.length) ?? 0,
           p95: percentile(routeLatencies, 0.95)
         };
       })
       .filter((entry) => entry.requests > 0)
-      .sort((a, b) => b.failed - a.failed || b.requests - a.requests)
+      .sort((a, b) =>
+        b.unexpectedErrors - a.unexpectedErrors || b.expectedErrors - a.expectedErrors || b.requests - a.requests
+      )
       .slice(0, 10);
 
     return {
@@ -122,9 +157,12 @@ export class OpsMetricsCollector {
       requests: {
         total: this.total,
         lastMinute: lastMinute.length,
-        failedLastMinute,
-        errorRatePctLastMinute:
-          lastMinute.length === 0 ? null : Math.round((failedLastMinute / lastMinute.length) * 10_000) / 100
+        expectedErrorsLastMinute: expectedLastMinute,
+        expectedErrorRatePctLastMinute: ratePct(expectedLastMinute, lastMinute.length),
+        unexpectedErrorsLastMinute: unexpectedLastMinute,
+        unexpectedErrorRatePctLastMinute: ratePct(unexpectedLastMinute, lastMinute.length),
+        failedLastMinute: unexpectedLastMinute,
+        errorRatePctLastMinute: ratePct(unexpectedLastMinute, lastMinute.length)
       },
       latencyMs: {
         samples: inWindow.length,
@@ -151,7 +189,7 @@ export function registerOpsMetrics(app: FastifyInstance): OpsMetricsCollector {
     if (begin === undefined) return;
     const durationMs = Number(process.hrtime.bigint() - begin) / 1_000_000;
     const route = req.routeOptions?.url ?? req.url.split('?')[0] ?? 'unknown';
-    collector.record(durationMs, reply.statusCode >= 400, route);
+    collector.record(durationMs, reply.statusCode, route);
   });
 
   return collector;

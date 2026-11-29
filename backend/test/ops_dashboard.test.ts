@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
@@ -52,6 +53,49 @@ describe('Panel unificado de Operaciones', () => {
     expect(js).toContain('data-ops-action="block_user"');
     expect(js).toContain('data-ops-action="unblock"');
     expect(js).toContain('SIN CONEXIÓN CON EL BACKEND / DATOS NO DISPONIBLES');
+    expect(js).toContain("kpiCard('Errores esperados'");
+    expect(js).toContain("kpiCard('Errores inesperados'");
+    expect(js).toContain('expectedErrorRatePctLastMinute');
+    expect(js).toContain('unexpectedErrorRatePctLastMinute');
+    expect(readPublicFile('admin.html')).toContain('<th>Esperados</th>');
+    expect(readPublicFile('admin.html')).toContain('<th>Inesperados</th>');
+  });
+
+  it('renderiza 0 % de errores inesperados en operación normal', () => {
+    const js = readPublicFile('js/ops.js');
+    const sandbox: Record<string, unknown> = {};
+    sandbox.window = sandbox;
+    sandbox.document = {};
+    sandbox.localStorage = { getItem: () => '' };
+    sandbox.setInterval = () => 0;
+    createContext(sandbox);
+    runInContext(js, sandbox);
+
+    const panel = (sandbox.window as {
+      OpsPanel: { renderMetricsHtml: (data: unknown) => string };
+    }).OpsPanel;
+    const html = panel.renderMetricsHtml({
+      generatedAt: '2026-11-29T00:00:00.000Z',
+      sampleWindowSeconds: 300,
+      requests: {
+        total: 4,
+        lastMinute: 4,
+        expectedErrorsLastMinute: 3,
+        expectedErrorRatePctLastMinute: 75,
+        unexpectedErrorsLastMinute: 0,
+        unexpectedErrorRatePctLastMinute: 0
+      },
+      latencyMs: { samples: 4, p95: 10, p99: 10 },
+      connections: {}
+    });
+
+    expect(html).toContain('Errores esperados');
+    expect(html).toContain('75 %');
+    expect(html).toContain('3 respuestas 401/403/404 por min');
+    expect(html).toContain('Errores inesperados');
+    expect(html).toMatch(/Errores inesperados[\s\S]*?0 %/);
+    expect(html).toContain('0 respuestas 5xx por min');
+    expect(html).not.toContain('Error rate</span>');
   });
 
   it('carga la pestaña ops desde query param sin duplicar intervals', () => {

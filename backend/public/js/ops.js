@@ -81,17 +81,27 @@
     }
   }
 
-  function renderMetrics(data) {
+  function renderMetricsHtml(data) {
     const latency = data.latencyMs || {};
     const requests = data.requests || {};
     const connections = data.connections || {};
-    refs.metrics.innerHTML = [
+    // Sin muestras se muestra 0 %: no hay respuestas inesperadas observadas.
+    const expectedRate = requests.expectedErrorRatePctLastMinute ?? 0;
+    const unexpectedRate = requests.unexpectedErrorRatePctLastMinute ?? 0;
+    const expectedCount = requests.expectedErrorsLastMinute ?? 0;
+    const unexpectedCount = requests.unexpectedErrorsLastMinute ?? 0;
+    return [
       kpiCard('Latencia p95', fmtMs(latency.p95), `${latency.samples} muestras`, 'cyan', '⏱️'),
       kpiCard('Latencia p99', fmtMs(latency.p99), `ventana ${data.sampleWindowSeconds} s`, 'cyan', '⏱️'),
       kpiCard('Peticiones/min', requests.lastMinute == null ? '—' : requests.lastMinute, `total observado ${requests.total}`, 'emerald', '📡'),
-      kpiCard('Error rate', requests.errorRatePctLastMinute == null ? 'sin muestras' : `${requests.errorRatePctLastMinute} %`, `${requests.failedLastMinute} fallos/min`, requests.failedLastMinute > 0 ? 'crimson' : 'emerald', '⚠️'),
+      kpiCard('Errores esperados', `${expectedRate} %`, `${expectedCount} respuestas 401/403/404 por min`, expectedCount > 0 ? 'gold' : 'emerald', '🟡'),
+      kpiCard('Errores inesperados', `${unexpectedRate} %`, `${unexpectedCount} respuestas 5xx por min`, unexpectedCount > 0 ? 'crimson' : 'emerald', '⚠️'),
       kpiCard('Conexiones PG', connections.active == null ? '—' : connections.active, `totales ${connections.total == null ? '—' : connections.total}`, 'gold', '🔌')
     ].join('');
+  }
+
+  function renderMetrics(data) {
+    refs.metrics.innerHTML = renderMetricsHtml(data);
   }
 
   function renderAlerts(data) {
@@ -125,15 +135,16 @@
     }
 
     if (!routes.length) {
-      refs.routes.innerHTML = '<tr><td colspan="5">Sin peticiones observadas en esta ventana.</td></tr>';
+      refs.routes.innerHTML = '<tr><td colspan="6">Sin peticiones observadas en esta ventana.</td></tr>';
       return;
     }
     refs.routes.innerHTML = routes.map((route) => {
-      const tone = route.failed > 0 ? 'pill-suspended' : 'pill-active';
+      const tone = route.unexpectedErrors > 0 ? 'pill-suspended' : route.expectedErrors > 0 ? 'pill-grace' : 'pill-active';
       return `<tr>
         <td><strong>${esc(route.route)}</strong></td>
         <td>${esc(route.requests)}</td>
-        <td><span class="pill ${tone}">${esc(route.failed)}</span></td>
+        <td>${esc(route.expectedErrors)}</td>
+        <td><span class="pill ${tone}">${esc(route.unexpectedErrors)}</span></td>
         <td>${esc(route.errorRatePct)} %</td>
         <td>${esc(fmtMs(route.p95))}</td>
       </tr>`;
@@ -217,7 +228,7 @@
     });
     load('/v1/ops/alerts', renderAlerts, (msg) => {
       refs.alerts.innerHTML = kpiCard('Sin datos', '—', msg, 'crimson', '⚠️');
-      refs.routes.innerHTML = `<tr><td colspan="5">${esc(msg)}</td></tr>`;
+      refs.routes.innerHTML = `<tr><td colspan="6">${esc(msg)}</td></tr>`;
     });
     load('/v1/ops/ugc/reports?limit=50', renderReports, (msg) => {
       refs.reports.innerHTML = `<tr><td colspan="6">${esc(msg)}</td></tr>`;
@@ -263,6 +274,7 @@
   }
 
   window.OpsPanel = {
+    renderMetricsHtml,
     mount() {
       if (!refs) {
         refs = {

@@ -200,7 +200,47 @@ describe('Módulo Ops — /v1/ops/*', () => {
     expect(body.latencyMs.p99).toBeGreaterThanOrEqual(body.latencyMs.p95);
     expect(body.requests.lastMinute).toBeGreaterThan(0);
     expect(body.requests.errorRatePctLastMinute).toBeGreaterThanOrEqual(0);
+    expect(body.requests.unexpectedErrorsLastMinute).toBe(0);
+    expect(body.requests.unexpectedErrorRatePctLastMinute).toBe(0);
     expect(typeof body.uptimeSeconds).toBe('number');
+  });
+
+  it('no cuenta 401/403/404 como error rate y sí cuenta las respuestas 5xx', async () => {
+    let dbDown = false;
+    const stubDb: DbExecutor = {
+      async query() {
+        if (dbDown) throw new Error('DB caída de prueba');
+        return { rows: [], command: '', rowCount: 0, oid: 0, fields: [] };
+      },
+      async end() {}
+    };
+    const isolated = await buildApp({ db: stubDb, env: { ADMIN_API_KEY: TEST_ADMIN_KEY } });
+    await isolated.ready();
+    try {
+      await isolated.inject({ method: 'GET', url: '/v1/ops/metrics' }); // 401 UNAUTHORIZED_OPS
+      await isolated.inject({ method: 'GET', url: '/admin' }); // 404 NOT_FOUND
+      dbDown = true;
+      await isolated.inject({ method: 'GET', url: '/v1/ops/health', headers: headers(TEST_ADMIN_KEY) }); // 503
+      const res = await isolated.inject({
+        method: 'GET',
+        url: '/v1/ops/metrics',
+        headers: headers(TEST_ADMIN_KEY)
+      });
+      const body = res.json();
+
+      expect(body.requests.lastMinute).toBe(4);
+      expect(body.requests.expectedErrorsLastMinute).toBe(2);
+      expect(body.requests.expectedErrorRatePctLastMinute).toBe(50);
+      expect(body.requests.unexpectedErrorsLastMinute).toBe(1);
+      expect(body.requests.unexpectedErrorRatePctLastMinute).toBe(25);
+      expect(body.requests.errorRatePctLastMinute).toBe(25);
+      expect(body.byRoute.find((route: { route: string }) => route.route === '/v1/ops/health')).toMatchObject({
+        unexpectedErrors: 1,
+        failed: 1
+      });
+    } finally {
+      await isolated.close();
+    }
   });
 
   it('alertas expone señales reales de riesgo y rutas observadas', async () => {

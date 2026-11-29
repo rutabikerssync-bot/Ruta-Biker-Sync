@@ -392,12 +392,12 @@
         <div class="kpi-grid" id="ops-alerts-kpis"></div>
         <div class="table-card">
           <div class="table-toolbar">
-            <strong>Rutas con más fallos / latencia (ventana de 5 min)</strong>
-            <span class="section-desc" id="ops-routes-note">p95 observado en este proceso</span>
+            <strong>Rutas con más respuestas inesperadas / latencia (ventana de 5 min)</strong>
+            <span class="section-desc" id="ops-routes-note">p95 observado en este proceso · error rate = 5xx</span>
           </div>
           <table class="data-table">
             <thead>
-              <tr><th>Ruta</th><th>Peticiones</th><th>Fallos</th><th>Error rate</th><th>p95</th></tr>
+              <tr><th>Ruta</th><th>Peticiones</th><th>Esperados</th><th>Inesperados</th><th>Error rate 5xx</th><th>p95</th></tr>
             </thead>
             <tbody id="ops-routes-body"></tbody>
           </table>
