@@ -206,4 +206,4 @@ El índice de expresión `(route_id, (COALESCE(responded_at,'infinity'::timestam
 | P4 | `lib/pagination.ts`, `app.ts`, `lib/admin.ts`, `lib/clubDecisions.ts`, `lib/clubRouteManifest.ts`, `lib/promoBanners.ts`, `lib/rideLifecycleRoutes.ts` | `LIMIT` 50/200 con `?limit`; keyset sin `OFFSET` | `test/p4_list_limits.test.ts` (7) |
 | Verificación | — | `npm test`: 41 archivos / 250 tests; typecheck limpio | `git show --stat` en cada commit |
 
-**Commits:** `35fdf4c` (P1), `e68c5ad` (P2), `bc50621` (P5), `d1b3f89` (documentación P1/P2/P5), `62e93d8` (P3), `d90f97c` (estabilización del test P1), `bfdd1d1` (P4: implementación + tests) y el commit de documentación que cierra este registro. Sin `amend` ni `push`.
+**Commits:** `35fdf4c` (P1), `e68b5ad` (P2), `bc50621` (P5), `d1b3f89` (documentación P1/P2/P5), `62e93d8` (P3), `d90f97c` (estabilización del test P1), `bfdd1d1` (P4: implementación + tests), `959cb03` (documentación P4) y un commit correctivo de documentación. Sin `amend` ni `push`.
