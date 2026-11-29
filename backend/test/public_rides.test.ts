@@ -292,8 +292,31 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
     const sitemap = readFileSync(join(publicDir, 'sitemap.xml'), 'utf8');
     expect(css).toContain('.ride-map');
     expect(js).toContain('maplibre-gl');
-    expect(js).toContain('basemaps.cartocdn.com');
+    expect(js).toContain('tiles.openfreemap.org');
     expect(js.toLowerCase()).not.toContain('geolocation');
     expect(sitemap).toContain('https://ruta-biker-sync.onrender.com/rodadas');
+  });
+
+  it('filtra la cartelera /rodadas por country_code', async () => {
+    const republish = await app.inject({
+      method: 'PATCH',
+      url: `/v1/routes/${publicRouteId}`,
+      headers: { 'x-user-id': captainId },
+      payload: { isPublic: true }
+    });
+    expect(republish.statusCode).toBe(200);
+
+    const veRes = await app.inject({ method: 'GET', url: '/rodadas?format=json&country=VE' });
+    expect(veRes.statusCode).toBe(200);
+    const veJson = veRes.json();
+    expect(veJson.selectedCountry).toBe('VE');
+    expect(veJson.countries).toContain('VE');
+    expect(veJson.rides.some((r: any) => r.slug === publicSlug)).toBe(true);
+
+    const coRes = await app.inject({ method: 'GET', url: '/rodadas?format=json&country=CO' });
+    expect(coRes.statusCode).toBe(200);
+    const coJson = coRes.json();
+    expect(coJson.selectedCountry).toBe('CO');
+    expect(coJson.rides.some((r: any) => r.slug === publicSlug)).toBe(false);
   });
 });

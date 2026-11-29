@@ -31,7 +31,7 @@ function page({ title, description, canonical, body, scripts = '' }: PageOptions
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/landing.css?v=20261129_1">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="/css/rodadas.css?v=20261129_1">
+  <link rel="stylesheet" href="/css/rodadas.css?v=20261129_2">
 </head>
 <body class="rodadas-page">
   <header class="site-header">
@@ -120,10 +120,25 @@ function formatDate(value: unknown): string {
   }).format(date);
 }
 
+function formatCountryLabel(code: unknown): string {
+  const iso = String(code ?? '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(iso)) return '';
+  const flag = String.fromCodePoint(...[...iso].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+  let name = iso;
+  try {
+    const displayNames = new Intl.DisplayNames(['es'], { type: 'region' });
+    name = displayNames.of(iso) ?? iso;
+  } catch {
+    name = iso;
+  }
+  return `${flag} ${name}`;
+}
+
 function cardHtml(ride: Record<string, any>): string {
   const url = `/rodadas/${encodeURIComponent(String(ride.slug))}`;
+  const countryLabel = formatCountryLabel(ride.countryCode);
   return `<a class="ride-card" href="${escapeHtml(url)}">
-    <span class="ride-card__club">${escapeHtml(ride.clubName)}</span>
+    <span class="ride-card__club">${escapeHtml(ride.clubName)}${countryLabel ? ` · ${escapeHtml(countryLabel)}` : ''}</span>
     <h3>${escapeHtml(ride.title)}</h3>
     <p class="ride-card__date">${escapeHtml(formatDate(ride.startsAt))}</p>
     <p>${escapeHtml(ride.meetingPointName ?? 'Punto de encuentro por definir')} → ${escapeHtml(ride.destinationName ?? 'Destino por definir')}</p>
@@ -131,10 +146,24 @@ function cardHtml(ride: Record<string, any>): string {
   </a>`;
 }
 
-export function renderRidesBoardHtml(rides: Array<Record<string, any>>): string {
+export function renderRidesBoardHtml(
+  rides: Array<Record<string, any>>,
+  options: { countries?: string[]; selectedCountry?: string | null } = {}
+): string {
+  const countries = options.countries ?? [];
+  const selectedCountry = options.selectedCountry ?? null;
+  const filterBar = countries.length
+    ? `<nav class="ride-country-filters" aria-label="Filtrar rodadas por país">
+        <a class="ride-filter-pill ${!selectedCountry ? 'is-active' : ''}" href="/rodadas">Todos los países</a>
+        ${countries.map((code) => {
+          const active = selectedCountry === code ? 'is-active' : '';
+          return `<a class="ride-filter-pill ${active}" href="/rodadas?country=${encodeURIComponent(code)}">${escapeHtml(formatCountryLabel(code))}</a>`;
+        }).join('')}
+      </nav>`
+    : '';
   const cards = rides.length
     ? `<div class="ride-grid">${rides.map(cardHtml).join('')}</div>`
-    : `<p class="ride-empty">Todavía no hay rodadas publicadas en la cartelera. Las rodadas se crean desde la app Android y el capitán decide compartirlas aquí.</p>`;
+    : `<p class="ride-empty">Todavía no hay rodadas publicadas${selectedCountry ? ` para ${escapeHtml(formatCountryLabel(selectedCountry))}` : ' en la cartelera'}. Las rodadas se crean desde la app Android y el capitán decide compartirlas aquí.</p>`;
   return page({
     title: 'Rodadas Abiertas — Ruta Biker Sync',
     description: 'Cartelera pública de rodadas de motoclubes: recorrido, paradas, redes del club y punto de encuentro.',
@@ -143,6 +172,7 @@ export function renderRidesBoardHtml(rides: Array<Record<string, any>>): string 
       <span class="ride-eyebrow">CARTELERA PÚBLICA</span>
       <h2>Rodadas Abiertas</h2>
       <p>Elige una rodada, revisa el recorrido y solicita tu lugar. No mostramos posiciones GPS en vivo, teléfonos ni correos.</p>
+      ${filterBar}
     </section>
     <section>${cards}</section>`
   });
@@ -236,6 +266,6 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
     canonical,
     body,
     scripts: `<script type="application/json" id="rideData">${jsonForScript(ride)}</script>
-<script type="module" src="/js/rodada.js?v=20261129_2"></script>`
+<script type="module" src="/js/rodada.js?v=20261129_3"></script>`
   });
 }

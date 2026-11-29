@@ -129,7 +129,8 @@ export function readInitMigrationSql(): string {
     '0027_club_routes_waypoints.sql',
     '0028_auto_complete_home_routes.sql',
     '0029_club_routes_manifest_secret.sql',
-    '0030_public_rides_and_club_socials.sql'
+    '0030_public_rides_and_club_socials.sql',
+    '0031_public_rides_country.sql'
   ];
   return migrationFiles
     .map((file) => path.join(migrationsDir, file))

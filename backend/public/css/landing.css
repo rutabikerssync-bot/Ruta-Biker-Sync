@@ -1131,6 +1131,37 @@ input[type="range"]::-webkit-slider-thumb {
   flex-wrap: wrap;
 }
 
+.public-rides-filters {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.public-country-pill {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
+}
+
+.public-country-pill:hover {
+  border-color: var(--copper-light);
+  color: #fff;
+}
+
+.public-country-pill.is-active {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: var(--emerald-mesh);
+  color: var(--emerald-mesh);
+}
+
 @media (max-width: 992px) {
   .public-rides-grid {
     grid-template-columns: 1fr;

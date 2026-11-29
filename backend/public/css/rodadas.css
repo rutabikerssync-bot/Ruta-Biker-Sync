@@ -177,6 +177,36 @@
   color: var(--copper-heritage);
 }
 
+.ride-country-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.ride-filter-pill {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 6px 14px;
+  text-decoration: none;
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
+}
+
+.ride-filter-pill:hover {
+  border-color: var(--copper-light);
+  color: #fff;
+}
+
+.ride-filter-pill.is-active {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: var(--emerald-mesh);
+  color: var(--emerald-mesh);
+}
+
 .ride-dot {
   border-radius: 50%;
   display: inline-block;

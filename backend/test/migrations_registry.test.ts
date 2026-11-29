@@ -58,4 +58,10 @@ describe('Registro de migraciones de arranque', () => {
     expect(sql).toContain('public_ride_join_requests');
     expect(sql).not.toMatch(/CREATE TABLE IF NOT EXISTS public_ride_listings[\s\S]*manifest_ride_secret_key_hex/);
   });
+
+  it('registra 0031 para filtro por pais en public_ride_listings', () => {
+    const sql = readInitMigrationSql();
+    expect(sql).toContain(migrationSql('0031_public_rides_country.sql'));
+    expect(sql).toContain('idx_public_ride_listings_country');
+  });
 });

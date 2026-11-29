@@ -64,35 +64,25 @@ function initMap() {
 
   const map = new maplibregl.Map({
     container,
-    style: {
-      version: 8,
-      sources: {
-        osm: {
-          type: 'raster',
-          tiles: [
-            'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
-          ],
-          tileSize: 256,
-          maxzoom: 19,
-          attribution: '© OpenStreetMap contributors © CARTO'
-        },
-        ride: { type: 'geojson', data: routeData }
-      },
-      layers: [
-        { id: 'background', type: 'background', paint: { 'background-color': '#0b0e14' } },
-        { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-opacity': 0.82 } },
-        {
-          id: 'ride-line',
-          type: 'line',
-          source: 'ride',
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#e08350', 'line-width': 4, 'line-opacity': 0.95 }
-        }
-      ]
-    },
+    style: 'https://tiles.openfreemap.org/styles/dark',
     center: coords[0],
     zoom: 12,
     attributionControl: true
+  });
+
+  map.on('load', () => {
+    if (!map.getSource('ride')) {
+      map.addSource('ride', { type: 'geojson', data: routeData });
+    }
+    if (!map.getLayer('ride-line')) {
+      map.addLayer({
+        id: 'ride-line',
+        type: 'line',
+        source: 'ride',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#e08350', 'line-width': 4, 'line-opacity': 0.95 }
+      });
+    }
   });
 
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');

@@ -6762,16 +6762,46 @@ export async function buildApp({
   };
 
   app.get('/rodadas', async (req, reply) => {
-    const res = await db.query(
-      `SELECT slug, title, starts_at, club_name, meeting_point_name, destination_name, estimated_distance_km
+    const query = req.query as { country?: string } | undefined;
+    const rawCountry = String(query?.country ?? '').trim().toUpperCase();
+    const selectedCountry = /^[A-Z]{2}$/.test(rawCountry) ? rawCountry : null;
+
+    const countriesRes = await db.query(
+      `SELECT DISTINCT upper(trim(country_code)) AS country_code
          FROM public_ride_listings
-        WHERE is_public = true AND status NOT IN ('cancelled', 'completed')
-        ORDER BY starts_at ASC NULLS LAST, created_at DESC
-        LIMIT 100`
+        WHERE is_public = true
+          AND status NOT IN ('cancelled', 'completed')
+          AND country_code IS NOT NULL
+          AND trim(country_code) <> ''
+        ORDER BY country_code ASC`
     );
+    const countries = countriesRes.rows
+      .map((r) => String(r.country_code ?? '').trim().toUpperCase())
+      .filter((c) => /^[A-Z]{2}$/.test(c));
+
+    const res = selectedCountry
+      ? await db.query(
+          `SELECT slug, title, starts_at, club_name, country_code, meeting_point_name, destination_name, estimated_distance_km
+             FROM public_ride_listings
+            WHERE is_public = true
+              AND status NOT IN ('cancelled', 'completed')
+              AND upper(trim(country_code)) = $1
+            ORDER BY starts_at ASC NULLS LAST, created_at DESC
+            LIMIT 100`,
+          [selectedCountry]
+        )
+      : await db.query(
+          `SELECT slug, title, starts_at, club_name, country_code, meeting_point_name, destination_name, estimated_distance_km
+             FROM public_ride_listings
+            WHERE is_public = true AND status NOT IN ('cancelled', 'completed')
+            ORDER BY starts_at ASC NULLS LAST, created_at DESC
+            LIMIT 100`
+        );
     const rides = res.rows.map(toPublicRideCard);
-    if (wantsJson(req)) return reply.send({ rides });
-    return reply.type('text/html; charset=utf-8').send(renderRidesBoardHtml(rides));
+    if (wantsJson(req)) return reply.send({ rides, countries, selectedCountry });
+    return reply.type('text/html; charset=utf-8').send(
+      renderRidesBoardHtml(rides, { countries, selectedCountry })
+    );
   });
 
   app.get('/rodadas/:slug', async (req, reply) => {

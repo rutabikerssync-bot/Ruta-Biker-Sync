@@ -94,7 +94,7 @@ export async function upsertPublicRideListing(
   const slug = route.public_slug || (await generateUniquePublicSlug(db, route.title));
   const participants = confirmedParticipants ?? await readListingParticipants(db, route.id);
   const groupRes = await db.query(
-    `SELECT id, name, logo_url, facebook_url, instagram_url, whatsapp_group_url
+    `SELECT id, name, country_code, logo_url, facebook_url, instagram_url, whatsapp_group_url
        FROM groups WHERE id = $1 AND status <> 'deleted'`,
     [route.group_id]
   );
@@ -112,18 +112,19 @@ export async function upsertPublicRideListing(
   const stops = Array.isArray(route.waypoints_json) ? route.waypoints_json : [];
   await db.query(
     `INSERT INTO public_ride_listings (
-       route_id, slug, club_id, club_name, club_logo_url, club_facebook_url,
+       route_id, slug, club_id, club_name, country_code, club_logo_url, club_facebook_url,
        club_instagram_url, club_whatsapp_group_url, captain_alias, title, description,
        starts_at, ends_at, status, is_public, difficulty, max_participants, requirements,
        meeting_point_name, destination_name, estimated_distance_km, estimated_duration_min,
        route_geojson, stops_json, confirmed_participants, updated_at
      ) VALUES (
-       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, true,
-       $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23::jsonb, $24::jsonb, now()
+       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, true,
+       $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25::jsonb, now()
      )
      ON CONFLICT (route_id) DO UPDATE SET
        slug = EXCLUDED.slug,
        club_id = EXCLUDED.club_id, club_name = EXCLUDED.club_name,
+       country_code = EXCLUDED.country_code,
        club_logo_url = EXCLUDED.club_logo_url, club_facebook_url = EXCLUDED.club_facebook_url,
        club_instagram_url = EXCLUDED.club_instagram_url,
        club_whatsapp_group_url = EXCLUDED.club_whatsapp_group_url,
@@ -142,6 +143,7 @@ export async function upsertPublicRideListing(
       slug,
       group.id,
       String(group.name),
+      group.country_code ?? null,
       group.logo_url ?? null,
       group.facebook_url ?? null,
       group.instagram_url ?? null,
@@ -247,6 +249,7 @@ export function toPublicRideCard(row: Row) {
     title: row.title,
     startsAt: row.starts_at ?? null,
     clubName: row.club_name,
+    countryCode: row.country_code ? String(row.country_code).trim().toUpperCase() : null,
     meetingPointName: row.meeting_point_name ?? null,
     destinationName: row.destination_name ?? null,
     estimatedDistanceKm: row.estimated_distance_km == null ? null : Number(row.estimated_distance_km),

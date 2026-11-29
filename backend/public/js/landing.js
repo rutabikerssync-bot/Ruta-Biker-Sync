@@ -360,7 +360,23 @@ function initFaqAccordion() {
    ========================================================================== */
 function initPublicRidesFeed() {
   const grid = document.getElementById('publicRidesGrid');
+  const filterBar = document.getElementById('publicRidesCountryFilter');
   if (!grid) return;
+
+  let activeCountry = '';
+
+  const formatCountry = (code) => {
+    const iso = String(code || '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(iso)) return '';
+    const flag = String.fromCodePoint(...[...iso].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+    let name = iso;
+    try {
+      name = new Intl.DisplayNames(['es'], { type: 'region' }).of(iso) || iso;
+    } catch {
+      name = iso;
+    }
+    return flag + ' ' + name;
+  };
 
   const renderEmpty = (message) => {
     grid.replaceChildren();
@@ -370,75 +386,111 @@ function initPublicRidesFeed() {
     grid.appendChild(box);
   };
 
-  fetch('/rodadas?format=json', { headers: { Accept: 'application/json' } })
-    .then((res) => (res.ok ? res.json() : Promise.reject(new Error('HTTP ' + res.status))))
-    .then((data) => {
-      const rides = Array.isArray(data && data.rides) ? data.rides.slice(0, 6) : [];
-      if (!rides.length) {
-        renderEmpty('Todavía no hay rodadas públicas activas. Crea una rodada en tu club desde la app Android y activa "Compartir rodada públicamente en la web" para que aparezca aquí.');
-        return;
-      }
+  const renderFilters = (countries) => {
+    if (!filterBar) return;
+    if (!Array.isArray(countries) || countries.length === 0) {
+      filterBar.replaceChildren();
+      return;
+    }
+    filterBar.replaceChildren();
 
-      grid.replaceChildren();
-      rides.forEach((ride) => {
-        const card = document.createElement('article');
-        card.className = 'public-ride-card';
-
-        const badge = document.createElement('span');
-        badge.className = 'public-ride-badge';
-        badge.textContent = 'RODADA ABIERTA';
-
-        const title = document.createElement('h3');
-        title.textContent = ride.title || 'Rodada de Motoclub';
-
-        const club = document.createElement('p');
-        club.className = 'public-ride-club';
-        club.textContent = ride.clubName || 'Motoclub';
-
-        const meta = document.createElement('div');
-        meta.className = 'public-ride-meta';
-
-        const routeText = [ride.meetingPoint, ride.destination].filter(Boolean).join(' → ');
-        if (routeText) {
-          const spanRoute = document.createElement('span');
-          spanRoute.textContent = '📍 ' + routeText;
-          meta.appendChild(spanRoute);
-        }
-
-        if (ride.distanceKm != null) {
-          const spanKm = document.createElement('span');
-          spanKm.textContent = '🛣️ ' + ride.distanceKm + ' km';
-          meta.appendChild(spanKm);
-        }
-
-        if (ride.startsAt) {
-          const date = new Date(ride.startsAt);
-          if (!Number.isNaN(date.getTime())) {
-            const spanDate = document.createElement('span');
-            spanDate.textContent = '📅 ' + date.toLocaleDateString('es-VE', {
-              day: 'numeric',
-              month: 'short',
-              hour: '2-digit',
-              minute: '2-digit'
-            });
-            meta.appendChild(spanDate);
-          }
-        }
-
-        const link = document.createElement('a');
-        link.className = 'public-ride-link';
-        link.href = ride.url || ('/rodadas/' + encodeURIComponent(String(ride.slug || '')));
-        link.textContent = 'Ver recorrido y unirme →';
-
-        card.appendChild(badge);
-        card.appendChild(title);
-        card.appendChild(club);
-        card.appendChild(meta);
-        card.appendChild(link);
-        grid.appendChild(card);
+    const makeBtn = (label, code) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'public-country-pill' + (activeCountry === code ? ' is-active' : '');
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        activeCountry = code;
+        loadRides();
       });
-    })
-    .catch(() => {
-      renderEmpty('No se pudieron cargar las rodadas en este momento. Visita /rodadas para ver la cartelera.');
+      return btn;
+    };
+
+    filterBar.appendChild(makeBtn('Todos los países', ''));
+    countries.forEach((code) => {
+      filterBar.appendChild(makeBtn(formatCountry(code), code));
     });
+  };
+
+  const loadRides = () => {
+    const url = activeCountry
+      ? '/rodadas?format=json&country=' + encodeURIComponent(activeCountry)
+      : '/rodadas?format=json';
+
+    fetch(url, { headers: { Accept: 'application/json' } })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('HTTP ' + res.status))))
+      .then((data) => {
+        renderFilters(data && data.countries);
+        const rides = Array.isArray(data && data.rides) ? data.rides.slice(0, 6) : [];
+        if (!rides.length) {
+          renderEmpty('Todavía no hay rodadas públicas activas' + (activeCountry ? ' en ' + formatCountry(activeCountry) : '') + '. Crea una rodada en tu club desde la app Android y activa "Compartir rodada públicamente en la web" para que aparezca aquí.');
+          return;
+        }
+
+        grid.replaceChildren();
+        rides.forEach((ride) => {
+          const card = document.createElement('article');
+          card.className = 'public-ride-card';
+
+          const badge = document.createElement('span');
+          badge.className = 'public-ride-badge';
+          badge.textContent = ride.countryCode ? 'RODADA ABIERTA · ' + formatCountry(ride.countryCode) : 'RODADA ABIERTA';
+
+          const title = document.createElement('h3');
+          title.textContent = ride.title || 'Rodada de Motoclub';
+
+          const club = document.createElement('p');
+          club.className = 'public-ride-club';
+          club.textContent = ride.clubName || 'Motoclub';
+
+          const meta = document.createElement('div');
+          meta.className = 'public-ride-meta';
+
+          const routeText = [ride.meetingPointName || ride.meetingPoint, ride.destinationName || ride.destination].filter(Boolean).join(' → ');
+          if (routeText) {
+            const spanRoute = document.createElement('span');
+            spanRoute.textContent = '📍 ' + routeText;
+            meta.appendChild(spanRoute);
+          }
+
+          if (ride.estimatedDistanceKm != null || ride.distanceKm != null) {
+            const km = ride.estimatedDistanceKm != null ? ride.estimatedDistanceKm : ride.distanceKm;
+            const spanKm = document.createElement('span');
+            spanKm.textContent = '🛣️ ' + km + ' km';
+            meta.appendChild(spanKm);
+          }
+
+          if (ride.startsAt) {
+            const date = new Date(ride.startsAt);
+            if (!Number.isNaN(date.getTime())) {
+              const spanDate = document.createElement('span');
+              spanDate.textContent = '📅 ' + date.toLocaleDateString('es-VE', {
+                day: 'numeric',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit'
+              });
+              meta.appendChild(spanDate);
+            }
+          }
+
+          const link = document.createElement('a');
+          link.className = 'public-ride-link';
+          link.href = ride.url || ('/rodadas/' + encodeURIComponent(String(ride.slug || '')));
+          link.textContent = 'Ver recorrido y unirme →';
+
+          card.appendChild(badge);
+          card.appendChild(title);
+          card.appendChild(club);
+          card.appendChild(meta);
+          card.appendChild(link);
+          grid.appendChild(card);
+        });
+      })
+      .catch(() => {
+        renderEmpty('No se pudieron cargar las rodadas en este momento. Visita /rodadas para ver la cartelera.');
+      });
+  };
+
+  loadRides();
 }
