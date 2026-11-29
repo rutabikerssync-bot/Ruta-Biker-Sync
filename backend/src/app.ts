@@ -178,6 +178,8 @@ import {
   readRedactedLogTail,
   resolveDebugLogPath
 } from './lib/debugLogs.js';
+import { registerOpsRoutes } from './lib/ops.js';
+import { registerOpsMetrics } from './lib/opsMetrics.js';
 
 export interface BuildAppOptions {
   db: DbExecutor;
@@ -565,6 +567,8 @@ export async function buildApp({
     bodyLimit: 10 * 1024 * 1024 // 10 MB para soportar imágenes de perfil y reportes
   };
   const app = Fastify(fastifyOpts);
+  // Se registra antes de cualquier ruta para que los hooks midan todas ellas.
+  const opsMetrics = registerOpsMetrics(app);
   const loginTracker = new LoginAttemptTracker();
 
   async function checkAndEnforceAuthRateLimit(
@@ -7105,6 +7109,9 @@ export async function buildApp({
     );
     return reply.send({ request: updated.rows[0] });
   });
+
+  // 19. Módulo de Operaciones (/v1/ops). No modifica el módulo /admin existente.
+  registerOpsRoutes(app, { db, env, metrics: opsMetrics });
 
   return app;
 }
