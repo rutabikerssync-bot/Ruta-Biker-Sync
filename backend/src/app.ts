@@ -158,6 +158,13 @@ import {
 import { NOTIFICATION_TYPES, type NotificationType } from './lib/notificationTypes.js';
 import { calculateBearingDegrees, degreesToCardinal, formatSosAlertText } from './lib/geo.js';
 import {
+  encodeKeysetCursor,
+  listLimitOf,
+  parseKeysetCursor,
+  parseListLimit,
+  parseListOffset
+} from './lib/pagination.js';
+import {
   getCanonicalRegions,
   getAllRegions,
   findRegionById,
@@ -1042,6 +1049,7 @@ export async function buildApp({
   app.get('/v1/users/me', async (req, reply) => {
     const uid = requireUserId(req, reply);
     if (!uid) return;
+    const listLimit = parseListLimit((req.query as { limit?: string }).limit);
 
     const res = await db.query(
       `SELECT u.id, u.email, u.display_name, u.country_code, u.account_type,
@@ -1062,8 +1070,8 @@ export async function buildApp({
 
     const badgesRes = await db.query(
       `SELECT id, family, code, issuer_group, issuer_user, created_at
-       FROM badges WHERE receiver = $1 ORDER BY created_at DESC`,
-      [uid]
+       FROM badges WHERE receiver = $1 ORDER BY created_at DESC LIMIT $2`,
+      [uid, listLimit]
     );
 
     return {
@@ -1514,14 +1522,15 @@ export async function buildApp({
   app.get('/v1/support/reports', async (req, reply) => {
     const uid = requireUserId(req, reply);
     if (!uid) return;
+    const listLimit = parseListLimit((req.query as { limit?: string }).limit);
 
     const res = await db.query(
       `SELECT id, subject, message, status, created_at,
               CASE WHEN screenshot_blob IS NOT NULL THEN true ELSE false END AS has_screenshot
        FROM support_reports
        WHERE user_id = $1
-       ORDER BY created_at DESC`,
-      [uid]
+       ORDER BY created_at DESC LIMIT $2`,
+      [uid, listLimit]
     );
 
     return { reports: res.rows };
@@ -1655,6 +1664,7 @@ export async function buildApp({
   app.get('/v1/groups', async (req, reply) => {
     const uid = requireUserId(req, reply);
     if (!uid) return;
+    const listLimit = parseListLimit((req.query as { limit?: string }).limit);
 
     const ledRes = await db.query(
       `SELECT g.id, g.country_code, g.name, g.logo_url, g.principal_leader, g.status,
@@ -1663,8 +1673,9 @@ export async function buildApp({
               gl.is_principal
        FROM group_leaders gl
        JOIN groups g ON g.id = gl.group_id
-       WHERE gl.user_id = $1 AND g.status <> 'deleted'`,
-      [uid]
+       WHERE gl.user_id = $1 AND g.status <> 'deleted'
+        ORDER BY g.id LIMIT $2`,
+      [uid, listLimit]
     );
 
     const memberRes = await db.query(
@@ -1674,8 +1685,9 @@ export async function buildApp({
               m.status_kind, m.club_role, m.paid_until
        FROM memberships m
        JOIN groups g ON g.id = m.group_id
-       WHERE m.user_id = $1 AND m.invite_state = 'accepted' AND g.status <> 'deleted'`,
-      [uid]
+       WHERE m.user_id = $1 AND m.invite_state = 'accepted' AND g.status <> 'deleted'
+        ORDER BY g.id LIMIT $2`,
+      [uid, listLimit]
     );
 
     console.log('GET /v1/groups called for UID:', uid);
@@ -1831,13 +1843,14 @@ export async function buildApp({
     // Propagacion barata (L0/L2): ?since=<version> responde 304 sin mover datos.
     const sinceRaw = (req.query as { since?: string }).since;
     const since = sinceRaw === undefined ? null : Number.parseInt(sinceRaw, 10);
+    const listLimit = parseListLimit((req.query as { limit?: string }).limit);
     if (since !== null && Number.isFinite(since) && g.profile_version <= since) {
       return reply.code(304).send();
     }
 
     const leadersRes = await db.query(
-      `SELECT user_id, is_principal FROM group_leaders WHERE group_id = $1`,
-      [groupId]
+      `SELECT user_id, is_principal FROM group_leaders WHERE group_id = $1 ORDER BY user_id LIMIT $2`,
+      [groupId, listLimit]
     );
 
     return {
@@ -2145,8 +2158,8 @@ export async function buildApp({
                 return_started_at, completed_at, is_public, public_slug
          FROM club_routes
          WHERE group_id = $1
-         ORDER BY starts_at NULLS LAST, created_at DESC`,
-        [groupId]
+         ORDER BY starts_at NULLS LAST, created_at DESC LIMIT $2`,
+        [groupId, listLimitOf(req)]
       )
     );
     // Un externo NO recibe 403 aqui: la RLS devuelve 0 filas y no revela si el club existe.
@@ -2294,6 +2307,16 @@ export async function buildApp({
     const rls = getRlsPool();
     if (!rls) return reply.code(503).send({ error: 'DB_UNAVAILABLE' });
 
+    // P4: keyset sobre (responded_at, user_id); 'infinity' conserva NULLS LAST.
+    const listLimit = listLimitOf(req);
+    const rawCursor = parseKeysetCursor((req.query as { cursor?: string }).cursor);
+    const keyset =
+      rawCursor?.length === 2 &&
+      typeof rawCursor[0] === 'string' && Number.isFinite(Date.parse(rawCursor[0])) &&
+      typeof rawCursor[1] === 'string' && z.string().uuid().safeParse(rawCursor[1]).success
+        ? rawCursor
+        : null;
+
     const result = await withUserDb(rls, uid, async (client) => {
       const routeRes = await client.query(
         `SELECT id, group_id FROM club_routes WHERE id = $1`,
@@ -2309,11 +2332,17 @@ export async function buildApp({
       );
       const canViewFull = leaderRes.rows.length > 0;
 
+      const cursorFilter = keyset
+        ? `AND (COALESCE(responded_at, 'infinity'::timestamptz), user_id) > ($2::timestamptz, $3::uuid)`
+        : '';
+      const params = keyset ? [routeId, keyset[0], keyset[1], listLimit] : [routeId, listLimit];
+      const limitIdx = params.length;
       const allRes = await client.query(
-        `SELECT user_id, status, responded_at, home_at, updated_at, on_site_at
-         FROM club_route_rsvps WHERE route_id = $1
-         ORDER BY responded_at NULLS LAST, user_id`,
-        [routeId]
+        `SELECT user_id, status, responded_at, responded_at::text AS responded_at_text,
+                home_at, updated_at, on_site_at
+         FROM club_route_rsvps WHERE route_id = $1 ${cursorFilter}
+         ORDER BY COALESCE(responded_at, 'infinity'::timestamptz), user_id LIMIT $${limitIdx}`,
+        params
       );
       const summaryRes = await client.query(
         `SELECT count(*) FILTER (WHERE status = 'confirmed')::int AS confirmed,
@@ -2325,11 +2354,19 @@ export async function buildApp({
         [routeId]
       );
 
+      const last = allRes.rows[allRes.rows.length - 1] as
+        | { responded_at_text?: string | null; user_id?: string }
+        | undefined;
+      const nextCursor = last?.user_id
+        ? encodeKeysetCursor([last.responded_at_text ?? 'infinity', String(last.user_id)])
+        : null;
+
       return {
         kind: 'ok' as const,
         canViewFull,
         rows: allRes.rows,
-        summary: summaryRes.rows[0]
+        summary: summaryRes.rows[0],
+        nextCursor
       };
     });
 
@@ -2342,14 +2379,16 @@ export async function buildApp({
         routeId,
         scope: 'full',
         rsvps: result.rows,
-        summary: result.summary
+        summary: result.summary,
+        nextCursor: result.nextCursor
       });
     }
     return reply.code(200).send({
       routeId,
       scope: 'member',
       rsvps: result.rows.filter((r) => String(r.user_id) === uid),
-      summary: result.summary
+      summary: result.summary,
+      nextCursor: result.nextCursor
     });
   });
 
@@ -2626,32 +2665,88 @@ export async function buildApp({
 
     const canSeeTrafficLight = isLeader || isTreasurer;
 
+    // P4: keyset independiente para cada bloque; nunca OFFSET.
+    // `cursor` pagina members por (accepted_at, user_id); `leaderCursor` pagina
+    // leaders por (is_principal DESC, added_at ASC, user_id ASC).
+    const listLimit = listLimitOf(req);
+    const query = req.query as { cursor?: string; leaderCursor?: string };
+    const rawMemberCursor = parseKeysetCursor(query.cursor);
+    const memberCursor =
+      rawMemberCursor?.length === 2 &&
+      typeof rawMemberCursor[0] === 'string' && Number.isFinite(Date.parse(rawMemberCursor[0])) &&
+      typeof rawMemberCursor[1] === 'string' && z.string().uuid().safeParse(rawMemberCursor[1]).success
+        ? rawMemberCursor
+        : null;
+    const rawLeaderCursor = parseKeysetCursor(query.leaderCursor);
+    const leaderCursor =
+      rawLeaderCursor?.length === 3 &&
+      typeof rawLeaderCursor[0] === 'boolean' &&
+      typeof rawLeaderCursor[1] === 'string' && Number.isFinite(Date.parse(rawLeaderCursor[1])) &&
+      typeof rawLeaderCursor[2] === 'string' && z.string().uuid().safeParse(rawLeaderCursor[2]).success
+        ? rawLeaderCursor
+        : null;
+
+    const leaderParams: unknown[] = [groupId];
+    const leaderFilter = leaderCursor
+      ? `AND (gl.is_principal < $2::boolean
+            OR (gl.is_principal = $2::boolean AND COALESCE(gl.added_at, 'infinity'::timestamptz) < $3::timestamptz)
+            OR (gl.is_principal = $2::boolean AND COALESCE(gl.added_at, 'infinity'::timestamptz) = $3::timestamptz AND gl.user_id > $4::uuid))`
+      : '';
+    if (leaderCursor) leaderParams.push(leaderCursor[0], String(leaderCursor[1]), String(leaderCursor[2]));
+    leaderParams.push(listLimit);
+
     const leadersRes = await db.query(
-      `SELECT gl.user_id, gl.is_principal, gl.added_at, gl.club_role,
+      `SELECT gl.user_id, gl.is_principal, gl.added_at, gl.added_at::text AS added_at_text, gl.club_role,
               u.display_name, u.bike_model, u.map_color,
               s.state AS sub_state, s.current_period_end, s.grace_until
        FROM group_leaders gl
        JOIN users u ON u.id = gl.user_id
        LEFT JOIN subscriptions s ON s.user_id = gl.user_id AND s.kind = 'leader'
-       WHERE gl.group_id = $1
-       ORDER BY gl.is_principal DESC, gl.added_at ASC`,
-      [groupId]
+       WHERE gl.group_id = $1 ${leaderFilter}
+       ORDER BY gl.is_principal DESC, COALESCE(gl.added_at, 'infinity'::timestamptz) ASC, gl.user_id ASC
+       LIMIT $${leaderParams.length}`,
+      leaderParams
     );
+
+    const memberParams: unknown[] = [groupId];
+    const memberFilter = memberCursor
+      ? `AND (COALESCE(m.accepted_at, 'infinity'::timestamptz), m.user_id) > ($2::timestamptz, $3::uuid)`
+      : '';
+    if (memberCursor) memberParams.push(String(memberCursor[0]), String(memberCursor[1]));
+    memberParams.push(listLimit);
 
     const membersRes = await db.query(
       `SELECT m.id AS membership_id, m.user_id, m.status_kind, m.club_role,
-              m.invite_state, m.accepted_at, m.paid_until,
+              m.invite_state, m.accepted_at, m.accepted_at::text AS accepted_at_text, m.paid_until,
               u.display_name, u.bike_model, u.map_color,
               COALESCE(rp.valid_rides, 0) AS valid_rides
        FROM memberships m
        JOIN users u ON u.id = m.user_id
        LEFT JOIN rank_progress rp ON rp.user_id = m.user_id
-       WHERE m.group_id = $1 AND m.invite_state = 'accepted'
-       ORDER BY m.accepted_at ASC`,
-      [groupId]
+       WHERE m.group_id = $1 AND m.invite_state = 'accepted' ${memberFilter}
+       ORDER BY COALESCE(m.accepted_at, 'infinity'::timestamptz) ASC, m.user_id ASC
+       LIMIT $${memberParams.length}`,
+      memberParams
     );
 
+    const lastLeader = leadersRes.rows[leadersRes.rows.length - 1] as
+      | { is_principal?: boolean; added_at_text?: string | null; user_id?: string }
+      | undefined;
+    const lastMember = membersRes.rows[membersRes.rows.length - 1] as
+      | { accepted_at_text?: string | null; user_id?: string }
+      | undefined;
+
     return {
+      leadersNextCursor: lastLeader?.user_id
+        ? encodeKeysetCursor([
+            Boolean(lastLeader.is_principal),
+            lastLeader.added_at_text ?? 'infinity',
+            String(lastLeader.user_id)
+          ])
+        : null,
+      nextCursor: lastMember?.user_id
+        ? encodeKeysetCursor([lastMember.accepted_at_text ?? 'infinity', String(lastMember.user_id)])
+        : null,
       leaders: leadersRes.rows.map((l) => ({
         userId: l.user_id,
         displayName: l.display_name,
@@ -2827,8 +2922,8 @@ export async function buildApp({
        LEFT JOIN users u ON u.id = i.invited_user
        LEFT JOIN users l ON l.id = i.invited_by
        WHERE i.group_id = $1
-       ORDER BY i.created_at DESC`,
-      [groupId]
+       ORDER BY i.created_at DESC LIMIT $2`,
+      [groupId, listLimitOf(req)]
     );
 
     return {
@@ -2858,8 +2953,8 @@ export async function buildApp({
        FROM invitations i
        JOIN groups g ON g.id = i.group_id
        WHERE i.invited_user = $1 AND i.state = 'pending'
-       ORDER BY i.created_at DESC`,
-      [uid]
+       ORDER BY i.created_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     return {
@@ -3468,8 +3563,8 @@ export async function buildApp({
        LEFT JOIN users u ON u.id = v.proposed_by
        LEFT JOIN users tu ON tu.id = v.target_id
        WHERE v.group_id = $1
-       ORDER BY v.expires_at DESC`,
-      [groupId]
+       ORDER BY v.expires_at DESC LIMIT $2`,
+      [groupId, listLimitOf(req)]
     );
 
     const votesWithBallots = await Promise.all(
@@ -3478,8 +3573,8 @@ export async function buildApp({
           `SELECT b.leader, b.approve, u.display_name AS leader_name
            FROM leader_vote_ballots b
            JOIN users u ON u.id = b.leader
-           WHERE b.vote_id = $1`,
-          [row.id]
+           WHERE b.vote_id = $1 ORDER BY b.leader LIMIT $2`,
+          [row.id, listLimitOf(req)]
         );
         return {
           ...row,
@@ -3505,7 +3600,7 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId } = req.params as { id: string };
-    const roles = await listCustomRoles(db, groupId);
+    const roles = await listCustomRoles(db, groupId, listLimitOf(req));
     return { roles };
   });
 
@@ -3558,7 +3653,7 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId } = req.params as { id: string };
-    const decisions = await listVisibleDecisionsForUser(db, groupId, uid);
+    const decisions = await listVisibleDecisionsForUser(db, groupId, uid, listLimitOf(req));
     return { decisions };
   });
 
@@ -3688,8 +3783,8 @@ export async function buildApp({
        JOIN users u_rep ON u_rep.id = r.reporter
        JOIN users u_tar ON u_tar.id = r.reported
        WHERE r.group_id = $1 AND r.reported != $2
-       ORDER BY r.created_at DESC`,
-      [groupId, uid]
+       ORDER BY r.created_at DESC LIMIT $3`,
+      [groupId, uid, listLimitOf(req)]
     );
 
     return { reports: reportsRes.rows };
@@ -3780,8 +3875,8 @@ export async function buildApp({
 
     const res = await db.query(
       `SELECT id, group_id, kind, granted, policy_version, created_at, revoked_at
-       FROM consents WHERE user_id = $1 ORDER BY created_at DESC`,
-      [uid]
+       FROM consents WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
     return { consents: res.rows };
   });
@@ -3827,8 +3922,8 @@ export async function buildApp({
 
     const updatedRes = await db.query(
       `SELECT id, group_id, kind, granted, policy_version, created_at, revoked_at
-       FROM consents WHERE user_id = $1 ORDER BY created_at DESC`,
-      [uid]
+       FROM consents WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     return {
@@ -4208,8 +4303,8 @@ export async function buildApp({
              )
            )
          ) <= $4
-       ORDER BY distance_km ASC`,
-      [latitude, longitude, uid, radiusKm]
+       ORDER BY distance_km ASC LIMIT $5`,
+      [latitude, longitude, uid, radiusKm, listLimitOf(req)]
     );
 
     // P3: una sola consulta de tokens para todos los rescatistas cercanos.
@@ -4343,8 +4438,8 @@ export async function buildApp({
              )
            )
          ) <= $4
-       ORDER BY distance_km ASC`,
-      [userLat, userLng, uid, radiusKm]
+       ORDER BY distance_km ASC LIMIT $5`,
+      [userLat, userLng, uid, radiusKm, listLimitOf(req)]
     );
 
     const alerts = sosRows.rows.map((row: any) => {
@@ -4546,22 +4641,22 @@ export async function buildApp({
       `SELECT m.group_id, g.name AS group_name, m.status_kind, m.club_role, m.invite_state, m.accepted_at AS created_at
        FROM memberships m
        JOIN groups g ON m.group_id = g.id
-       WHERE m.user_id = $1`,
-      [uid]
+       WHERE m.user_id = $1 ORDER BY g.id LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     // 3. Consentimientos
     const consentsRes = await db.query(
       `SELECT id, group_id, kind, granted, policy_version, created_at, revoked_at
-       FROM consents WHERE user_id = $1 ORDER BY created_at DESC`,
-      [uid]
+       FROM consents WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     // 4. Suscripciones
     const subsRes = await db.query(
       `SELECT id, play_product_id AS product_id, state, created_at, current_period_end AS expires_at, grace_until
-       FROM subscriptions WHERE user_id = $1 ORDER BY created_at DESC`,
-      [uid]
+       FROM subscriptions WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     // 5. Historial de rodadas
@@ -4569,15 +4664,15 @@ export async function buildApp({
       `SELECT r.id AS ride_id, r.title, r.host_group, r.state, r.starts_at, r.closed_at, rp.counted_for_rank
        FROM ride_participants rp
        JOIN rides r ON rp.ride_id = r.id
-       WHERE rp.user_id = $1 ORDER BY r.starts_at DESC`,
-      [uid]
+       WHERE rp.user_id = $1 ORDER BY r.starts_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     // 6. Insignias obtenidas
     const badgesRes = await db.query(
       `SELECT id, family, code, issuer_group, issuer_user, created_at
-       FROM badges WHERE receiver = $1 ORDER BY created_at DESC`,
-      [uid]
+       FROM badges WHERE receiver = $1 ORDER BY created_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     return {
@@ -4756,8 +4851,8 @@ export async function buildApp({
               state, current_period_end, grace_until, auto_renewing, assigned_group_id, last_verified_at
        FROM subscriptions
        WHERE user_id = $1
-       ORDER BY last_verified_at DESC`,
-      [uid]
+       ORDER BY last_verified_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     const now = new Date();
@@ -4961,8 +5056,9 @@ export async function buildApp({
           `SELECT g.id
            FROM group_leaders gl
            JOIN groups g ON g.id = gl.group_id
-           WHERE gl.user_id = $1 AND g.status = 'active'`,
-          [uid]
+           WHERE gl.user_id = $1 AND g.status = 'active'
+           ORDER BY g.id LIMIT $2`,
+          [uid, listLimitOf(req)]
         );
         const accessUntilSec = Math.floor(evalLeader.effectiveAccessUntil.getTime() / 1000);
         for (const grp of ledGroups.rows) {
@@ -4990,8 +5086,9 @@ export async function buildApp({
        JOIN groups g ON g.id = m.group_id
        LEFT JOIN subscriptions s
          ON s.user_id = m.user_id AND s.kind = 'member_slot' AND s.assigned_group_id = m.group_id
-       WHERE m.user_id = $1 AND m.invite_state = 'accepted' AND g.status = 'active'`,
-      [uid]
+       WHERE m.user_id = $1 AND m.invite_state = 'accepted' AND g.status = 'active'
+       ORDER BY m.group_id LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     for (const row of memberGroupsRes.rows) {
@@ -5051,8 +5148,9 @@ export async function buildApp({
       `SELECT user_id, assigned_group_id, state, last_verified_at
        FROM subscriptions
        WHERE state IN ('refunded', 'on_hold', 'expired')
-         AND ($1::uuid IS NULL OR assigned_group_id = $1::uuid OR kind = 'leader')`,
-      [filterGroupId ?? null]
+         AND ($1::uuid IS NULL OR assigned_group_id = $1::uuid OR kind = 'leader')
+       ORDER BY last_verified_at DESC NULLS LAST, user_id LIMIT $2`,
+      [filterGroupId ?? null, listLimitOf(req)]
     );
     for (const r of subRevRes.rows) {
       revocations.push({
@@ -5068,8 +5166,9 @@ export async function buildApp({
       `SELECT user_id, group_id, invite_state
        FROM memberships
        WHERE invite_state IN ('removed', 'left')
-         AND ($1::uuid IS NULL OR group_id = $1::uuid)`,
-      [filterGroupId ?? null]
+         AND ($1::uuid IS NULL OR group_id = $1::uuid)
+       ORDER BY user_id LIMIT $2`,
+      [filterGroupId ?? null, listLimitOf(req)]
     );
     for (const r of memRevRes.rows) {
       revocations.push({
@@ -5136,8 +5235,8 @@ export async function buildApp({
   app.get('/v1/groups/:id/certifications', async (req, reply) => {
     const { id } = req.params as { id: string };
     const { rows } = await db.query(
-      `SELECT * FROM group_certifications WHERE group_id = $1 ORDER BY certified_at DESC`,
-      [id]
+      `SELECT * FROM group_certifications WHERE group_id = $1 ORDER BY certified_at DESC LIMIT $2`,
+      [id, listLimitOf(req)]
     );
     return reply.send(rows);
   });
@@ -5152,8 +5251,8 @@ export async function buildApp({
          AND g.tier = 'MC'
          AND g.is_certified = true
          AND (g.legacy_since <= now() - interval '7 years' OR g.created_at <= now() - interval '7 years')
-       ORDER BY g.legacy_since NULLS LAST, g.created_at ASC`,
-      [country.toUpperCase()]
+       ORDER BY g.legacy_since ASC NULLS LAST, g.created_at ASC, g.id ASC LIMIT $2`,
+      [country.toUpperCase(), listLimitOf(req)]
     );
     return reply.send(rows);
   });
@@ -5470,11 +5569,15 @@ export async function buildApp({
        FROM ride_participants rp
        JOIN users u ON u.id = rp.user_id
        WHERE rp.ride_id = $1
-       ORDER BY rp.joined_at ASC`,
-      [rideId]
+       ORDER BY rp.joined_at ASC, rp.user_id ASC LIMIT $2`,
+      [rideId, listLimitOf(req)]
     );
 
-    const isParticipant = partRes.rows.some((r) => String(r.user_id) === uid);
+    const myParticipation = await db.query(
+      `SELECT 1 FROM ride_participants WHERE ride_id = $1 AND user_id = $2 LIMIT 1`,
+      [rideId, uid]
+    );
+    const isParticipant = myParticipation.rows.length > 0;
     const isHostOrCohostLeader =
       String(ride.host_leader) === uid ||
       (ride.cohost_leader && String(ride.cohost_leader) === uid);
@@ -5505,9 +5608,9 @@ export async function buildApp({
       const rls = getRlsPool();
       const clubManifest = rls
         ? await withUserDb(rls, uid, (client) =>
-            resolveClubRouteManifest(client, rideId, uid, credentialKeyring)
+            resolveClubRouteManifest(client, rideId, uid, credentialKeyring, listLimitOf(req))
           )
-        : await resolveClubRouteManifest(db, rideId, uid, credentialKeyring);
+        : await resolveClubRouteManifest(db, rideId, uid, credentialKeyring, listLimitOf(req));
       if (clubManifest.kind === 'not_found') {
         return reply.code(404).send({ error: 'RIDE_NOT_FOUND' });
       }
@@ -5522,11 +5625,15 @@ export async function buildApp({
        FROM ride_participants rp
        JOIN users u ON u.id = rp.user_id
        WHERE rp.ride_id = $1
-       ORDER BY rp.joined_at ASC`,
-      [rideId]
+       ORDER BY rp.joined_at ASC, rp.user_id ASC LIMIT $2`,
+      [rideId, listLimitOf(req)]
     );
 
-    const isParticipant = partRes.rows.some((r) => String(r.user_id) === uid);
+    const myParticipation = await db.query(
+      `SELECT 1 FROM ride_participants WHERE ride_id = $1 AND user_id = $2 LIMIT 1`,
+      [rideId, uid]
+    );
+    const isParticipant = myParticipation.rows.length > 0;
     const isHostOrCohostLeader =
       String(ride.host_leader) === uid ||
       (ride.cohost_leader && String(ride.cohost_leader) === uid);
@@ -5914,8 +6021,8 @@ export async function buildApp({
        FROM badges b
        LEFT JOIN groups g ON g.id = b.issuer_group
        WHERE b.receiver = $1
-       ORDER BY b.created_at DESC`,
-      [id]
+       ORDER BY b.created_at DESC LIMIT $2`,
+      [id, listLimitOf(req)]
     );
 
     return reply.code(200).send({
@@ -6102,14 +6209,14 @@ export async function buildApp({
   // 17.2 Gestión de Clubes / Grupos
   app.get('/v1/admin/groups', { preHandler: requireAdminAuth }, async (req) => {
     const q = req.query as { search?: string; countryCode?: string; tier?: string; status?: string; limit?: string; offset?: string };
-    const limit = q.limit ? parseInt(q.limit, 10) : 50;
-    const offset = q.offset ? parseInt(q.offset, 10) : 0;
+    const limit = parseListLimit(q.limit);
+    const offset = parseListOffset(q.offset);
     return await listAdminGroups(db, { search: q.search, countryCode: q.countryCode, tier: q.tier, status: q.status, limit, offset });
   });
 
   app.get('/v1/admin/groups/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const details = await getAdminGroupDetails(db, id);
+    const details = await getAdminGroupDetails(db, id, listLimitOf(req));
     if (!details) return reply.code(404).send({ error: 'GROUP_NOT_FOUND' });
     return details;
   });
@@ -6137,8 +6244,8 @@ export async function buildApp({
   // 17.3 Gestión de Usuarios
   app.get('/v1/admin/users', { preHandler: requireAdminAuth }, async (req) => {
     const q = req.query as { search?: string; status?: string; limit?: string; offset?: string };
-    const limit = q.limit ? parseInt(q.limit, 10) : 50;
-    const offset = q.offset ? parseInt(q.offset, 10) : 0;
+    const limit = parseListLimit(q.limit);
+    const offset = parseListOffset(q.offset);
     return await listAdminUsers(db, { search: q.search, status: q.status, limit, offset });
   });
 
@@ -6156,7 +6263,7 @@ export async function buildApp({
   // 17.4 Moderación Escalada (R13.5)
   app.get('/v1/admin/support/reports', { preHandler: requireAdminAuth }, async (req) => {
     const q = req.query as { limit?: string };
-    const limit = q.limit ? parseInt(q.limit, 10) : 50;
+    const limit = parseListLimit(q.limit);
     const reports = await listEscalatedReports(db, limit);
     return { reports };
   });
@@ -6179,8 +6286,8 @@ export async function buildApp({
   // 17.4b Reportes de bugs enviados desde la app (support_reports)
   app.get('/v1/admin/support/reports/app', { preHandler: requireAdminAuth }, async (req) => {
     const q = req.query as { status?: string; limit?: string; offset?: string };
-    const limit = q.limit ? parseInt(q.limit, 10) : 50;
-    const offset = q.offset ? parseInt(q.offset, 10) : 0;
+    const limit = parseListLimit(q.limit);
+    const offset = parseListOffset(q.offset);
     return await listAppSupportReports(db, { status: q.status, limit, offset });
   });
 
@@ -6214,8 +6321,8 @@ export async function buildApp({
   // 17.5 Tickets de Soporte
   app.get('/v1/admin/support/tickets', { preHandler: requireAdminAuth }, async (req) => {
     const q = req.query as { status?: string; category?: string; priority?: string; limit?: string; offset?: string };
-    const limit = q.limit ? parseInt(q.limit, 10) : 50;
-    const offset = q.offset ? parseInt(q.offset, 10) : 0;
+    const limit = parseListLimit(q.limit);
+    const offset = parseListOffset(q.offset);
     return await listSupportTickets(db, { status: q.status, category: q.category, priority: q.priority, limit, offset });
   });
 
@@ -6237,7 +6344,7 @@ export async function buildApp({
 
   app.get('/v1/admin/support/tickets/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const details = await getSupportTicketDetails(db, id);
+    const details = await getSupportTicketDetails(db, id, listLimitOf(req));
     if (!details) return reply.code(404).send({ error: 'TICKET_NOT_FOUND' });
     return details;
   });
@@ -6266,14 +6373,14 @@ export async function buildApp({
   // 17.6 Auditoría de Seguridad SOS y Acciones de Administrador
   app.get('/v1/admin/audit/sos', { preHandler: requireAdminAuth }, async (req) => {
     const q = req.query as { limit?: string };
-    const limit = q.limit ? parseInt(q.limit, 10) : 50;
+    const limit = parseListLimit(q.limit);
     const logs = await listSosAccessAudit(db, limit);
     return { logs };
   });
 
   app.get('/v1/admin/audit/logs', { preHandler: requireAdminAuth }, async (req) => {
     const q = req.query as { limit?: string };
-    const limit = q.limit ? parseInt(q.limit, 10) : 50;
+    const limit = parseListLimit(q.limit);
     const logs = await listAdminAuditLogs(db, limit);
     return { logs };
   });
@@ -6284,8 +6391,8 @@ export async function buildApp({
     return { banners };
   });
 
-  app.get('/v1/admin/promo-banners', { preHandler: requireAdminAuth }, async () => {
-    const banners = await listAllPromoBannersAdmin(db);
+  app.get('/v1/admin/promo-banners', { preHandler: requireAdminAuth }, async (req) => {
+    const banners = await listAllPromoBannersAdmin(db, listLimitOf(req));
     return { banners };
   });
 
@@ -6393,8 +6500,8 @@ export async function buildApp({
       `SELECT id, doc_type AS "docType", title, user_salt AS "userSalt", created_at AS "createdAt", updated_at AS "updatedAt"
        FROM vault_items
        WHERE user_id = $1
-       ORDER BY updated_at DESC`,
-      [uid]
+       ORDER BY updated_at DESC LIMIT $2`,
+      [uid, listLimitOf(req)]
     );
 
     return reply.code(200).send({
@@ -6833,7 +6940,7 @@ export async function buildApp({
           AND status NOT IN ('cancelled', 'completed')
           AND country_code IS NOT NULL
           AND trim(country_code) <> ''
-        ORDER BY country_code ASC`
+        ORDER BY country_code ASC LIMIT 200`
     );
     const countries = countriesRes.rows
       .map((r) => String(r.country_code ?? '').trim().toUpperCase())
@@ -6847,15 +6954,16 @@ export async function buildApp({
               AND status NOT IN ('cancelled', 'completed')
               AND upper(trim(country_code)) = $1
             ORDER BY starts_at ASC NULLS LAST, created_at DESC
-            LIMIT 100`,
-          [selectedCountry]
+            LIMIT $2`,
+          [selectedCountry, listLimitOf(req)]
         )
       : await db.query(
           `SELECT slug, title, starts_at, club_name, country_code, meeting_point_name, destination_name, estimated_distance_km
              FROM public_ride_listings
             WHERE is_public = true AND status NOT IN ('cancelled', 'completed')
             ORDER BY starts_at ASC NULLS LAST, created_at DESC
-            LIMIT 100`
+            LIMIT $1`,
+          [listLimitOf(req)]
         );
     const rides = res.rows.map(toPublicRideCard);
     if (wantsJson(req)) return reply.send({ rides, countries, selectedCountry });
@@ -6944,7 +7052,7 @@ export async function buildApp({
     const status = ['pending', 'approved', 'rejected'].includes(query.status ?? '')
       ? query.status!
       : 'pending';
-    const limit = Math.min(Math.max(parseInt(query.limit ?? '50', 10) || 50, 1), 200);
+    const limit = parseListLimit(query.limit);
     const res = await db.query(
       `SELECT j.id, j.route_id, j.rider_name, j.bike_model, j.contact_channel, j.status,
               j.created_at, j.reviewed_at, l.slug, l.title, l.club_id, l.club_name

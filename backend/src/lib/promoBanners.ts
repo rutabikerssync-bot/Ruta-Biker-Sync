@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { DbExecutor } from '../db/pool.js';
+import { parseListLimit } from './pagination.js';
 
 export const PromoBannerCreateSchema = z.object({
   title: z.string().trim().min(2).max(120),
@@ -74,11 +75,16 @@ export async function listActivePromoBanners(db: DbExecutor): Promise<PromoBanne
   return res.rows.map(mapBannerRow);
 }
 
-export async function listAllPromoBannersAdmin(db: DbExecutor): Promise<PromoBannerRecord[]> {
+export async function listAllPromoBannersAdmin(
+  db: DbExecutor,
+  limit = 50
+): Promise<PromoBannerRecord[]> {
+  const safeLimit = parseListLimit(limit);
   const res = await db.query(
     `SELECT *
      FROM promo_banners
-     ORDER BY priority DESC, created_at DESC`
+     ORDER BY priority DESC, created_at DESC LIMIT $1`,
+    [safeLimit]
   );
   return res.rows.map(mapBannerRow);
 }

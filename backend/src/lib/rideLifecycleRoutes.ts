@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import type { DbExecutor, RlsDbExecutor } from '../db/pool.js';
 import { withUserDb } from '../db/withUserDb.js';
+import { listLimitOf } from './pagination.js';
 
 const uuidSchema = z.string().uuid();
 
@@ -135,8 +136,8 @@ export function registerRideLifecycleRoutes(
          JOIN users u ON u.id = rp.user_id
          LEFT JOIN club_route_rsvps rsvp
            ON rsvp.route_id = $1 AND rsvp.user_id = rp.user_id
-         ORDER BY rp.is_leader DESC, u.display_name ASC`,
-        [id, route.rows[0].group_id]
+         ORDER BY rp.is_leader DESC, u.display_name ASC, rp.user_id ASC LIMIT $3`,
+        [id, route.rows[0].group_id, listLimitOf(req)]
       );
       return {
         route: route.rows[0],

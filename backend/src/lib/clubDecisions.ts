@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { DbExecutor } from '../db/pool.js';
+import { parseListLimit } from './pagination.js';
 
 export const DECISION_AUDIENCES = ['DIRECTIVA', 'FOUNDERS', 'FULL_MEMBERS', 'PROSPECTS'] as const;
 export type DecisionAudience = (typeof DECISION_AUDIENCES)[number];
@@ -120,15 +121,16 @@ export async function countEligibleVoters(
   return Number(res.rows[0]?.total ?? 0);
 }
 
-export async function listCustomRoles(db: DbExecutor, groupId: string) {
+export async function listCustomRoles(db: DbExecutor, groupId: string, limit = 50) {
+  const safeLimit = parseListLimit(limit);
   const res = await db.query(
     `SELECT id, group_id AS "groupId", title, badge_icon AS "badgeIcon",
             can_create_ride AS "canCreateRide", can_moderate AS "canModerate",
             created_by AS "createdBy", created_at AS "createdAt"
      FROM club_custom_roles
      WHERE group_id = $1
-     ORDER BY created_at ASC`,
-    [groupId]
+     ORDER BY created_at ASC LIMIT $2`,
+    [groupId, safeLimit]
   );
   return res.rows;
 }
@@ -269,8 +271,10 @@ export async function createDecision(
 export async function listVisibleDecisionsForUser(
   db: DbExecutor,
   groupId: string,
-  userId: string
+  userId: string,
+  limit = 50
 ) {
+  const safeLimit = parseListLimit(limit);
   const userAudiences = await getUserAudiencesInGroup(db, groupId, userId);
   if (userAudiences.size === 0) return [];
 
@@ -361,8 +365,8 @@ export async function listVisibleDecisionsForUser(
        FROM tallies
        WHERE decision_id = v.id
      ) t ON true
-     ORDER BY v.created_at DESC`,
-    [groupId, userId, Array.from(userAudiences)]
+     ORDER BY v.created_at DESC LIMIT $4`,
+    [groupId, userId, Array.from(userAudiences), safeLimit]
   );
 
   return res.rows.map((row) => {

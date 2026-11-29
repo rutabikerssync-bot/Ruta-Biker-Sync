@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { DbExecutor } from '../db/pool.js';
+import { parseListLimit } from './pagination.js';
 import {
   issueRideManifest,
   type CredentialKeyring,
@@ -30,8 +31,10 @@ export async function resolveClubRouteManifest(
   db: DbExecutor,
   routeId: string,
   uid: string,
-  credentialKeyring: CredentialKeyring
+  credentialKeyring: CredentialKeyring,
+  limit = 50
 ): Promise<ClubRouteManifestResult> {
+  const safeLimit = parseListLimit(limit);
   const routeRes = await db.query<{
     id: string;
     group_id: string;
@@ -100,11 +103,22 @@ export async function resolveClubRouteManifest(
      SELECT m.user_id, m.is_leader, u.public_key, u.sos_public_key
      FROM merged m
      JOIN users u ON u.id = m.user_id
-     ORDER BY m.is_leader DESC, m.user_id ASC`,
-    [routeId, route.group_id]
+     ORDER BY m.is_leader DESC, m.user_id ASC LIMIT $3`,
+    [routeId, route.group_id, safeLimit]
   );
 
-  const isParticipant = partRes.rows.some((r) => String(r.user_id) === uid);
+  // La pertenencia se comprueba antes del límite: un participante fuera de la
+  // primera página no debe recibir 403.
+  const membershipRes = await db.query(
+    `SELECT 1 FROM group_leaders WHERE group_id = $2 AND user_id = $3
+     UNION
+     SELECT 1 FROM club_route_rsvps WHERE route_id = $1 AND user_id = $3 AND status IN ('confirmed', 'en_route')
+     UNION
+     SELECT 1 FROM memberships WHERE group_id = $2 AND user_id = $3 AND invite_state = 'accepted'
+     LIMIT 1`,
+    [routeId, route.group_id, uid]
+  );
+  const isParticipant = membershipRes.rows.length > 0;
   if (!isParticipant && hostLeaderId !== uid) {
     return { kind: 'forbidden' };
   }

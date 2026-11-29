@@ -4,6 +4,7 @@
  */
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DbExecutor } from '../db/pool.js';
+import { parseListLimit } from './pagination.js';
 
 export interface AdminAnalyticsOverview {
   users: {
@@ -327,7 +328,7 @@ export async function listAdminGroups(
   db: DbExecutor,
   options: { search?: string; countryCode?: string; tier?: string; status?: string; limit?: number; offset?: number }
 ): Promise<{ groups: AdminGroupSummary[]; total: number }> {
-  const limit = options.limit ?? 50;
+  const limit = parseListLimit(options.limit);
   const offset = options.offset ?? 0;
 
   const conditions: string[] = [];
@@ -417,7 +418,8 @@ export async function listAdminGroups(
 /**
  * Obtiene el detalle completo de un club para auditoría administrativa
  */
-export async function getAdminGroupDetails(db: DbExecutor, groupId: string) {
+export async function getAdminGroupDetails(db: DbExecutor, groupId: string, limit = 50) {
+  const safeLimit = parseListLimit(limit);
   const gRes = await db.query(
     `SELECT g.*, u.display_name as leader_name, u.email as leader_email
      FROM groups g
@@ -434,8 +436,9 @@ export async function getAdminGroupDetails(db: DbExecutor, groupId: string) {
      FROM group_leaders gl
      JOIN users u ON gl.user_id = u.id
      LEFT JOIN subscriptions s ON s.user_id = gl.user_id AND s.kind = 'leader'
-     WHERE gl.group_id = $1`,
-    [groupId]
+     WHERE gl.group_id = $1
+     ORDER BY gl.user_id LIMIT $2`,
+    [groupId, safeLimit]
   );
 
   const membersRes = await db.query(
@@ -445,8 +448,8 @@ export async function getAdminGroupDetails(db: DbExecutor, groupId: string) {
      JOIN users u ON m.user_id = u.id
      LEFT JOIN rank_progress rp ON rp.user_id = m.user_id
      WHERE m.group_id = $1
-     ORDER BY m.created_at DESC`,
-    [groupId]
+     ORDER BY m.created_at DESC LIMIT $2`,
+    [groupId, safeLimit]
   );
 
   const ridesRes = await db.query(
@@ -537,7 +540,7 @@ export async function listAdminUsers(
   db: DbExecutor,
   options: { search?: string; status?: string; limit?: number; offset?: number }
 ): Promise<{ users: AdminUserSummary[]; total: number }> {
-  const limit = options.limit ?? 50;
+  const limit = parseListLimit(options.limit);
   const offset = options.offset ?? 0;
 
   const conditions: string[] = [];
@@ -639,6 +642,7 @@ export async function updateAdminUserStatus(
  * Lista de reportes de moderación escalados al equipo de soporte (R13.5)
  */
 export async function listEscalatedReports(db: DbExecutor, limit = 50) {
+  const safeLimit = parseListLimit(limit);
   const reportsRes = await db.query(
     `SELECT
        r.id,
@@ -662,7 +666,7 @@ export async function listEscalatedReports(db: DbExecutor, limit = 50) {
      WHERE r.state = 'escalated' OR r.state = 'open'
      ORDER BY r.created_at DESC
      LIMIT $1`,
-    [limit]
+    [safeLimit]
   );
   return reportsRes.rows;
 }
@@ -709,7 +713,7 @@ export async function listSupportTickets(
   db: DbExecutor,
   options: { status?: string; category?: string; priority?: string; limit?: number; offset?: number }
 ): Promise<{ tickets: SupportTicketItem[]; total: number }> {
-  const limit = options.limit ?? 50;
+  const limit = parseListLimit(options.limit);
   const offset = options.offset ?? 0;
 
   const conditions: string[] = [];
@@ -850,7 +854,8 @@ export async function addTicketMessage(
 /**
  * Obtiene el detalle de un ticket con su hilo de mensajes
  */
-export async function getSupportTicketDetails(db: DbExecutor, ticketId: string) {
+export async function getSupportTicketDetails(db: DbExecutor, ticketId: string, limit = 50) {
+  const safeLimit = parseListLimit(limit);
   const tRes = await db.query(
     `SELECT st.*, u.display_name AS user_name, u.email AS user_email, g.name AS group_name
      FROM support_tickets st
@@ -866,8 +871,8 @@ export async function getSupportTicketDetails(db: DbExecutor, ticketId: string) 
      FROM support_ticket_messages stm
      JOIN users u ON stm.sender_id = u.id
      WHERE stm.ticket_id = $1
-     ORDER BY stm.created_at ASC`,
-    [ticketId]
+     ORDER BY stm.created_at ASC LIMIT $2`,
+    [ticketId, safeLimit]
   );
 
   return {
@@ -893,7 +898,7 @@ export async function listAppSupportReports(
   db: DbExecutor,
   options: { status?: string; limit?: number; offset?: number }
 ): Promise<{ reports: AppSupportReportItem[]; total: number }> {
-  const limit = options.limit ?? 50;
+  const limit = parseListLimit(options.limit);
   const offset = options.offset ?? 0;
 
   const conditions: string[] = [];
@@ -986,6 +991,7 @@ export async function updateAppSupportReportStatus(
  * Auditoría forense de accesos a paquetes de emergencia SOS
  */
 export async function listSosAccessAudit(db: DbExecutor, limit = 50) {
+  const safeLimit = parseListLimit(limit);
   const logsRes = await db.query(
     `SELECT
        l.id,
@@ -1005,7 +1011,7 @@ export async function listSosAccessAudit(db: DbExecutor, limit = 50) {
      LEFT JOIN rides r ON l.ride_id = r.id
      ORDER BY l.created_at DESC
      LIMIT $1`,
-    [limit]
+    [safeLimit]
   );
   return logsRes.rows;
 }
@@ -1014,9 +1020,10 @@ export async function listSosAccessAudit(db: DbExecutor, limit = 50) {
  * Histórico de auditoría administrativa
  */
 export async function listAdminAuditLogs(db: DbExecutor, limit = 50) {
+  const safeLimit = parseListLimit(limit);
   const logsRes = await db.query(
     `SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT $1`,
-    [limit]
+    [safeLimit]
   );
   return logsRes.rows;
 }
