@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   
-  <link rel="stylesheet" href="./css/landing.css?v=20261128_1">
+  <link rel="stylesheet" href="./css/landing.css?v=20261129_1">
 </head>
 <body>
 
@@ -46,6 +46,7 @@
           <li><a href="#simulator">Simulador Malla</a></li>
           <li><a href="#safety">Seguridad & SOS</a></li>
           <li><a href="#pricing">Beta Gratis</a></li>
+          <li><a href="#rodadas-abiertas">Rodadas Abiertas</a></li>
           <li><a href="#faq">Preguntas</a></li>
         </ul>
       </nav>
@@ -387,10 +388,43 @@
             <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
               💡 <em>Únete hoy con tu cuenta o motoclub: los testers fundadores ayudan a validar la app antes del lanzamiento oficial en Google Play.</em>
             </p>
-            <a href="https://appdistribution.firebase.dev/i/254523fbd014d81d" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="padding: 12px 32px;">
-              📲 Unirme a la Beta Gratis en Firebase
-            </a>
+            <div style="display: flex; justify-content: center; gap: 12px; flex-wrap: wrap;">
+              <a href="https://appdistribution.firebase.dev/i/254523fbd014d81d" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="padding: 12px 32px;">
+                📲 Unirme a la Beta Gratis en Firebase
+              </a>
+              <a href="#rodadas-abiertas" class="btn btn-glass" style="padding: 12px 24px;">
+                🗺️ Ver Rodadas Abiertas
+              </a>
+            </div>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================================
+         6B. RODADAS ABIERTAS DE MOTOCLUBES (EN VIVO DESDE LA APP)
+         ======================================================================== -->
+    <section class="open-rides-section" id="rodadas-abiertas">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-tag">COMUNIDAD EN VIVO · PRÓXIMAS SALIDAS</div>
+          <h2 class="section-title">Rodadas Abiertas Compartidas por Clubes</h2>
+          <p class="section-subtitle">
+            Explora rutas reales publicadas directamente desde Ruta Biker Sync por motoclubes activos. Revisa el recorrido en el mapa, las redes del club y solicita unirte.
+          </p>
+        </div>
+
+        <div id="publicRidesGrid" class="public-rides-grid" aria-live="polite">
+          <div class="public-ride-empty">Cargando rodadas abiertas...</div>
+        </div>
+
+        <div class="open-rides-actions">
+          <a href="/rodadas" class="btn btn-primary" style="padding: 12px 28px;">
+            🧭 Explorar Cartelera Completa
+          </a>
+          <a href="#tutorial" class="btn btn-glass" style="padding: 12px 24px;">
+            📲 Publicar la rodada de mi club
+          </a>
         </div>
       </div>
     </section>
@@ -569,6 +603,6 @@
     </div>
   </footer>
 
-  <script src="./js/landing.js?v=20261128_1"></script>
+  <script src="./js/landing.js?v=20261129_1"></script>
 </body>
 </html>

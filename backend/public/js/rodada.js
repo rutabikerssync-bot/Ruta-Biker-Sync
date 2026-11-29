@@ -1,6 +1,6 @@
 // Rodadas Abiertas — mapa informativo (MapLibre GL JS + OpenStreetMap) y alta de solicitudes.
 // NUNCA solicita geolocalización ni muestra posiciones GPS en vivo.
-import maplibregl from 'https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.mjs';
+import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.mjs';
 
 const data = JSON.parse(document.getElementById('rideData')?.textContent ?? '{}');
 
@@ -43,6 +43,10 @@ function initMap() {
   const geoCoords = collectLineCoords(data.routeGeojson);
   const stops = Array.isArray(data.stops) ? data.stops : [];
   const stopCoords = stops.map(normalizeCoord).filter(Boolean);
+  const namedStopCoords = stops
+    .filter((stop) => Boolean(stop?.name || stop?.title || stop?.label))
+    .map(normalizeCoord)
+    .filter(Boolean);
   const coords = geoCoords.length >= 2 ? geoCoords : stopCoords;
 
   if (coords.length < 2) {
@@ -105,7 +109,7 @@ function initMap() {
 
   marker(coords[0], '#10b981', 'S');
   marker(coords[coords.length - 1], '#e08350', 'D');
-  for (const coordinate of stopCoords) marker(coordinate, '#e5b869', '•');
+  for (const coordinate of namedStopCoords) marker(coordinate, '#e5b869', '•');
 
   const bounds = coords.reduce(
     (acc, coordinate) => acc.extend(coordinate),

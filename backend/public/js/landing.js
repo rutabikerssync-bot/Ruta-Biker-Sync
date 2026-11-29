@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initMeshSimulator();
   initPricingCalculator();
   initFaqAccordion();
+  initPublicRidesFeed();
 });
 
 /* ==========================================================================
@@ -352,4 +353,92 @@ function initFaqAccordion() {
       });
     }
   });
+}
+
+/* ==========================================================================
+   4. CARTELERA EN VIVO DE RODADAS ABIERTAS (/rodadas?format=json)
+   ========================================================================== */
+function initPublicRidesFeed() {
+  const grid = document.getElementById('publicRidesGrid');
+  if (!grid) return;
+
+  const renderEmpty = (message) => {
+    grid.replaceChildren();
+    const box = document.createElement('div');
+    box.className = 'public-ride-empty';
+    box.textContent = message;
+    grid.appendChild(box);
+  };
+
+  fetch('/rodadas?format=json', { headers: { Accept: 'application/json' } })
+    .then((res) => (res.ok ? res.json() : Promise.reject(new Error('HTTP ' + res.status))))
+    .then((data) => {
+      const rides = Array.isArray(data && data.rides) ? data.rides.slice(0, 6) : [];
+      if (!rides.length) {
+        renderEmpty('Todavía no hay rodadas públicas activas. Crea una rodada en tu club desde la app Android y activa "Compartir rodada públicamente en la web" para que aparezca aquí.');
+        return;
+      }
+
+      grid.replaceChildren();
+      rides.forEach((ride) => {
+        const card = document.createElement('article');
+        card.className = 'public-ride-card';
+
+        const badge = document.createElement('span');
+        badge.className = 'public-ride-badge';
+        badge.textContent = 'RODADA ABIERTA';
+
+        const title = document.createElement('h3');
+        title.textContent = ride.title || 'Rodada de Motoclub';
+
+        const club = document.createElement('p');
+        club.className = 'public-ride-club';
+        club.textContent = ride.clubName || 'Motoclub';
+
+        const meta = document.createElement('div');
+        meta.className = 'public-ride-meta';
+
+        const routeText = [ride.meetingPoint, ride.destination].filter(Boolean).join(' → ');
+        if (routeText) {
+          const spanRoute = document.createElement('span');
+          spanRoute.textContent = '📍 ' + routeText;
+          meta.appendChild(spanRoute);
+        }
+
+        if (ride.distanceKm != null) {
+          const spanKm = document.createElement('span');
+          spanKm.textContent = '🛣️ ' + ride.distanceKm + ' km';
+          meta.appendChild(spanKm);
+        }
+
+        if (ride.startsAt) {
+          const date = new Date(ride.startsAt);
+          if (!Number.isNaN(date.getTime())) {
+            const spanDate = document.createElement('span');
+            spanDate.textContent = '📅 ' + date.toLocaleDateString('es-VE', {
+              day: 'numeric',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit'
+            });
+            meta.appendChild(spanDate);
+          }
+        }
+
+        const link = document.createElement('a');
+        link.className = 'public-ride-link';
+        link.href = ride.url || ('/rodadas/' + encodeURIComponent(String(ride.slug || '')));
+        link.textContent = 'Ver recorrido y unirme →';
+
+        card.appendChild(badge);
+        card.appendChild(title);
+        card.appendChild(club);
+        card.appendChild(meta);
+        card.appendChild(link);
+        grid.appendChild(card);
+      });
+    })
+    .catch(() => {
+      renderEmpty('No se pudieron cargar las rodadas en este momento. Visita /rodadas para ver la cartelera.');
+    });
 }

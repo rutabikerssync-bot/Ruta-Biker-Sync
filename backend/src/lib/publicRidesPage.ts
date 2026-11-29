@@ -45,6 +45,7 @@ function page({ title, description, canonical, body, scripts = '' }: PageOptions
       </a>
       <nav><ul class="nav-links">
         <li><a href="/rodadas">Cartelera</a></li>
+        <li><a href="/#pricing">Beta Gratis</a></li>
         <li><a href="/">Volver al inicio</a></li>
       </ul></nav>
     </div>
@@ -126,6 +127,9 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
     ride.difficulty ? String(ride.difficulty) : null
   ].filter(Boolean);
   const participants = Array.isArray(ride.confirmedParticipants) ? ride.confirmedParticipants : [];
+  const namedStops = Array.isArray(ride.stops)
+    ? ride.stops.filter((stop: any) => Boolean(stop?.name || stop?.title || stop?.label))
+    : [];
   const body = `<article class="ride-detail">
     <a class="ride-back" href="/rodadas">← Volver a la cartelera</a>
     <section class="ride-hero ride-hero--detail">
@@ -148,8 +152,8 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
         <h3>Salida y destino</h3>
         <p><span class="ride-dot ride-dot--green"></span>${escapeHtml(ride.meetingPointName ?? 'Punto de encuentro por definir')}</p>
         <p><span class="ride-dot ride-dot--orange"></span>${escapeHtml(ride.destinationName ?? 'Destino por definir')}</p>
-        ${ride.stops?.length ? `<h4>Paradas</h4><ol class="ride-stops">${ride.stops.map((stop: any) =>
-          `<li>${escapeHtml(stop?.name || stop?.title || 'Parada')}</li>`
+        ${namedStops.length ? `<h4>Paradas</h4><ol class="ride-stops">${namedStops.map((stop: any) =>
+          `<li>${escapeHtml(stop?.name || stop?.title || stop?.label)}</li>`
         ).join('')}</ol>` : ''}
         ${ride.maxParticipants != null ? `<p class="ride-muted">Cupo máximo: ${escapeHtml(ride.maxParticipants)}</p>` : ''}
         ${ride.requirements ? `<h4>Requisitos</h4><p>${escapeHtml(ride.requirements)}</p>` : ''}
@@ -189,6 +193,6 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
     canonical,
     body,
     scripts: `<script type="application/json" id="rideData">${jsonForScript(ride)}</script>
-<script type="module" src="/js/rodada.js?v=20261128_1"></script>`
+<script type="module" src="/js/rodada.js?v=20261129_1"></script>`
   });
 }

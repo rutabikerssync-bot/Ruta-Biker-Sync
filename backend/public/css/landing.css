@@ -1029,3 +1029,110 @@ input[type="range"]::-webkit-slider-thumb {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   RODADAS ABIERTAS EN PORTADA (#rodadas-abiertas)
+   ========================================================================== */
+.open-rides-section {
+  padding: 90px 0;
+  border-top: 1px solid var(--border-subtle);
+  background: radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.08) 0%, transparent 55%);
+}
+
+.public-rides-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+  margin-top: 28px;
+}
+
+.public-ride-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+  backdrop-filter: blur(14px);
+}
+
+.public-ride-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--emerald-mesh);
+  box-shadow: var(--shadow-card), 0 0 28px rgba(16, 185, 129, 0.14);
+}
+
+.public-ride-badge {
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: var(--emerald-mesh);
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.public-ride-card h3 {
+  margin: 0;
+  font-size: 19px;
+  color: #fff;
+}
+
+.public-ride-club {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--copper-light);
+  font-weight: 600;
+}
+
+.public-ride-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.public-ride-link {
+  margin-top: auto;
+  padding-top: 12px;
+  color: var(--emerald-mesh);
+  font-weight: 700;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.public-ride-link:hover {
+  text-decoration: underline;
+}
+
+.public-ride-empty {
+  grid-column: 1 / -1;
+  background: var(--bg-card);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 28px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+.open-rides-actions {
+  margin-top: 28px;
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 992px) {
+  .public-rides-grid {
+    grid-template-columns: 1fr;
+  }
+}
