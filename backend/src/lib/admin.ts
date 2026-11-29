@@ -575,12 +575,33 @@ export async function listAdminUsers(
        u.account_type,
        u.status,
        u.created_at,
-       (SELECT g.name FROM memberships m JOIN groups g ON g.id = m.group_id WHERE m.user_id = u.id AND m.invite_state = 'accepted' LIMIT 1) AS club_name,
-       (SELECT m.club_role FROM memberships m WHERE m.user_id = u.id AND m.invite_state = 'accepted' LIMIT 1) AS club_role,
+       club.club_name,
+       club.club_role,
        COALESCE(rp.xp, 0) AS total_xp,
        COALESCE(rp.total_km, 0) AS total_km
      FROM users u
      LEFT JOIN rank_progress rp ON rp.user_id = u.id
+     -- El fundador vive en group_leaders, no en memberships (POST /v1/groups no
+     -- crea la membresía). Sin este fallback el panel muestra 'Sin Club/Miembro'
+     -- a los presidentes que sí tienen club en la app.
+     LEFT JOIN LATERAL (
+       SELECT candidate.club_name, candidate.club_role
+       FROM (
+         SELECT g.name AS club_name, m.club_role AS club_role, 1 AS priority,
+                m.accepted_at AS sort_at
+         FROM memberships m
+         JOIN groups g ON g.id = m.group_id
+         WHERE m.user_id = u.id AND m.invite_state = 'accepted'
+         UNION ALL
+         SELECT g.name AS club_name, gl.club_role AS club_role, 2 AS priority,
+                gl.added_at AS sort_at
+         FROM group_leaders gl
+         JOIN groups g ON g.id = gl.group_id
+         WHERE gl.user_id = u.id
+       ) candidate
+       ORDER BY candidate.priority ASC, candidate.sort_at DESC NULLS LAST
+       LIMIT 1
+     ) club ON true
      ${whereClause}
      ORDER BY u.created_at DESC
      LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
@@ -589,6 +610,10 @@ export async function listAdminUsers(
 
   const users: AdminUserSummary[] = usersRes.rows.map((r) => {
     const xp = parseInt(r.total_xp ?? '0', 10);
+    // group_leaders guarda 'Presidente' con mayúscula; memberships usa valores
+    // canónicos en minúscula. Unificamos para que el panel no muestre dos
+    // etiquetas distintas para el mismo cargo.
+    const clubRole = r.club_role ? String(r.club_role).toLowerCase() : null;
     let rankCode = 'novato';
     if (xp >= 5000) rankCode = 'leyenda';
     else if (xp >= 2000) rankCode = 'elite';
@@ -604,7 +629,7 @@ export async function listAdminUsers(
       status: r.status,
       createdAt: r.created_at,
       currentClubName: r.club_name,
-      currentClubRole: r.club_role,
+      currentClubRole: clubRole,
       rankCode,
       totalXp: xp,
       totalKm: parseFloat(r.total_km ?? '0')
