@@ -335,7 +335,14 @@ export async function listAdminGroups(
   let paramIndex = 1;
 
   if (options.search) {
-    conditions.push(`(g.name ILIKE $${paramIndex} OR u.email ILIKE $${paramIndex})`);
+    // El OR entre dos tablas quedaba como Join Filter y forzaba Seq Scan en
+    // users y groups. EXISTS permite pushdown y usa idx_users_email_text_trgm.
+    conditions.push(
+      `(g.name ILIKE $${paramIndex} OR EXISTS (
+         SELECT 1 FROM users u
+         WHERE u.id = g.principal_leader AND u.email::text ILIKE $${paramIndex}
+       ))`
+    );
     params.push(`%${options.search}%`);
     paramIndex++;
   }
@@ -538,7 +545,9 @@ export async function listAdminUsers(
   let paramIndex = 1;
 
   if (options.search) {
-    conditions.push(`(u.email ILIKE $${paramIndex} OR u.display_name ILIKE $${paramIndex})`);
+    // users.email es CITEXT: sin ::text el operador no resuelve a
+    // gin_trgm_ops y la búsqueda termina en Seq Scan.
+    conditions.push(`(u.email::text ILIKE $${paramIndex} OR u.display_name ILIKE $${paramIndex})`);
     params.push(`%${options.search}%`);
     paramIndex++;
   }
