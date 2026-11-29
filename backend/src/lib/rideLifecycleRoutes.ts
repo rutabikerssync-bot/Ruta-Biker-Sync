@@ -20,10 +20,11 @@ type RouteRecord = {
   destination_reached_at: string | null;
   return_started_at: string | null;
   completed_at: string | null;
+  status: string;
 };
 
 const routeColumns = `id, group_id, starts_at, outbound_started_at,
-  destination_reached_at, return_started_at, completed_at`;
+  destination_reached_at, return_started_at, completed_at, status`;
 
 function routeId(req: FastifyRequest): string {
   return (req.params as { id: string }).id;
@@ -281,6 +282,10 @@ export function registerRideLifecycleRoutes(
       case 'conflict':
         return reply.code(409).send({ error: result.error });
       case 'updated':
+        await _db.query(
+          `UPDATE public_ride_listings SET status = $2, updated_at = now() WHERE route_id = $1`,
+          [id, result.route.status]
+        ).catch(() => undefined);
         return reply.code(result.changed ? 201 : 200).send({
           route: result.route,
           changed: result.changed

@@ -337,4 +337,10 @@
     <string name="settings_confirm_switch_to_member_desc">Sua conta passará para o modo Membro para passeios. As funções de liderança de clube ficarão em pausa. Você poderá voltar a Líder quando quiser nas Configurações.</string>
     <string name="settings_confirm_switch_to_leader_title">Mudar para Conta de Líder?</string>
     <string name="settings_confirm_switch_to_leader_desc">Sua conta passará para o modo Líder ($15 USD/mês). Você poderá fundar ou administrar clubes e liderar passeios oficiais.</string>
+    <string name="ride_public_share_title">Compartir passeio publicamente na web</string>
+    <string name="ride_public_share_desc">Publica trajeto, paradas e redes do clube. Sem GPS ao vivo, telefones nem e-mails. Desativado por padrão.</string>
+    <string name="club_socials_title">Redes públicas do clube</string>
+    <string name="club_social_facebook">Facebook do clube</string>
+    <string name="club_social_instagram">Instagram do clube</string>
+    <string name="club_social_whatsapp">Grupo de WhatsApp do clube</string>
 </resources>

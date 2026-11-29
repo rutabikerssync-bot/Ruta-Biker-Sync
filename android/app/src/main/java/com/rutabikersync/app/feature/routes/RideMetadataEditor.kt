@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +41,7 @@ import com.rutabikersync.app.ui.theme.HeritageCopperDark
 import com.rutabikersync.app.ui.theme.HeritageLeatherBrown
 import com.rutabikersync.app.ui.theme.HeritageLeatherMuted
 import com.rutabikersync.app.ui.theme.RescueRed
+import com.rutabikersync.app.R
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -55,6 +58,8 @@ fun RideMetadataEditor(
     onStartsAtChange: (LocalDateTime) -> Unit,
     description: String,
     onDescriptionChange: (String) -> Unit,
+    isPublic: Boolean,
+    onIsPublicChange: (Boolean) -> Unit,
     errorMessage: String?,
     onClearError: () -> Unit
 ) {
@@ -195,6 +200,30 @@ fun RideMetadataEditor(
             colors = fieldColors,
             modifier = Modifier.fillMaxWidth()
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.ride_public_share_title),
+                    color = Color(0xFFF6CE74),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = stringResource(R.string.ride_public_share_desc),
+                    color = HeritageLeatherMuted,
+                    fontSize = 10.sp
+                )
+            }
+            Switch(
+                checked = isPublic,
+                onCheckedChange = { onIsPublicChange(it) }
+            )
+        }
 
         errorMessage?.let { message ->
             Row(verticalAlignment = Alignment.CenterVertically) {

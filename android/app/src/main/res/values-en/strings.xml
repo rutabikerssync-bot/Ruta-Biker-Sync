@@ -337,4 +337,10 @@
     <string name="settings_confirm_switch_to_member_desc">Your account will switch to Member mode for rides. Club management features will be paused. You can switch back to Leader anytime in Settings.</string>
     <string name="settings_confirm_switch_to_leader_title">Switch to Leader Account?</string>
     <string name="settings_confirm_switch_to_leader_desc">Your account will switch to Leader mode ($15 USD/mo). You can found or manage clubs and lead official rides.</string>
+    <string name="ride_public_share_title">Share ride publicly on the web</string>
+    <string name="ride_public_share_desc">Publishes route, stops and club socials. No live GPS, phone numbers or emails. Off by default.</string>
+    <string name="club_socials_title">Public club socials</string>
+    <string name="club_social_facebook">Club Facebook</string>
+    <string name="club_social_instagram">Club Instagram</string>
+    <string name="club_social_whatsapp">Club WhatsApp group</string>
 </resources>

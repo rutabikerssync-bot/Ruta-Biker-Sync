@@ -119,7 +119,9 @@ class ClubRoutesRepository(
                 endsAt = o["ends_at"]?.asText(),
                 status = o["status"]?.asText() ?: "published",
                 createdAt = o["created_at"]?.asText(),
-                updatedAt = o["updated_at"]?.asText()
+                updatedAt = o["updated_at"]?.asText(),
+                isPublic = o["is_public"]?.asText()?.toBoolean() ?: false,
+                publicSlug = o["public_slug"]?.asText()
             )
         }
         // El backend es la fuente de verdad: si una ruta se publicó, se canceló

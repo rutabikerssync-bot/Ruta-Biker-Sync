@@ -384,7 +384,11 @@ class ClubApiClient(
         title: String,
         startsAt: String,
         description: String? = null,
-        waypoints: List<Pair<Double, Double>> = emptyList()
+        waypoints: List<Pair<Double, Double>> = emptyList(),
+        isPublic: Boolean = false,
+        meetingPointName: String? = null,
+        destinationName: String? = null,
+        estimatedDistanceKm: Double? = null
     ): Result<ApiResponse> = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
             put("title", title)
@@ -399,7 +403,27 @@ class ClubApiClient(
                         })
                     }
                 })
+                // GeoJSON del recorrido para la página pública (sin GPS en vivo).
+                put("routeGeojson", buildJsonObject {
+                    put("type", "Feature")
+                    put("properties", buildJsonObject {})
+                    put("geometry", buildJsonObject {
+                        put("type", "LineString")
+                        put("coordinates", buildJsonArray {
+                            waypoints.forEach { (lat, lon) ->
+                                add(buildJsonArray {
+                                    add(kotlinx.serialization.json.JsonPrimitive(lon))
+                                    add(kotlinx.serialization.json.JsonPrimitive(lat))
+                                })
+                            }
+                        })
+                    })
+                })
             }
+            put("isPublic", isPublic)
+            if (!meetingPointName.isNullOrBlank()) put("meetingPointName", meetingPointName)
+            if (!destinationName.isNullOrBlank()) put("destinationName", destinationName)
+            if (estimatedDistanceKm != null) put("estimatedDistanceKm", estimatedDistanceKm)
         }
         executeRequest("POST", "/v1/groups/$groupId/routes", payload)
     }
@@ -528,7 +552,10 @@ class ClubApiClient(
         city: String?,
         foundationDate: String?,
         logoUrl: String? = null,
-        tier: String? = null
+        tier: String? = null,
+        facebookUrl: String? = null,
+        instagramUrl: String? = null,
+        whatsappGroupUrl: String? = null
     ): Result<ApiResponse> = withContext(Dispatchers.IO) {
         // Espejo D2: las columnas de la 0016 siguen siendo la fuente de verdad;
         // el JSON viaja junto a ellas para alimentar club_profile.
@@ -543,6 +570,9 @@ class ClubApiClient(
             if (foundationDate != null) put("foundationDate", foundationDate)
             if (logoUrl != null) put("logoUrl", logoUrl)
             if (tier != null) put("tier", tier)
+            if (facebookUrl != null) put("facebookUrl", facebookUrl)
+            if (instagramUrl != null) put("instagramUrl", instagramUrl)
+            if (whatsappGroupUrl != null) put("whatsappGroupUrl", whatsappGroupUrl)
         }
         val payload = buildJsonObject {
             if (colorsDescription != null) put("colorsDescription", colorsDescription)
@@ -555,6 +585,9 @@ class ClubApiClient(
             if (foundationDate != null) put("foundationDate", foundationDate)
             if (logoUrl != null) put("logoUrl", logoUrl)
             if (tier != null) put("tier", tier)
+            if (facebookUrl != null) put("facebookUrl", facebookUrl)
+            if (instagramUrl != null) put("instagramUrl", instagramUrl)
+            if (whatsappGroupUrl != null) put("whatsappGroupUrl", whatsappGroupUrl)
             put("profile", profile)
         }
         executeRequest("PUT", "/v1/groups/$groupId/profile", payload)

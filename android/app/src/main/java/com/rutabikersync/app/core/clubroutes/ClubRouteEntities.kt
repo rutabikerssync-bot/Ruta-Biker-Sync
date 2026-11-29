@@ -21,6 +21,9 @@ data class ClubRouteEntity(
     val status: String = "published",
     val createdAt: String? = null,
     val updatedAt: String? = null,
+    /** Rodadas Abiertas: false por defecto; el enlace público solo existe si el capitán lo activa. */
+    val isPublic: Boolean = false,
+    val publicSlug: String? = null,
     val fetchedAt: Long = System.currentTimeMillis()
 )
 

@@ -516,7 +516,11 @@ data class ClubGroupModel(
     val directivaRegion: String = "Venezuela",
     val motto: String = "Hermandad, Respeto y Carretera",
     /** Versión del perfil del club; null hasta la primera sincronización con el backend. */
-    val profileVersion: Int? = null
+    val profileVersion: Int? = null,
+    /** Redes públicas del club (Rodadas Abiertas). Nunca teléfonos ni correos. */
+    val facebookUrl: String? = null,
+    val instagramUrl: String? = null,
+    val whatsappGroupUrl: String? = null
 ) {
     /**
      * Sistema de 8 Estrellas Biker:

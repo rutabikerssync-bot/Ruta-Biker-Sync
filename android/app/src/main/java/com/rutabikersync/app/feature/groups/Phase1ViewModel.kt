@@ -320,7 +320,11 @@ class Phase1ViewModel(
         title: String,
         startsAt: String,
         description: String?,
-        waypoints: List<Pair<Double, Double>> = emptyList()
+        waypoints: List<Pair<Double, Double>> = emptyList(),
+        isPublic: Boolean = false,
+        meetingPointName: String? = null,
+        destinationName: String? = null,
+        estimatedDistanceKm: Double? = null
     ) {
         viewModelScope.launch {
             try {
@@ -329,7 +333,11 @@ class Phase1ViewModel(
                     title = title,
                     startsAt = startsAt,
                     description = description,
-                    waypoints = waypoints
+                    waypoints = waypoints,
+                    isPublic = isPublic,
+                    meetingPointName = meetingPointName,
+                    destinationName = destinationName,
+                    estimatedDistanceKm = estimatedDistanceKm
                 )
                 result.fold(
                     onSuccess = { response ->
@@ -338,6 +346,10 @@ class Phase1ViewModel(
                         if (response.isSuccess && !serverRouteId.isNullOrBlank()) {
                             RideScheduleRepository.attachClubRoute(serverRouteId)
                             loadRideRoster(serverRouteId)
+                            val publicUrl = response.body?.get("publicUrl")?.jsonPrimitive?.contentOrNull
+                            if (!publicUrl.isNullOrBlank()) {
+                                _statusBanner.value = "✓ Rodada pública: ruta-biker-sync.onrender.com$publicUrl"
+                            }
                         } else {
                             _rideRosterError.value = response.body?.get("error")?.jsonPrimitive?.contentOrNull
                                 ?: "El mapa quedó guardado, pero la rodada no se publicó (${response.statusCode})."
@@ -1132,7 +1144,10 @@ class Phase1ViewModel(
                                 city = group?.city,
                                 foundationDate = group?.foundationDate,
                                 logoUrl = base64Logo,
-                                tier = group?.tier?.code
+                                tier = group?.tier?.code,
+                                facebookUrl = group?.facebookUrl,
+                                instagramUrl = group?.instagramUrl,
+                                whatsappGroupUrl = group?.whatsappGroupUrl
                             )
                             repository.syncClubsAndInvitations()
                         }
@@ -1211,7 +1226,10 @@ class Phase1ViewModel(
         directivaRegion: String,
         motto: String,
         city: String? = null,
-        foundationDate: String? = null
+        foundationDate: String? = null,
+        facebookUrl: String? = null,
+        instagramUrl: String? = null,
+        whatsappGroupUrl: String? = null
     ) {
         val res = repository.updateClubProfile(
             groupId = groupId,
@@ -1222,7 +1240,10 @@ class Phase1ViewModel(
             directivaRegion = directivaRegion,
             motto = motto,
             city = city,
-            foundationDate = foundationDate
+            foundationDate = foundationDate,
+            facebookUrl = facebookUrl,
+            instagramUrl = instagramUrl,
+            whatsappGroupUrl = whatsappGroupUrl
         )
         res.fold(
             onSuccess = { optimistic ->
@@ -1239,7 +1260,10 @@ class Phase1ViewModel(
                         city = city,
                         foundationDate = foundationDate,
                         logoUrl = logoPayload,
-                        tier = optimistic.tier.code
+                        tier = optimistic.tier.code,
+                        facebookUrl = facebookUrl,
+                        instagramUrl = instagramUrl,
+                        whatsappGroupUrl = whatsappGroupUrl
                     ).getOrNull()
 
                     if (apiRes != null && apiRes.isSuccess) {

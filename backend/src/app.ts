@@ -17,6 +17,18 @@ import type { Pool } from 'pg';
 import type { DbExecutor } from './db/pool.js';
 import { withUserDb } from './db/withUserDb.js';
 import {
+  escapeHtml,
+  generateUniquePublicSlug,
+  getConfirmedParticipantAliases,
+  jsonForScript,
+  refreshPublicRideParticipants,
+  toPublicRideCard,
+  toPublicRideProjection,
+  upsertPublicRideListing,
+  type PublicRideRouteRow
+} from './lib/publicRides.js';
+import { renderRideDetailHtml, renderRidesBoardHtml } from './lib/publicRidesPage.js';
+import {
   canTransition,
   type RsvpStatus,
   type RsvpWritableStatus
@@ -237,8 +249,27 @@ const CreateGroupSchema = z.object({
 
 const RouteWaypointSchema = z.object({
   lat: z.number().min(-90).max(90),
-  lon: z.number().min(-180).max(180)
+  lon: z.number().min(-180).max(180),
+  name: z.string().max(120).nullable().optional()
 });
+
+const SocialUrlSchema = z
+  .string()
+  .max(500)
+  .url()
+  .refine((value) => /^https?:\/\//i.test(value), 'Solo se permiten enlaces http(s)');
+
+const PublicRideFieldsSchema = {
+  isPublic: z.boolean(),
+  difficulty: z.string().max(60).nullable().optional(),
+  maxParticipants: z.number().int().min(1).max(10000).nullable().optional(),
+  requirements: z.string().max(2000).nullable().optional(),
+  meetingPointName: z.string().max(160).nullable().optional(),
+  destinationName: z.string().max(160).nullable().optional(),
+  estimatedDistanceKm: z.number().min(0).max(100000).nullable().optional(),
+  estimatedDurationMin: z.number().int().min(1).max(100000).nullable().optional(),
+  routeGeojson: z.record(z.string(), z.unknown()).nullable().optional()
+};
 
 const CreateClubRouteSchema = z.object({
   title: z.string().min(3).max(140),
@@ -246,7 +277,9 @@ const CreateClubRouteSchema = z.object({
   routeRef: z.string().max(200).nullable().optional(),
   waypoints: z.array(RouteWaypointSchema).max(5000).nullable().optional(),
   startsAt: z.string().datetime(),
-  endsAt: z.string().datetime().nullable().optional()
+  endsAt: z.string().datetime().nullable().optional(),
+  ...PublicRideFieldsSchema,
+  isPublic: z.boolean().optional().default(false)
 });
 
 const UpdateClubRouteSchema = z
@@ -256,11 +289,19 @@ const UpdateClubRouteSchema = z
     startsAt: z.string().datetime().optional(),
     endsAt: z.string().datetime().nullable().optional(),
     routeRef: z.string().max(200).nullable().optional(),
-    waypoints: z.array(RouteWaypointSchema).max(5000).nullable().optional()
+    waypoints: z.array(RouteWaypointSchema).max(5000).nullable().optional(),
+    ...PublicRideFieldsSchema,
+    isPublic: z.boolean().optional()
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'Al menos un campo debe actualizarse'
   });
+
+const PublicRideJoinSchema = z.object({
+  riderName: z.string().min(3).max(120),
+  bikeModel: z.string().max(120).nullable().optional(),
+  contactChannel: z.string().min(3).max(500)
+});
 
 const RsvpBodySchema = z.object({
   status: z.enum(['confirmed', 'en_route', 'home', 'no_go'])
@@ -1739,7 +1780,8 @@ export async function buildApp({
     const grpRes = await db.query(
       `SELECT id, country_code, name, name_normalized, logo_url, principal_leader, role_permissions, status,
               tier, foundation_date, colors_description, club_siglas, tradition_type,
-              directiva_scope, directiva_region, motto, city, profile_version, profile_updated_at
+              directiva_scope, directiva_region, motto, city, profile_version, profile_updated_at,
+              facebook_url, instagram_url, whatsapp_group_url
        FROM groups WHERE id = $1 AND status <> 'deleted'`,
       [groupId]
     );
@@ -1777,6 +1819,9 @@ export async function buildApp({
       directivaRegion: g.directiva_region,
       motto: g.motto,
       city: g.city,
+      facebookUrl: g.facebook_url,
+      instagramUrl: g.instagram_url,
+      whatsappGroupUrl: g.whatsapp_group_url,
       rolePermissions: g.role_permissions,
       leaders: leadersRes.rows.map((l) => ({
         userId: l.user_id,
@@ -1815,14 +1860,39 @@ export async function buildApp({
       logoUrl?: string;
       tier?: string;
       profile?: Record<string, unknown>;
+      facebookUrl?: string | null;
+      instagramUrl?: string | null;
+      whatsappGroupUrl?: string | null;
     };
+
+    const normalizeSocial = (value?: string | null): string | null =>
+      value == null || value.trim() === '' ? null : value.trim();
+    const facebookUrl = normalizeSocial(body.facebookUrl);
+    const instagramUrl = normalizeSocial(body.instagramUrl);
+    const whatsappGroupUrl = normalizeSocial(body.whatsappGroupUrl);
+    for (const value of [facebookUrl, instagramUrl, whatsappGroupUrl]) {
+      if (value && !SocialUrlSchema.safeParse(value).success) {
+        return reply.code(400).send({
+          error: 'INVALID_SOCIAL_URL',
+          message: 'Facebook, Instagram y WhatsApp deben ser enlaces http(s) válidos'
+        });
+      }
+    }
 
     const changed = [
       body.colorsDescription, body.clubSiglas, body.traditionType,
       body.directivaScope, body.directivaRegion, body.motto, body.city,
-      body.foundationDate, body.logoUrl, body.tier, body.profile
+      body.foundationDate, body.logoUrl, body.tier, body.profile,
+      body.facebookUrl, body.instagramUrl, body.whatsappGroupUrl
     ].some((value) => value !== undefined && value !== null);
-    const profileJson = body.profile != null ? JSON.stringify(body.profile) : null;
+    const profileJson = body.profile != null
+      ? JSON.stringify({
+          ...body.profile,
+          ...(facebookUrl ? { facebookUrl } : {}),
+          ...(instagramUrl ? { instagramUrl } : {}),
+          ...(whatsappGroupUrl ? { whatsappGroupUrl } : {})
+        })
+      : null;
 
     const updateRes = await db.query(
       `UPDATE groups
@@ -1839,11 +1909,15 @@ export async function buildApp({
            club_profile = CASE WHEN $11::jsonb IS NULL THEN club_profile ELSE $11::jsonb END,
            profile_version = profile_version + CASE WHEN $12 THEN 1 ELSE 0 END,
            profile_updated_by = CASE WHEN $12 THEN $13::uuid ELSE profile_updated_by END,
-           profile_updated_at = CASE WHEN $12 THEN now() ELSE profile_updated_at END
+           profile_updated_at = CASE WHEN $12 THEN now() ELSE profile_updated_at END,
+           facebook_url = COALESCE($15, facebook_url),
+           instagram_url = COALESCE($16, instagram_url),
+           whatsapp_group_url = COALESCE($17, whatsapp_group_url)
        WHERE id = $14
        RETURNING id, name, tier, colors_description, club_siglas, tradition_type,
                  directiva_scope, directiva_region, motto, city, foundation_date,
-                 logo_url, profile_version, profile_updated_at`,
+                 logo_url, profile_version, profile_updated_at,
+                  facebook_url, instagram_url, whatsapp_group_url`,
       [
         body.colorsDescription ?? null,
         body.clubSiglas ?? null,
@@ -1858,11 +1932,33 @@ export async function buildApp({
         profileJson,
         changed,
         uid,
-        groupId
+        groupId,
+        facebookUrl,
+        instagramUrl,
+        whatsappGroupUrl
       ]
     );
 
     const updated = updateRes.rows[0];
+    if (changed) {
+      await db.query(
+        `UPDATE public_ride_listings
+            SET club_name = $2,
+                club_logo_url = $3,
+                club_facebook_url = $4,
+                club_instagram_url = $5,
+                club_whatsapp_group_url = $6
+          WHERE club_id = $1`,
+        [
+          updated.id,
+          updated.name,
+          updated.logo_url,
+          updated.facebook_url,
+          updated.instagram_url,
+          updated.whatsapp_group_url
+        ]
+      ).catch(() => undefined);
+    }
     return reply.send({
       success: true,
       group: {
@@ -1879,7 +1975,10 @@ export async function buildApp({
         foundationDate: updated.foundation_date,
         logoUrl: updated.logo_url,
         profileVersion: updated.profile_version,
-        profileUpdatedAt: updated.profile_updated_at
+        profileUpdatedAt: updated.profile_updated_at,
+        facebookUrl: updated.facebook_url,
+        instagramUrl: updated.instagram_url,
+        whatsappGroupUrl: updated.whatsapp_group_url
       }
     });
   });
@@ -1926,15 +2025,25 @@ export async function buildApp({
     const rls = getRlsPool();
     if (!rls) return reply.code(503).send({ error: 'DB_UNAVAILABLE' });
 
+    const publicSlug = parsed.data.isPublic
+      ? await generateUniquePublicSlug(db, parsed.data.title)
+      : null;
+
     try {
       const rideSecretKeyHex = randomBytes(32).toString('hex');
       const { rows } = await withUserDb(rls, uid, (client) =>
         client.query(
           `INSERT INTO club_routes
-             (group_id, created_by, title, description, route_ref, waypoints_json, starts_at, ends_at, status, manifest_ride_secret_key_hex, manifest_issued_at)
-           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'published', $9, now())
+             (group_id, created_by, title, description, route_ref, waypoints_json, starts_at, ends_at, status,
+              manifest_ride_secret_key_hex, manifest_issued_at, is_public, public_slug, difficulty,
+              max_participants, requirements, meeting_point_name, destination_name,
+              estimated_distance_km, estimated_duration_min, route_geojson)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'published', $9, now(),
+                   $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb)
            RETURNING id, group_id, created_by, title, description, route_ref, waypoints_json, starts_at, ends_at,
-                     status, created_at, updated_at`,
+                     status, created_at, updated_at, is_public, public_slug, difficulty, max_participants,
+                     requirements, meeting_point_name, destination_name, estimated_distance_km,
+                     estimated_duration_min, route_geojson`,
           [
             groupId,
             uid,
@@ -1944,11 +2053,28 @@ export async function buildApp({
             parsed.data.waypoints ? JSON.stringify(parsed.data.waypoints) : null,
             parsed.data.startsAt,
             parsed.data.endsAt ?? null,
-            rideSecretKeyHex
+            rideSecretKeyHex,
+            parsed.data.isPublic,
+            publicSlug,
+            parsed.data.difficulty ?? null,
+            parsed.data.maxParticipants ?? null,
+            parsed.data.requirements ?? null,
+            parsed.data.meetingPointName ?? null,
+            parsed.data.destinationName ?? null,
+            parsed.data.estimatedDistanceKm ?? null,
+            parsed.data.estimatedDurationMin ?? null,
+            parsed.data.routeGeojson ? JSON.stringify(parsed.data.routeGeojson) : null
           ]
         )
       );
-      return reply.code(201).send({ route: rows[0] });
+      const route = rows[0] as PublicRideRouteRow;
+      await upsertPublicRideListing(db, route, []);
+      return reply.code(201).send({
+        route: rows[0],
+        publicUrl: route.is_public && route.public_slug
+          ? `/rodadas/${encodeURIComponent(route.public_slug)}`
+          : null
+      });
     } catch (err) {
       return reply.code(403).send({
         error: 'ROUTE_CREATE_DENIED',
@@ -1972,7 +2098,7 @@ export async function buildApp({
       client.query(
         `SELECT id, group_id, created_by, title, description, route_ref, waypoints_json, starts_at, ends_at,
                 status, created_at, updated_at, outbound_started_at, destination_reached_at,
-                return_started_at, completed_at
+                return_started_at, completed_at, is_public, public_slug
          FROM club_routes
          WHERE group_id = $1
          ORDER BY starts_at NULLS LAST, created_at DESC`,
@@ -2105,6 +2231,7 @@ export async function buildApp({
         to: target
       });
     }
+    await refreshPublicRideParticipants(db, rls, uid, routeId).catch(() => undefined);
     return reply.code(result.created ? 201 : 200).send({
       rsvp: result.rsvp,
       changed: result.changed,
@@ -2200,7 +2327,7 @@ export async function buildApp({
 
     const result = await withUserDb(rls, uid, async (client) => {
       const routeRes = await client.query(
-        `SELECT id, group_id, status, starts_at
+        `SELECT id, group_id, status, starts_at, title, is_public, public_slug
          FROM club_routes
          WHERE id = $1`,
         [routeId]
@@ -2234,6 +2361,11 @@ export async function buildApp({
         }
       }
 
+      let nextPublicSlug = route.public_slug as string | null;
+      if (parsed.data.isPublic === true && !nextPublicSlug) {
+        nextPublicSlug = await generateUniquePublicSlug(db, parsed.data.title ?? route.title);
+      }
+
       const updates: string[] = [];
       const values: unknown[] = [];
       let idx = 1;
@@ -2261,6 +2393,32 @@ export async function buildApp({
         updates.push(`waypoints_json = $${idx++}::jsonb`);
         values.push(parsed.data.waypoints ? JSON.stringify(parsed.data.waypoints) : null);
       }
+      if (parsed.data.isPublic !== undefined) {
+        updates.push(`is_public = $${idx++}`);
+        values.push(parsed.data.isPublic);
+      }
+      if (nextPublicSlug !== route.public_slug) {
+        updates.push(`public_slug = $${idx++}`);
+        values.push(nextPublicSlug);
+      }
+      for (const [field, column] of [
+        ['difficulty', 'difficulty'],
+        ['maxParticipants', 'max_participants'],
+        ['requirements', 'requirements'],
+        ['meetingPointName', 'meeting_point_name'],
+        ['destinationName', 'destination_name'],
+        ['estimatedDistanceKm', 'estimated_distance_km'],
+        ['estimatedDurationMin', 'estimated_duration_min']
+      ] as const) {
+        if (Object.prototype.hasOwnProperty.call(parsed.data, field)) {
+          updates.push(`${column} = $${idx++}`);
+          values.push((parsed.data as Record<string, unknown>)[field] ?? null);
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(parsed.data, 'routeGeojson')) {
+        updates.push(`route_geojson = $${idx++}::jsonb`);
+        values.push(parsed.data.routeGeojson ? JSON.stringify(parsed.data.routeGeojson) : null);
+      }
       updates.push('updated_at = now()');
       values.push(routeId);
 
@@ -2269,7 +2427,9 @@ export async function buildApp({
          SET ${updates.join(', ')}
          WHERE id = $${idx}
          RETURNING id, group_id, created_by, title, description, route_ref, waypoints_json, starts_at, ends_at,
-                   status, created_at, updated_at`,
+                   status, created_at, updated_at, is_public, public_slug, difficulty, max_participants,
+                   requirements, meeting_point_name, destination_name, estimated_distance_km,
+                   estimated_duration_min, route_geojson`,
         values
       );
 
@@ -2280,6 +2440,12 @@ export async function buildApp({
     if (result.kind === 'forbidden') return reply.code(403).send({ error: 'LEADER_REQUIRED' });
     if (result.kind === 'not_editable') {
       return reply.code(409).send({ error: result.reason });
+    }
+    if (result.route.is_public) {
+      const aliases = await getConfirmedParticipantAliases(rls, uid, result.route.id).catch(() => []);
+      await upsertPublicRideListing(db, result.route, aliases).catch(() => undefined);
+    } else {
+      await upsertPublicRideListing(db, result.route).catch(() => undefined);
     }
     return reply.code(200).send({ route: result.route });
   });
@@ -6583,6 +6749,153 @@ export async function buildApp({
     await appendAudit(db, callerUid, 'MEDICAL_SHEET_ACCESSED', 'user', targetUserId, { rideId });
 
     return reply.code(200).send(sheetRes.rows[0]);
+  });
+
+  // ==========================================================================
+  // Rodadas Abiertas (MVP 1 + MVP 2)
+  // La proyección pública se lee solo de public_ride_listings: nunca de
+  // club_routes (RLS FORCE + secreto del manifiesto) ni de datos de contacto.
+  // ==========================================================================
+  const wantsJson = (req: FastifyRequest): boolean => {
+    const query = req.query as { format?: string } | undefined;
+    return query?.format === 'json' || String(req.headers.accept ?? '').includes('application/json');
+  };
+
+  app.get('/rodadas', async (req, reply) => {
+    const res = await db.query(
+      `SELECT slug, title, starts_at, club_name, meeting_point_name, destination_name, estimated_distance_km
+         FROM public_ride_listings
+        WHERE is_public = true AND status NOT IN ('cancelled', 'completed')
+        ORDER BY starts_at ASC NULLS LAST, created_at DESC
+        LIMIT 100`
+    );
+    const rides = res.rows.map(toPublicRideCard);
+    if (wantsJson(req)) return reply.send({ rides });
+    return reply.type('text/html; charset=utf-8').send(renderRidesBoardHtml(rides));
+  });
+
+  app.get('/rodadas/:slug', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const res = await db.query(
+      `SELECT * FROM public_ride_listings WHERE slug = $1 AND is_public = true LIMIT 1`,
+      [slug]
+    );
+    const row = res.rows[0];
+    if (!row) {
+      if (wantsJson(req)) return reply.code(404).send({ error: 'RIDE_NOT_FOUND' });
+      return reply.code(404).type('text/plain; charset=utf-8').send('Rodada no encontrada o no pública.');
+    }
+    const ride = toPublicRideProjection(row);
+    if (wantsJson(req)) return reply.send({ ride });
+    return reply.type('text/html; charset=utf-8').send(renderRideDetailHtml(ride));
+  });
+
+  app.post(
+    '/rodadas/:slug/join',
+    { config: { rateLimit: { max: 5, timeWindow: '1 hour' } } },
+    async (req, reply) => {
+      const { slug } = req.params as { slug: string };
+      const parsed = PublicRideJoinSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
+      }
+      const listingRes = await db.query(
+        `SELECT route_id, slug, status FROM public_ride_listings
+          WHERE slug = $1 AND is_public = true LIMIT 1`,
+        [slug]
+      );
+      const listing = listingRes.rows[0];
+      if (!listing || ['cancelled', 'completed'].includes(listing.status)) {
+        return reply.code(404).send({ error: 'RIDE_NOT_FOUND' });
+      }
+
+      const duplicate = await db.query(
+        `SELECT id FROM public_ride_join_requests
+          WHERE route_id = $1 AND status = 'pending' AND contact_channel = $2
+            AND created_at > now() - interval '1 hour'
+          LIMIT 1`,
+        [listing.route_id, parsed.data.contactChannel]
+      );
+      if (duplicate.rows.length > 0) {
+        return reply.code(200).send({
+          success: true,
+          status: 'pending',
+          message: 'Ya tienes una solicitud pendiente. El capitán la revisará.'
+        });
+      }
+
+      await db.query(
+        `INSERT INTO public_ride_join_requests (route_id, rider_name, bike_model, contact_channel)
+         VALUES ($1, $2, $3, $4)`,
+        [listing.route_id, parsed.data.riderName, parsed.data.bikeModel ?? null, parsed.data.contactChannel]
+      );
+      return reply.code(201).send({
+        success: true,
+        status: 'pending',
+        message: 'Solicitud enviada. El capitán la revisará.'
+      });
+    }
+  );
+
+  app.get('/v1/public-rides/join-requests', async (req, reply) => {
+    const uid = requireUserId(req, reply);
+    if (!uid) return;
+    const query = req.query as { status?: string; limit?: string };
+    const status = ['pending', 'approved', 'rejected'].includes(query.status ?? '')
+      ? query.status!
+      : 'pending';
+    const limit = Math.min(Math.max(parseInt(query.limit ?? '50', 10) || 50, 1), 200);
+    const res = await db.query(
+      `SELECT j.id, j.route_id, j.rider_name, j.bike_model, j.contact_channel, j.status,
+              j.created_at, j.reviewed_at, l.slug, l.title, l.club_id, l.club_name
+         FROM public_ride_join_requests j
+         JOIN public_ride_listings l ON l.route_id = j.route_id
+         JOIN group_leaders gl ON gl.group_id = l.club_id AND gl.user_id = $1
+        WHERE j.status = $2
+        ORDER BY j.created_at DESC
+        LIMIT $3`,
+      [uid, status, limit]
+    );
+    return reply.send({ requests: res.rows });
+  });
+
+  app.post('/v1/public-rides/join-requests/:id/review', async (req, reply) => {
+    const uid = requireUserId(req, reply);
+    if (!uid) return;
+    const { id } = req.params as { id: string };
+    if (!z.string().uuid().safeParse(id).success) {
+      return reply.code(400).send({ error: 'INVALID_REQUEST_ID' });
+    }
+    const body = z.object({ decision: z.enum(['approved', 'rejected']) }).safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: 'VALIDATION_ERROR', details: body.error.flatten() });
+    }
+    const res = await db.query(
+      `SELECT j.id, j.status, l.club_id
+         FROM public_ride_join_requests j
+         JOIN public_ride_listings l ON l.route_id = j.route_id
+        WHERE j.id = $1`,
+      [id]
+    );
+    const request = res.rows[0];
+    if (!request) return reply.code(404).send({ error: 'REQUEST_NOT_FOUND' });
+    if (request.status !== 'pending') {
+      return reply.code(409).send({ error: 'REQUEST_ALREADY_REVIEWED' });
+    }
+    const leader = await db.query(
+      `SELECT 1 FROM group_leaders WHERE group_id = $1 AND user_id = $2`,
+      [request.club_id, uid]
+    );
+    if (leader.rows.length === 0) return reply.code(403).send({ error: 'LEADER_REQUIRED' });
+
+    const updated = await db.query(
+      `UPDATE public_ride_join_requests
+          SET status = $2, reviewed_by = $3::uuid, reviewed_at = now()
+        WHERE id = $1
+        RETURNING id, route_id, rider_name, status, reviewed_at`,
+      [id, body.data.decision, uid]
+    );
+    return reply.send({ request: updated.rows[0] });
   });
 
   return app;

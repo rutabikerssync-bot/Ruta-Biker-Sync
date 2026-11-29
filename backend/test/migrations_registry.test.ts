@@ -50,4 +50,12 @@ describe('Registro de migraciones de arranque', () => {
     expect(sql).toContain('notification_send_receipts');
     expect(sql).toContain('PRIMARY KEY (sender_user_id, message_id)');
   });
+
+  it('registra 0030 para rodadas abiertas sin filtrar datos privados', () => {
+    const sql = readInitMigrationSql();
+    expect(sql).toContain(migrationSql('0030_public_rides_and_club_socials.sql'));
+    expect(sql).toContain('public_ride_listings');
+    expect(sql).toContain('public_ride_join_requests');
+    expect(sql).not.toMatch(/CREATE TABLE IF NOT EXISTS public_ride_listings[\s\S]*manifest_ride_secret_key_hex/);
+  });
 });

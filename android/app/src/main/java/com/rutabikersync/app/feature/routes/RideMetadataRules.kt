@@ -8,7 +8,9 @@ import java.time.ZoneId
 data class RideMetadataInput(
     val title: String,
     val startsAt: Instant,
-    val description: String?
+    val description: String?,
+    /** Compartir en la web pública. NUNCA se activa por defecto. */
+    val isPublic: Boolean = false
 )
 
 /** Validación pura de nombre, fecha/hora y descripción de la rodada. */
@@ -25,7 +27,8 @@ object RideMetadataRules {
         description: String?,
         localDateTime: LocalDateTime,
         zoneId: ZoneId = ZoneId.systemDefault(),
-        now: Instant = Instant.now()
+        now: Instant = Instant.now(),
+        isPublic: Boolean = false
     ): Result<RideMetadataInput> {
         val normalizedTitle = title.trim()
         if (normalizedTitle.length < MIN_TITLE_LENGTH) {
@@ -49,7 +52,8 @@ object RideMetadataRules {
             RideMetadataInput(
                 title = normalizedTitle,
                 startsAt = startsAt,
-                description = normalizedDescription
+                description = normalizedDescription,
+                isPublic = isPublic
             )
         )
     }

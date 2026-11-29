@@ -332,8 +332,8 @@ fun GroupsMainTabScreen(
                             onTransfer = { targetLeaderId ->
                                 viewModel.startGroupTransfer(activeGroup.id, targetLeaderId)
                             },
-                            onUpdateClubProfile = { colors, siglas, tradition, scope, region, motto, city, foundationDate ->
-                                viewModel.updateClubProfile(activeGroup.id, colors, siglas, tradition, scope, region, motto, city, foundationDate)
+                            onUpdateClubProfile = { colors, siglas, tradition, scope, region, motto, city, foundationDate, fb, ig, wa ->
+                                viewModel.updateClubProfile(activeGroup.id, colors, siglas, tradition, scope, region, motto, city, foundationDate, fb, ig, wa)
                             },
                             onPickClubLogo = { uri ->
                                 viewModel.updateClubLogoFromUri(context, activeGroup.id, uri)
@@ -1286,7 +1286,11 @@ private fun GroupDetailScreenD3(
     onInviteMember: (String, MemberStatusKind) -> Unit,
     onVote: (String, Boolean) -> Unit,
     onTransfer: (String) -> Unit,
-    onUpdateClubProfile: (colors: String, siglas: String, tradition: String, scope: String, region: String, motto: String, city: String?, foundationDate: String) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onUpdateClubProfile: (
+        colors: String, siglas: String, tradition: String, scope: String, region: String,
+        motto: String, city: String?, foundationDate: String,
+        facebookUrl: String?, instagramUrl: String?, whatsappUrl: String?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onPickClubLogo: (Uri) -> Unit = {},
     onAssignOfficer: (role: ClubRole, memberUserId: String) -> Unit = { _, _ -> },
     onOpenRoutes: () -> Unit = {},
@@ -2440,8 +2444,8 @@ private fun GroupDetailScreenD3(
                 group = group,
                 onDismiss = { showEditProfileDialog = false },
                 onPickLogo = { photoPickerLauncher.launch("image/*") },
-                onSave = { colors, siglas, tradition, scope, region, motto, city, foundationDate ->
-                    onUpdateClubProfile(colors, siglas, tradition, scope, region, motto, city, foundationDate)
+                onSave = { colors, siglas, tradition, scope, region, motto, city, foundationDate, fb, ig, wa ->
+                    onUpdateClubProfile(colors, siglas, tradition, scope, region, motto, city, foundationDate, fb, ig, wa)
                 }
             )
         }
@@ -2483,7 +2487,10 @@ private fun ClubProfileEditDialog(
         region: String,
         motto: String,
         city: String?,
-        foundationDate: String
+        foundationDate: String,
+        facebookUrl: String?,
+        instagramUrl: String?,
+        whatsappUrl: String?
     ) -> Unit
 ) {
     var colors by remember { mutableStateOf(group.colorsDescription.ifBlank { "Negro y Oro" }) }
@@ -2493,6 +2500,10 @@ private fun ClubProfileEditDialog(
     var region by remember { mutableStateOf(group.directivaRegion.ifBlank { group.countryCode }) }
     var motto by remember { mutableStateOf(group.motto.ifBlank { "Hermandad, Respeto y Carretera" }) }
     var city by remember { mutableStateOf(group.city ?: "") }
+    // Rodadas Abiertas: solo redes públicas del club, nunca teléfonos ni correos.
+    var facebookUrl by remember { mutableStateOf(group.facebookUrl ?: "") }
+    var instagramUrl by remember { mutableStateOf(group.instagramUrl ?: "") }
+    var whatsappUrl by remember { mutableStateOf(group.whatsappGroupUrl ?: "") }
 
     val dateOnly = group.foundationDate.substringBefore('T').substringBefore(' ').trim()
     val dateParts = dateOnly.split("-")
@@ -2967,6 +2978,39 @@ private fun ClubProfileEditDialog(
                     colors = outlinedColors,
                     singleLine = true
                 )
+
+                // 8. Redes públicas del club (Rodadas Abiertas)
+                Text(
+                    text = stringResource(R.string.club_socials_title),
+                    color = Color(0xFFD4AF37),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp
+                )
+                OutlinedTextField(
+                    value = facebookUrl,
+                    onValueChange = { facebookUrl = it },
+                    label = { Text(stringResource(R.string.club_social_facebook)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = outlinedColors,
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = instagramUrl,
+                    onValueChange = { instagramUrl = it },
+                    label = { Text(stringResource(R.string.club_social_instagram)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = outlinedColors,
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = whatsappUrl,
+                    onValueChange = { whatsappUrl = it },
+                    label = { Text(stringResource(R.string.club_social_whatsapp)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = outlinedColors,
+                    singleLine = true
+                )
             }
         },
         confirmButton = {
@@ -2981,7 +3025,10 @@ private fun ClubProfileEditDialog(
                         region.trim(),
                         motto.trim(),
                         city.trim().ifBlank { null },
-                        formattedFoundationDateStr
+                        formattedFoundationDateStr,
+                        facebookUrl.trim().ifBlank { null },
+                        instagramUrl.trim().ifBlank { null },
+                        whatsappUrl.trim().ifBlank { null }
                     )
                     onDismiss()
                 },

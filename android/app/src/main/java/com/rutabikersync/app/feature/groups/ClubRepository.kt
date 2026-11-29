@@ -416,6 +416,9 @@ class ClubRepository(
                         val motto = gObj["motto"].asString() ?: ""
                         val city = gObj["city"].asString() ?: ""
                         val logoUrl = gObj["logoUrl"].asString()
+                        val facebookUrl = gObj["facebookUrl"].asString()
+                        val instagramUrl = gObj["instagramUrl"].asString()
+                        val whatsappGroupUrl = gObj["whatsappGroupUrl"].asString()
 
                         if (_groups.value.none { it.id == gId }) {
                             val newGroup = ClubGroupModel(
@@ -436,7 +439,10 @@ class ClubRepository(
                                 directivaRegion = region,
                                 motto = motto,
                                 city = city,
-                                logoCustomUri = logoUrl
+                                logoCustomUri = logoUrl,
+                                facebookUrl = facebookUrl,
+                                instagramUrl = instagramUrl,
+                                whatsappGroupUrl = whatsappGroupUrl
                             )
                             _groups.value = _groups.value + newGroup
                         } else {
@@ -453,7 +459,10 @@ class ClubRepository(
                                     directivaRegion = if (region.isNotBlank()) region else it.directivaRegion,
                                     motto = if (motto.isNotBlank()) motto else it.motto,
                                     city = if (city.isNotBlank()) city else it.city,
-                                    logoCustomUri = logoUrl ?: it.logoCustomUri
+                                    logoCustomUri = logoUrl ?: it.logoCustomUri,
+                                    facebookUrl = facebookUrl ?: it.facebookUrl,
+                                    instagramUrl = instagramUrl ?: it.instagramUrl,
+                                    whatsappGroupUrl = whatsappGroupUrl ?: it.whatsappGroupUrl
                                 ) else it
                             }
                         }
@@ -468,8 +477,17 @@ class ClubRepository(
                             val remoteVersion = detailRes.body["profileVersion"]
                                 ?.jsonPrimitive?.content?.toIntOrNull()
                             if (remoteVersion != null) {
+                                val detail = detailRes.body ?: kotlinx.serialization.json.buildJsonObject {}
+                                val fb = detail["facebookUrl"].asString()
+                                val ig = detail["instagramUrl"].asString()
+                                val wa = detail["whatsappGroupUrl"].asString()
                                 _groups.value = _groups.value.map {
-                                    if (it.id == gId) it.copy(profileVersion = remoteVersion) else it
+                                    if (it.id == gId) it.copy(
+                                        profileVersion = remoteVersion,
+                                        facebookUrl = fb ?: it.facebookUrl,
+                                        instagramUrl = ig ?: it.instagramUrl,
+                                        whatsappGroupUrl = wa ?: it.whatsappGroupUrl
+                                    ) else it
                                 }
                                 // Lectura inmediata en el próximo arranque, sin esperar a la red.
                                 profileStore?.save(gId, remoteVersion, gObj.toString())
@@ -1309,7 +1327,10 @@ class ClubRepository(
         motto: String,
         city: String? = null,
         foundationDate: String? = null,
-        logoCustomUri: String? = null
+        logoCustomUri: String? = null,
+        facebookUrl: String? = null,
+        instagramUrl: String? = null,
+        whatsappGroupUrl: String? = null
     ): Result<ClubGroupModel> {
         val group = _groups.value.find { it.id == groupId }
             ?: return Result.failure(IllegalArgumentException("GROUP_NOT_FOUND"))
@@ -1324,7 +1345,10 @@ class ClubRepository(
             motto = motto,
             city = city ?: group.city,
             foundationDate = foundationDate?.trim()?.ifBlank { null } ?: group.foundationDate,
-            logoCustomUri = logoCustomUri ?: group.logoCustomUri
+            logoCustomUri = logoCustomUri ?: group.logoCustomUri,
+            facebookUrl = facebookUrl?.trim()?.ifBlank { null } ?: group.facebookUrl,
+            instagramUrl = instagramUrl?.trim()?.ifBlank { null } ?: group.instagramUrl,
+            whatsappGroupUrl = whatsappGroupUrl?.trim()?.ifBlank { null } ?: group.whatsappGroupUrl
         )
         _groups.value = _groups.value.map { if (it.id == groupId) updated else it }
         return Result.success(updated)
@@ -1347,6 +1371,9 @@ class ClubRepository(
         val foundationDate = gObj["foundationDate"].asString()
         val logoUrl = gObj["logoUrl"].asString()
         val tierCode = gObj["tier"].asString()
+        val facebookUrl = gObj["facebookUrl"].asString()
+        val instagramUrl = gObj["instagramUrl"].asString()
+        val whatsappGroupUrl = gObj["whatsappGroupUrl"].asString()
         val remoteVersion = gObj["profileVersion"]?.jsonPrimitive?.content?.toIntOrNull()
 
         _groups.value = _groups.value.map {
@@ -1361,7 +1388,10 @@ class ClubRepository(
                 city = city ?: it.city,
                 foundationDate = foundationDate?.ifBlank { it.foundationDate } ?: it.foundationDate,
                 logoCustomUri = logoUrl ?: it.logoCustomUri,
-                profileVersion = remoteVersion ?: it.profileVersion
+                profileVersion = remoteVersion ?: it.profileVersion,
+                facebookUrl = facebookUrl ?: it.facebookUrl,
+                instagramUrl = instagramUrl ?: it.instagramUrl,
+                whatsappGroupUrl = whatsappGroupUrl ?: it.whatsappGroupUrl
             )
         }
         return true

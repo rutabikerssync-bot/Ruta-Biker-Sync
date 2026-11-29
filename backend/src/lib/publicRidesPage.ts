@@ -1,0 +1,194 @@
+import { escapeHtml, jsonForScript } from './publicRides.js';
+
+const SITE_URL = 'https://ruta-biker-sync.onrender.com';
+
+interface PageOptions {
+  title: string;
+  description: string;
+  canonical: string;
+  body: string;
+  scripts?: string;
+}
+
+function page({ title, description, canonical, body, scripts = '' }: PageOptions): string {
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeHtml(title)}</title>
+  <meta name="description" content="${escapeHtml(description)}">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="${escapeHtml(canonical)}">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="${escapeHtml(title)}">
+  <meta property="og:description" content="${escapeHtml(description)}">
+  <meta property="og:url" content="${escapeHtml(canonical)}">
+  <meta property="og:image" content="${SITE_URL}/images/logo-patch.webp">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/landing.css?v=20261128_1">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="/css/rodadas.css?v=20261128_1">
+</head>
+<body class="rodadas-page">
+  <header class="site-header">
+    <div class="container nav-container">
+      <a href="/" class="brand-link">
+        <img src="/images/logo-patch.webp" alt="Ruta Biker Sync" class="brand-logo-img">
+        <div class="brand-text">
+          <h1>RUTA BIKER <span>SYNC</span></h1>
+          <div class="brand-badge">● RODADAS ABIERTAS</div>
+        </div>
+      </a>
+      <nav><ul class="nav-links">
+        <li><a href="/rodadas">Cartelera</a></li>
+        <li><a href="/">Volver al inicio</a></li>
+      </ul></nav>
+    </div>
+  </header>
+  <main class="container rodadas-main">${body}</main>
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <div>&copy; 2026 Ruta Biker Sync. Rodadas públicas sin GPS en vivo, teléfonos ni correos.</div>
+        <div>© OpenStreetMap contributors · Mapa por MapLibre GL JS</div>
+      </div>
+      <div class="footer-bottom">
+        <a href="/privacy.html">Privacidad</a> · <a href="/terms.html">Términos</a> · <a href="/account-deletion.html">Eliminar cuenta</a>
+      </div>
+    </div>
+  </footer>
+  ${scripts}
+</body>
+</html>`;
+}
+
+function formatDate(value: unknown): string {
+  if (!value) return 'Fecha por confirmar';
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return 'Fecha por confirmar';
+  return new Intl.DateTimeFormat('es', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  }).format(date);
+}
+
+function cardHtml(ride: Record<string, any>): string {
+  const url = `/rodadas/${encodeURIComponent(String(ride.slug))}`;
+  return `<a class="ride-card" href="${escapeHtml(url)}">
+    <span class="ride-card__club">${escapeHtml(ride.clubName)}</span>
+    <h3>${escapeHtml(ride.title)}</h3>
+    <p class="ride-card__date">${escapeHtml(formatDate(ride.startsAt))}</p>
+    <p>${escapeHtml(ride.meetingPointName ?? 'Punto de encuentro por definir')} → ${escapeHtml(ride.destinationName ?? 'Destino por definir')}</p>
+    ${ride.estimatedDistanceKm != null ? `<span class="ride-chip">${escapeHtml(ride.estimatedDistanceKm)} km</span>` : ''}
+  </a>`;
+}
+
+export function renderRidesBoardHtml(rides: Array<Record<string, any>>): string {
+  const cards = rides.length
+    ? `<div class="ride-grid">${rides.map(cardHtml).join('')}</div>`
+    : `<p class="ride-empty">Todavía no hay rodadas publicadas en la cartelera. Las rodadas se crean desde la app Android y el capitán decide compartirlas aquí.</p>`;
+  return page({
+    title: 'Rodadas Abiertas — Ruta Biker Sync',
+    description: 'Cartelera pública de rodadas de motoclubes: recorrido, paradas, redes del club y punto de encuentro.',
+    canonical: `${SITE_URL}/rodadas`,
+    body: `<section class="ride-hero">
+      <span class="ride-eyebrow">CARTELERA PÚBLICA</span>
+      <h2>Rodadas Abiertas</h2>
+      <p>Elige una rodada, revisa el recorrido y solicita tu lugar. No mostramos posiciones GPS en vivo, teléfonos ni correos.</p>
+    </section>
+    <section>${cards}</section>`
+  });
+}
+
+function socialLinks(club: Record<string, any>): string {
+  const links: Array<[string, string, string]> = [
+    ['Facebook', club.facebookUrl, 'f'],
+    ['Instagram', club.instagramUrl, 'ig'],
+    ['WhatsApp', club.whatsappGroupUrl, 'wa']
+  ].filter(([, url]) => Boolean(url)) as Array<[string, string, string]>;
+  if (links.length === 0) return '<p class="ride-muted">El club aún no ha publicado sus redes.</p>';
+  return `<ul class="ride-socials">${links.map(([label, url, code]) =>
+    `<li><a href="${escapeHtml(url)}" rel="noopener noreferrer" target="_blank"><span class="ride-social-icon">${code}</span>${escapeHtml(label)}</a></li>`
+  ).join('')}</ul>`;
+}
+
+export function renderRideDetailHtml(ride: Record<string, any>): string {
+  const canonical = `${SITE_URL}/rodadas/${encodeURIComponent(String(ride.slug))}`;
+  const club = ride.club ?? {};
+  const captain = ride.captain ?? {};
+  const chips = [
+    ride.estimatedDistanceKm != null ? `${ride.estimatedDistanceKm} km` : null,
+    ride.estimatedDurationMin != null ? `${ride.estimatedDurationMin} min` : null,
+    ride.difficulty ? String(ride.difficulty) : null
+  ].filter(Boolean);
+  const participants = Array.isArray(ride.confirmedParticipants) ? ride.confirmedParticipants : [];
+  const body = `<article class="ride-detail">
+    <a class="ride-back" href="/rodadas">← Volver a la cartelera</a>
+    <section class="ride-hero ride-hero--detail">
+      <span class="ride-eyebrow">${escapeHtml(club.name)}</span>
+      <h2>${escapeHtml(ride.title)}</h2>
+      <p class="ride-date">${escapeHtml(formatDate(ride.startsAt))}</p>
+      <div class="ride-chips">${chips.map((chip) => `<span class="ride-chip">${escapeHtml(chip)}</span>`).join('')}</div>
+      <p class="ride-muted">Capitán: <strong>${escapeHtml(captain.alias)}</strong></p>
+      ${ride.description ? `<p class="ride-description">${escapeHtml(ride.description)}</p>` : ''}
+    </section>
+
+    <section class="ride-map-section">
+      <h3>Recorrido y paradas</h3>
+      <div id="rideMap" class="ride-map" role="img" aria-label="Mapa del recorrido de la rodada"></div>
+      <p class="ride-muted">Mapa con fines informativos. Nunca muestra posiciones GPS en vivo.</p>
+    </section>
+
+    <div class="ride-columns">
+      <section class="ride-panel">
+        <h3>Salida y destino</h3>
+        <p><span class="ride-dot ride-dot--green"></span>${escapeHtml(ride.meetingPointName ?? 'Punto de encuentro por definir')}</p>
+        <p><span class="ride-dot ride-dot--orange"></span>${escapeHtml(ride.destinationName ?? 'Destino por definir')}</p>
+        ${ride.stops?.length ? `<h4>Paradas</h4><ol class="ride-stops">${ride.stops.map((stop: any) =>
+          `<li>${escapeHtml(stop?.name || stop?.title || 'Parada')}</li>`
+        ).join('')}</ol>` : ''}
+        ${ride.maxParticipants != null ? `<p class="ride-muted">Cupo máximo: ${escapeHtml(ride.maxParticipants)}</p>` : ''}
+        ${ride.requirements ? `<h4>Requisitos</h4><p>${escapeHtml(ride.requirements)}</p>` : ''}
+      </section>
+      <section class="ride-panel">
+        <h3>Redes del club</h3>
+        ${socialLinks(club)}
+        <h4>Participantes confirmados</h4>
+        ${participants.length
+          ? `<ul class="ride-participants">${participants.map((p: any) => `<li>${escapeHtml(p?.alias ?? 'Biker')}</li>`).join('')}</ul>`
+          : '<p class="ride-muted">Aún no hay participantes confirmados.</p>'}
+      </section>
+    </div>
+
+    <section class="ride-join">
+      <h3>¿Quieres unirte a esta rodada?</h3>
+      <p class="ride-muted">Tu solicitud queda pendiente hasta que el capitán la revise. No publicamos tu correo ni tu teléfono.</p>
+      <form id="joinForm" method="post" action="${escapeHtml(ride.joinPath)}">
+        <label>Nombre del piloto
+          <input name="riderName" required minlength="3" maxlength="120" autocomplete="name">
+        </label>
+        <label>Moto (opcional)
+          <input name="bikeModel" maxlength="120" placeholder="Ej. Yamaha MT-09">
+        </label>
+        <label>Canal de contacto para el capitán
+          <input name="contactChannel" required minlength="3" maxlength="500" placeholder="Enlace o usuario de redes sociales">
+        </label>
+        <button type="submit" class="btn btn-primary">Quiero unirme a esta rodada</button>
+        <p id="joinStatus" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  </article>`;
+
+  return page({
+    title: `${ride.title} · ${club.name} — Ruta Biker Sync`,
+    description: `Rodada abierta de ${club.name}: ${ride.meetingPointName ?? 'punto de encuentro'} → ${ride.destinationName ?? 'destino'}. Recorrido, paradas y redes del club.`,
+    canonical,
+    body,
+    scripts: `<script type="application/json" id="rideData">${jsonForScript(ride)}</script>
+<script type="module" src="/js/rodada.js?v=20261128_1"></script>`
+  });
+}

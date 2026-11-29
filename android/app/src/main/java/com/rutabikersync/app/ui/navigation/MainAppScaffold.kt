@@ -790,13 +790,17 @@ private fun RidesReleaseHomeScreen(
             onDismiss = { showScheduleMapPlanner = false },
             onRideSaved = { showScheduleMapPlanner = false },
             onPublishClubRoute = if (canPublishClubRoute) {
-                { title, startsAt, description, waypoints ->
+                { title, startsAt, description, waypoints, isPublic, meetingPointName, destinationName, estimatedDistanceKm ->
                     phase1ViewModel.publishClubRoute(
                         groupId = primaryGroup.id,
                         title = title,
                         startsAt = startsAt,
                         description = description,
-                        waypoints = waypoints.map { it.latitude to it.longitude }
+                        waypoints = waypoints.map { it.latitude to it.longitude },
+                        isPublic = isPublic,
+                        meetingPointName = meetingPointName,
+                        destinationName = destinationName,
+                        estimatedDistanceKm = estimatedDistanceKm
                     )
                 }
             } else {

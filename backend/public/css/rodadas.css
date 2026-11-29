@@ -1,0 +1,279 @@
+/* Rodadas Abiertas — cartelera pública y detalle con mapa MapLibre/OSM. */
+
+.rodadas-page {
+  background: var(--bg-core);
+  color: var(--text-main);
+  font-family: var(--font-body);
+}
+
+.rodadas-main {
+  padding: 120px 20px 70px;
+  min-height: 70vh;
+}
+
+.ride-hero {
+  margin-bottom: 38px;
+  max-width: 860px;
+}
+
+.ride-hero h2 {
+  font-family: var(--font-heading);
+  font-size: clamp(2rem, 5vw, 3.4rem);
+  line-height: 1.1;
+  margin: 10px 0 14px;
+}
+
+.ride-hero p {
+  color: var(--text-muted);
+  line-height: 1.7;
+}
+
+.ride-eyebrow {
+  color: var(--copper-light);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.ride-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 18px;
+}
+
+.ride-card,
+.ride-panel,
+.ride-join,
+.ride-map-section {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.ride-card {
+  color: inherit;
+  display: block;
+  padding: 22px;
+  text-decoration: none;
+  transition: border-color 0.2s, transform 0.2s;
+}
+
+.ride-card:hover {
+  border-color: var(--border-accent);
+  transform: translateY(-3px);
+}
+
+.ride-card__club {
+  color: var(--gold-founder);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.ride-card h3 {
+  font-family: var(--font-heading);
+  font-size: 1.3rem;
+  margin: 8px 0;
+}
+
+.ride-card p {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.ride-card__date {
+  color: var(--text-main) !important;
+  font-weight: 600;
+}
+
+.ride-chip {
+  background: rgba(200, 109, 59, 0.16);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-full);
+  color: var(--copper-light);
+  display: inline-block;
+  font-size: 0.78rem;
+  margin: 8px 6px 0 0;
+  padding: 4px 12px;
+}
+
+.ride-empty {
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  padding: 30px;
+}
+
+.ride-back {
+  color: var(--copper-light);
+  display: inline-block;
+  font-size: 0.9rem;
+  margin-bottom: 20px;
+  text-decoration: none;
+}
+
+.ride-date {
+  color: var(--gold-founder) !important;
+  font-weight: 600;
+}
+
+.ride-description {
+  line-height: 1.7;
+  margin-top: 16px;
+  white-space: pre-wrap;
+}
+
+.ride-chips {
+  margin: 12px 0;
+}
+
+.ride-map-section,
+.ride-panel,
+.ride-join {
+  margin-bottom: 22px;
+  padding: 22px;
+}
+
+.ride-map-section h3,
+.ride-panel h3,
+.ride-join h3 {
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
+  margin-bottom: 14px;
+}
+
+.ride-panel h4 {
+  color: var(--gold-founder);
+  font-size: 0.9rem;
+  margin: 18px 0 8px;
+}
+
+.ride-map {
+  background: #0b0e14;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  height: min(60vh, 480px);
+  width: 100%;
+}
+
+.ride-dot {
+  border-radius: 50%;
+  display: inline-block;
+  height: 10px;
+  margin-right: 10px;
+  width: 10px;
+}
+
+.ride-dot--green { background: #10b981; }
+.ride-dot--orange { background: #e08350; }
+
+.ride-stops,
+.ride-participants,
+.ride-socials {
+  color: var(--text-muted);
+  line-height: 1.9;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.ride-socials {
+  list-style: none;
+  padding: 0;
+}
+
+.ride-socials a {
+  color: var(--text-main);
+  text-decoration: none;
+}
+
+.ride-social-icon {
+  background: rgba(229, 184, 105, 0.16);
+  border-radius: 50%;
+  color: var(--gold-founder);
+  display: inline-grid;
+  font-size: 0.7rem;
+  height: 26px;
+  margin-right: 10px;
+  place-items: center;
+  width: 26px;
+}
+
+.ride-columns {
+  display: grid;
+  gap: 22px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.ride-muted {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.ride-join form {
+  display: grid;
+  gap: 14px;
+  max-width: 520px;
+}
+
+.ride-join label {
+  color: var(--text-muted);
+  display: grid;
+  font-size: 0.85rem;
+  gap: 6px;
+}
+
+.ride-join input {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-main);
+  font: inherit;
+  padding: 11px 12px;
+}
+
+.ride-join input:focus {
+  border-color: var(--copper-heritage);
+  outline: none;
+}
+
+.ride-join button {
+  cursor: pointer;
+  justify-self: start;
+  padding: 12px 22px;
+}
+
+.ride-join button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+#joinStatus {
+  font-size: 0.9rem;
+  min-height: 1.3em;
+}
+
+#joinStatus[data-state='ok'] { color: var(--emerald-mesh); }
+#joinStatus[data-state='error'] { color: #f87171; }
+
+.ride-map-marker {
+  align-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  border-radius: 50%;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  color: #07090e;
+  display: flex;
+  font-size: 11px;
+  font-weight: 700;
+  height: 26px;
+  justify-content: center;
+  width: 26px;
+}
+
+@media (max-width: 700px) {
+  .rodadas-main { padding-top: 96px; }
+  .ride-map { height: 360px; }
+}

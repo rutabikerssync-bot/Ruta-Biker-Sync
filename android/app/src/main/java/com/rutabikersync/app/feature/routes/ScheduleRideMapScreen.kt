@@ -142,7 +142,16 @@ data class SearchPlaceResult(
 fun ScheduleRideMapScreen(
     onDismiss: () -> Unit,
     onRideSaved: () -> Unit,
-    onPublishClubRoute: ((title: String, startsAt: String, description: String?, waypoints: List<LatLngPoint>) -> Unit)? = null
+    onPublishClubRoute: ((
+        title: String,
+        startsAt: String,
+        description: String?,
+        waypoints: List<LatLngPoint>,
+        isPublic: Boolean,
+        meetingPointName: String?,
+        destinationName: String?,
+        estimatedDistanceKm: Double?
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -238,6 +247,8 @@ fun ScheduleRideMapScreen(
         mutableStateOf(if (destinationName.isNotBlank()) "Rodada Oficial: $originName ➔ $destinationName" else "Nueva Rodada")
     }
     var rideDescription by remember { mutableStateOf("") }
+    // Privacidad por defecto: el capitán decide explícitamente compartir en la web.
+    var rideIsPublic by remember { mutableStateOf(false) }
     var rideStartsAt by remember {
         mutableStateOf(LocalDateTime.now().plusDays(1).withSecond(0).withNano(0))
     }
@@ -253,7 +264,8 @@ fun ScheduleRideMapScreen(
             title = rideTitle,
             description = rideDescription,
             localDateTime = rideStartsAt,
-            zoneId = rideZoneId
+            zoneId = rideZoneId,
+            isPublic = rideIsPublic
         ).fold(
             onSuccess = {
                 rideMetadataError = null
@@ -1645,6 +1657,8 @@ fun ScheduleRideMapScreen(
                             onStartsAtChange = { rideStartsAt = it },
                             description = rideDescription,
                             onDescriptionChange = { rideDescription = it },
+                            isPublic = rideIsPublic,
+                            onIsPublicChange = { rideIsPublic = it },
                             errorMessage = rideMetadataError,
                             onClearError = { rideMetadataError = null }
                         )
@@ -1700,7 +1714,11 @@ fun ScheduleRideMapScreen(
                                     metadata.title,
                                     metadata.startsAt.toString(),
                                     metadata.description,
-                                    finalRoute.waypoints
+                                    finalRoute.waypoints,
+                                    metadata.isPublic,
+                                    originName.ifBlank { null },
+                                    destinationName.ifBlank { null },
+                                    finalRoute.distanceKm
                                 )
 
                                 // 5. Compartir con el club vía Intent nativo
