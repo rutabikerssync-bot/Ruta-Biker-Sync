@@ -31,7 +31,7 @@ function page({ title, description, canonical, body, scripts = '' }: PageOptions
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/landing.css?v=20261128_1">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="/css/rodadas.css?v=20261128_1">
+  <link rel="stylesheet" href="/css/rodadas.css?v=20261129_1">
 </head>
 <body class="rodadas-page">
   <header class="site-header">
@@ -55,10 +55,15 @@ function page({ title, description, canonical, body, scripts = '' }: PageOptions
     <div class="container">
       <div class="footer-bottom">
         <div>&copy; 2026 Ruta Biker Sync. Rodadas públicas sin GPS en vivo, teléfonos ni correos.</div>
-        <div>© OpenStreetMap contributors · Mapa por MapLibre GL JS</div>
-      </div>
-      <div class="footer-bottom">
-        <a href="/privacy.html">Privacidad</a> · <a href="/terms.html">Términos</a> · <a href="/account-deletion.html">Eliminar cuenta</a>
+        <div class="rodadas-footer-links">
+          <a href="/privacy.html">Privacidad</a>
+          <span>·</span>
+          <a href="/terms.html">Términos</a>
+          <span>·</span>
+          <a href="/account-deletion.html">Eliminar cuenta</a>
+          <span>·</span>
+          <span>© OpenStreetMap · MapLibre GL JS</span>
+        </div>
       </div>
     </div>
   </footer>

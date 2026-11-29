@@ -160,6 +160,23 @@
   width: 100%;
 }
 
+.rodadas-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.rodadas-page .site-footer a {
+  color: var(--text-dim);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.rodadas-page .site-footer a:hover {
+  color: var(--copper-heritage);
+}
+
 .ride-dot {
   border-radius: 50%;
   display: inline-block;
