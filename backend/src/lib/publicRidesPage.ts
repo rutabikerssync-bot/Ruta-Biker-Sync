@@ -266,6 +266,6 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
     canonical,
     body,
     scripts: `<script type="application/json" id="rideData">${jsonForScript(ride)}</script>
-<script type="module" src="/js/rodada.js?v=20261129_3"></script>`
+<script type="module" src="/js/rodada.js?v=20261129_4"></script>`
   });
 }

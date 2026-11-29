@@ -64,7 +64,7 @@ function initMap() {
 
   const map = new maplibregl.Map({
     container,
-    style: 'https://tiles.openfreemap.org/styles/dark',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
     center: coords[0],
     zoom: 12,
     attributionControl: true
