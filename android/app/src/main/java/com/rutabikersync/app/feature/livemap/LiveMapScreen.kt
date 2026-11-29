@@ -860,7 +860,12 @@ fun LiveMapScreen(
         }
     }
 
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    // P2 perfil de rodada: al iniciar/detener la sesión se re-suscriben las actualizaciones
+    // de ubicación para no mantener el escaneo Wi-Fi del proveedor de red compitiendo con BLE.
+    val rideActiveForLocation = rideServiceState.lifecycleState == RideLifecycleState.RUNNING ||
+        rideServiceState.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+
+    androidx.compose.runtime.DisposableEffect(rideActiveForLocation) {
         val fineGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarseGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val locManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -933,7 +938,16 @@ fun LiveMapScreen(
                 override fun onProviderDisabled(provider: String) {}
             }
 
-            listOf("fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { providerName ->
+            val subscriptionProviders =
+                com.rutabikersync.app.core.power.RideLocationProviderPolicy.subscriptionProviders(
+                    rideActive = rideActiveForLocation,
+                    candidates = listOf(
+                        "fused",
+                        LocationManager.GPS_PROVIDER,
+                        LocationManager.NETWORK_PROVIDER
+                    )
+                )
+            subscriptionProviders.forEach { providerName ->
                 runCatching {
                     locManager?.requestLocationUpdates(providerName, 1000L, 1f, listener)
                 }
