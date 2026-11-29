@@ -4,7 +4,7 @@ Certificación posterior a las optimizaciones P1–P5 (`statement_timeout`/`quer
 
 ## 1. Conclusión
 
-**La app certifica P95=281.98ms, error rate=0.00% bajo 100 usuarios** durante el Load Test de 10 minutos contra `https://ruta-biker-sync.onrender.com`.
+**La app certifica P95=281.98ms, error rate=0.00% bajo 100 VUs (usuarios virtuales)** durante el Load Test de 10 minutos contra `https://ruta-biker-sync.onrender.com`.
 
 El escenario de estrés escalonado 100 → 200 → 300 VUs **no** certifica: `p(95)=989.09ms` supera el SLO de 500 ms y k6 termina con `exit=99`, aunque `http_req_failed=0.00%` y `p(99)=1.19s` sí cumplen. Al aislar niveles, el último nivel que cumple todos los umbrales es **150 VUs** (`p95=422.19ms`) y el primero que falla es **200 VUs** (`p95=690.73ms`). Por tanto, el techo real medido de cumplimiento SLO en la configuración actual de Render está entre 150 y 200 VUs; no se extrapola por encima de ese rango.
 
@@ -266,7 +266,18 @@ K6_EXIT=99
 
 `timeouts_sos` cuenta respuestas del endpoint SOS con duración mayor a 1.5 s; no son fallos HTTP (`http_req_failed` sigue en 0.00 %). En el stress escalonado aparecieron 61 muestras, correlacionadas con la degradación de p95 al llegar a 200–300 VUs.
 
-### 5.2 Antes vs después (A/B local secuencial)
+### 5.2 Tabla de entregable
+
+| Métrica | Load Test (100 VUs / 10 min) | Stress Test (100 → 200 → 300 VUs) | SLO | PASS/FAIL |
+|---|---:|---:|---|---|
+| `http_req_duration` p95 | 281.98 ms | 989.09 ms | < 500 ms | PASS / FAIL |
+| `http_req_duration` p99 | 414.27 ms | 1.19 s | < 1500 ms | PASS / PASS |
+| `http_req_failed` | 0.00 % (0/137 174) | 0.00 % (0/144 982) | < 1 % | PASS / PASS |
+| Checks | 140 216/140 216 | 147 972/147 972 | 100 % | PASS / PASS |
+| Exit code | 0 | 99 | 0 | PASS / FAIL |
+| `timeouts_sos` (>1.5 s) | 0 | 61 | referencia | n/a / observación |
+
+### 5.3 Antes vs después (A/B local secuencial)
 
 Misma base `rbs_test`, mismos datos semilla, 50 VUs durante 2 minutos, ejecutado en serie para no solapar carga. Script: `stress-tests/ab_k6.js`.
 
@@ -282,7 +293,7 @@ Misma base `rbs_test`, mismos datos semilla, 50 VUs durante 2 minutos, ejecutado
 
 La diferencia de p95 es `+0.05 ms` (~1.9 %) y la de p99 `+0.11 ms`; está dentro de la variabilidad local y la rama "después" ejecuta un check adicional de keyset P4. **No hay regresión material**, pero tampoco se reclama mejora de latencia a 50 VUs: el beneficio de P1–P5 se observa al sostener concurrencia alta en Render, donde el load de 100 VUs/10 min cumple con margen (`p95=281.98 ms`).
 
-### 5.3 Monitorización
+### 5.4 Monitorización
 
 | Evidencia | Resultado |
 |---|---|
@@ -298,7 +309,8 @@ Las conexiones observadas localmente se mantuvieron muy por debajo de `max=50` d
 ## 6. Techo real y criterio de certificación
 
 - **Certificado**: 100 VUs sostenidos 10 minutos en Render (load) y 150 VUs durante 3 minutos en estrés aislado.
-- **Primer fallo medido**: 200 VUs en estrés aislado, por `p95=690.73ms > 500ms`, `exit=99`, sin errores HTTP ni 5xx.
+- **La app soporta 150 VUs antes de fallar**; el primer incumplimiento medido aparece a 200 VUs (`p95=690.73ms > 500ms`, `exit=99`, sin errores HTTP ni 5xx).
+- El fallo es una **degradación controlada de latencia**, no una caída ni un `503`: `http_req_failed=0.00 %`, 0 respuestas 5xx, todos los checks en verde y `/health` sigue respondiendo `200` durante la prueba.
 - **Nivel 300 VUs**: incluido en el escenario escalonado; `p95=989.09ms`, `exit=99`, 61 respuestas SOS por encima de 1.5 s. No se ejecutó un nivel 300 aislado porque el fallo ya estaba localizado en 200 VUs.
 - **Conclusión operativa**: cumplir los SLOs requiere mantenerse por debajo de 200 VUs en la configuración actual de Render. Para elevar el techo haría falta una nueva medición después de ajustar capacidad/pool; no se afirma un número superior sin evidencia.
 
