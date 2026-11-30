@@ -9,6 +9,8 @@ captures/
 .cxx/
 *.apk
 *.aab
+# El APK de sideload se sube a Render directamente, no va al repo (supera 100 MB de GitHub)
+backend/public/downloads/*.apk
 *.keystore
 *.jks
 keystore.properties

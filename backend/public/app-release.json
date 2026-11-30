@@ -1,7 +1,7 @@
 {
-  "versionCode": 1,
-  "versionName": "0.1.0",
+  "versionCode": 2,
+  "versionName": "0.2.0",
   "apkFile": "ruta-biker-sync.apk",
-  "releaseNotes": "",
+  "releaseNotes": "Flujo de actualización in-app con validación SHA-256, banner de mantenimiento, perfil y rodadas desde caché, RSVP sin duplicados, polling roster adaptativo, dashboard /ops con separación de errores esperados/inesperados, favicon completo.",
   "mandatory": false
 }
