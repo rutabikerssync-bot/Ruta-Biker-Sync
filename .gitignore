@@ -9,8 +9,10 @@ captures/
 .cxx/
 *.apk
 *.aab
-# El APK de sideload se sube a Render directamente, no va al repo (supera 100 MB de GitHub)
-backend/public/downloads/*.apk
+# El APK de sideload SI va al repo: Render free no admite Persistent Disk y
+# sirve el archivo desde el propio checkout. Se comprimen las .so del release
+# (~62 MiB) para no superar el limite de 100 MB de GitHub.
+!backend/public/downloads/ruta-biker-sync.apk
 *.keystore
 *.jks
 keystore.properties

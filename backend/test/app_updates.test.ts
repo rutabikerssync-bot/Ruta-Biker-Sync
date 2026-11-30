@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
@@ -8,6 +10,7 @@ import {
   AppConfigSchema,
   AppReleaseSchema,
   readAppConfig,
+  readAppRelease,
   readAppUpdate
 } from '../src/lib/appUpdates.js';
 import { NOTIFICATION_FCM_TYPE, NOTIFICATION_TYPES } from '../src/lib/notificationTypes.js';
@@ -56,8 +59,18 @@ describe('Configuración remota y avisos de nueva versión', () => {
     expect(config.values.maintenanceBanner.enabled).toBe(false);
 
     const update = await readAppUpdate();
-    expect(update.available).toBe(false);
-    expect(update.sha256).toBe('');
+    // El contrato es seguro tanto con APK publicado como sin él: `available`
+    // debe reflejar exclusivamente la existencia real del archivo.
+    const release = await readAppRelease();
+    const apkPath = path.join(publicDir, 'downloads', release.apkFile);
+    if (existsSync(apkPath)) {
+      const realSha = createHash('sha256').update(readFileSync(apkPath)).digest('hex');
+      expect(update.available).toBe(true);
+      expect(update.sha256).toBe(realSha);
+    } else {
+      expect(update.available).toBe(false);
+      expect(update.sha256).toBe('');
+    }
     expect(update.apkUrl).toMatch(/^\/downloads\/[^/]+\.apk$/);
     expect(typeof update.mandatory).toBe('boolean');
   });

@@ -192,6 +192,16 @@ android {
         "RBS_PILOT_RIDE_ID debe ser un UUID válido o estar vacío"
     }
 
+    // Render free no admite Persistent Disk: el APK de sideload se publica en el
+    // repo y debe caber en el limite de 100 MB de GitHub. Comprimir las .so
+    // (extractNativeLibs=true) ahorra ~40 MB conservando TODOS los ABIs,
+    // incluidos x86/x86_64, sin cambios en backend ni en la app.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField("boolean", "DEV_PANEL_ENABLED", "true")

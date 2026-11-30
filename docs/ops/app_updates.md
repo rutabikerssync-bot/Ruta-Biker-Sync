@@ -14,6 +14,12 @@ Todos responden `Cache-Control: no-store` para que un cambio se propague en el s
 
 `sha256` se calcula en el backend leyendo el APK real; no se escribe a mano. Si no hay APK, `available: false` y `sha256: ""`: el cliente no descarga ni muestra diálogo.
 
+## Dónde vive el APK
+
+Render está en **plan gratuito**: no admite Persistent Disk ni Shell/SSH, y el filesystem se pierde en cada redeploy. Por eso el APK se **versiona en el repo** y Render lo sirve desde el checkout (`public/` → `dist/public/` en `npm run build`).
+
+El límite de GitHub es 100 MB por archivo. El release de Android configura `packaging.jniLibs.useLegacyPackaging = true`, que comprime las `.so` (~40 MB de ahorro) sin quitar ningún ABI (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`). El APK publicado queda en ~62 MiB. Si se desactiva esa opción, el APK supera el límite y el push falla.
+
 ## Publicar un cambio de configuración
 
 1. Editar `backend/public/app-config.json` e incrementar `configVersion`.
@@ -31,10 +37,10 @@ El banner de mantenimiento es informativo y no bloquea el uso de la app.
 
 ## Publicar una nueva versión (APK)
 
-1. Compilar el release firmado con el **mismo certificado** que la app instalada.
-2. Copiarlo a `backend/public/downloads/ruta-biker-sync.apk`.
+1. Compilar el release firmado con el **mismo certificado** que la app instalada, con `RBS_PROD_URL=https://ruta-biker-sync.onrender.com` y sin quitar `useLegacyPackaging` (si no, el APK no cabe en GitHub).
+2. Copiarlo a `backend/public/downloads/ruta-biker-sync.apk` (ruta permitida explícitamente en `.gitignore`; el resto de APK siguen ignorados).
 3. Actualizar `backend/public/app-release.json`: `versionCode` debe ser mayor que el de la versión instalada; completar `versionName` y `releaseNotes`; `mandatory` sólo si la versión anterior deja de ser segura.
-4. Hacer redeploy. El backend calcula el SHA-256 del archivo.
+4. Commitear los tres archivos y hacer push. Render redespliega automáticamente; el backend calcula el SHA-256 del archivo en cada arranque.
 5. Verificar `GET /v1/app/update` y avisar:
 
 ```bash
