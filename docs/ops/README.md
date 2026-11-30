@@ -52,6 +52,7 @@ Todos requieren `x-admin-key: <ADMIN_API_KEY>` (o `Authorization: Bearer <ADMIN_
 | `POST` | `/v1/ops/ugc/block` | `{ "userId": "<uuid>", "reason": "...", "reportId": "<uuid opcional>" }`. |
 | `POST` | `/v1/ops/ugc/unblock` | `{ "userId": "<uuid>", "notes": "..." }`. |
 | `GET` | `/v1/ops/rides/public?limit=50` | Rodadas de `public_ride_listings` con `requiresReview` y `matchedFields`. |
+| `POST` | `/v1/ops/app/notify` | `{ "type": "config_updated" \| "app_update", "title": "...", "message": "..." }`. Aviso FCM global a tokens con consentimiento. Detalles en `docs/ops/app_updates.md`. |
 
 Ejemplo:
 

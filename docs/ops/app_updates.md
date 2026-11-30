@@ -1,0 +1,58 @@
+# Configuración remota y actualizaciones de la app Android
+
+La app instalada por APK (sideload) puede refrescar **configuración** y recibir un **aviso de nueva versión** sin volver a compilar. El código nativo nunca se actualiza “silenciosamente”: el usuario ve el diálogo y confirma la instalación.
+
+## Contrato público
+
+| Endpoint | Autenticación | Respuesta |
+|---|---|---|
+| `GET /v1/app/config` | Ninguna | `{ configVersion, values: { maintenanceBanner: { enabled, title, message } } }` |
+| `GET /v1/app/update` | Ninguna | `{ available, versionCode, versionName, apkUrl, sha256, releaseNotes, mandatory }` |
+| `GET /v1/app/version` | Ninguna | Contrato histórico intacto (`minVersion`, `latestVersionCode`, `forceUpdate`, `updateUrl`, `releaseNotes`) **más** `configVersion` y `update`. |
+
+Todos responden `Cache-Control: no-store` para que un cambio se propague en el siguiente refresco.
+
+`sha256` se calcula en el backend leyendo el APK real; no se escribe a mano. Si no hay APK, `available: false` y `sha256: ""`: el cliente no descarga ni muestra diálogo.
+
+## Publicar un cambio de configuración
+
+1. Editar `backend/public/app-config.json` e incrementar `configVersion`.
+2. Hacer redeploy (Render sirve `public/` desde el build).
+3. Avisar a los dispositivos:
+
+```bash
+curl.exe -X POST -H "x-admin-key: $env:ADMIN_API_KEY" `
+  -H "Content-Type: application/json" `
+  -d '{"type":"config_updated","title":"Aviso","message":"Mantenimiento programado"}' `
+  https://ruta-biker-sync.onrender.com/v1/ops/app/notify
+```
+
+El banner de mantenimiento es informativo y no bloquea el uso de la app.
+
+## Publicar una nueva versión (APK)
+
+1. Compilar el release firmado con el **mismo certificado** que la app instalada.
+2. Copiarlo a `backend/public/downloads/ruta-biker-sync.apk`.
+3. Actualizar `backend/public/app-release.json`: `versionCode` debe ser mayor que el de la versión instalada; completar `versionName` y `releaseNotes`; `mandatory` sólo si la versión anterior deja de ser segura.
+4. Hacer redeploy. El backend calcula el SHA-256 del archivo.
+5. Verificar `GET /v1/app/update` y avisar:
+
+```bash
+curl.exe -X POST -H "x-admin-key: $env:ADMIN_API_KEY" `
+  -H "Content-Type: application/json" `
+  -d '{"type":"app_update","title":"Nueva versión","message":"Ya disponible"}' `
+  https://ruta-biker-sync.onrender.com/v1/ops/app/notify
+```
+
+La app valida SHA-256 **y** que el certificado del APK coincida con el de la app instalada antes de abrir el instalador. En sideload, Android seguirá pidiendo autorizar “instalar apps desconocidas” la primera vez; eso no se puede eliminar.
+
+## Avisos push
+
+- `POST /v1/ops/app/notify` reutiliza `FcmService` y envía a todos los tokens con consentimiento de notificaciones (`consents.kind = 'notifications'`).
+- Tipos FCM: `config_updated` y `app_update`, ambos en el canal `direct_message_channel`.
+- Un usuario **no** puede enviar estos tipos desde `/v1/notifications/send`: responden `403 ADMIN_ONLY_NOTIFICATION_TYPE`.
+- Si `GOOGLE_APPLICATION_CREDENTIALS` no está configurado en Render, `FcmService` queda en modo stub: el endpoint responde éxito simulado (`live: false`) y el aviso push no llega. El polling al abrir la app sigue funcionando.
+
+## Exclusión de índices
+
+`robots.txt` excluye `/app-config.json`, `/app-release.json` y `/downloads/`. Los APK no deben indexarse.
