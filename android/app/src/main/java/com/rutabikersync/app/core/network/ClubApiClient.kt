@@ -1,6 +1,11 @@
 package com.rutabikersync.app.core.network
 
 import com.rutabikersync.app.BuildConfig
+import com.rutabikersync.app.feature.update.AppConfigResponse
+import com.rutabikersync.app.feature.update.AppUpdateJson
+import com.rutabikersync.app.feature.update.AppUpdateResponse
+import com.rutabikersync.app.feature.update.AppUpdateUrls
+import com.rutabikersync.app.feature.update.AppVersionInfo
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -292,6 +297,49 @@ class ClubApiClient(
     suspend fun checkAppVersion(): Result<ApiResponse> = withContext(Dispatchers.IO) {
         executeRequest("GET", "/v1/app/version", null)
     }
+
+    /**
+     * Configuración remota tipada. Un 404/5xx (backend sin configuración publicada)
+     * se interpreta como configuración vacía: nunca lanza ni bloquea el arranque.
+     */
+    suspend fun fetchAppConfig(): Result<AppConfigResponse> = withContext(Dispatchers.IO) {
+        val response = executeRequest("GET", "/v1/app/config", null).getOrNull()
+        val body = response?.body
+        if (response?.isSuccess == true && body != null) {
+            Result.success(AppUpdateJson.decodeConfig(body))
+        } else {
+            Result.success(AppConfigResponse())
+        }
+    }
+
+    /** Estado de actualización tipado. Sin release publicada devuelve `available=false` y `sha256=""`. */
+    suspend fun fetchAppUpdate(): Result<AppUpdateResponse> = withContext(Dispatchers.IO) {
+        val response = executeRequest("GET", "/v1/app/update", null).getOrNull()
+        val body = response?.body
+        if (response?.isSuccess == true && body != null) {
+            Result.success(AppUpdateJson.decodeUpdate(body))
+        } else {
+            Result.success(AppUpdateResponse())
+        }
+    }
+
+    /** Una sola lectura de `/v1/app/version` con los campos históricos y los nuevos. */
+    suspend fun fetchAppVersionInfo(): Result<AppVersionInfo> = withContext(Dispatchers.IO) {
+        // Reutiliza checkAppVersion(): no duplica la lectura del mismo endpoint.
+        val response = checkAppVersion().getOrNull()
+        val body = response?.body
+        if (response?.isSuccess == true && body != null) {
+            Result.success(AppUpdateJson.decodeVersion(body))
+        } else {
+            Result.success(AppVersionInfo())
+        }
+    }
+
+    /**
+     * `apkUrl` del JSON es relativa al origen (`/downloads/ruta-biker-sync.apk`).
+     * Se resuelve aquí, donde vive el BASE_URL validado, antes de pasarla a DownloadManager.
+     */
+    fun resolveAppUpdateUrl(apkUrl: String): String? = AppUpdateUrls.resolve(baseUrl, apkUrl)
 
     suspend fun updateEnrichedProfile(profile: com.rutabikersync.app.feature.auth.UserProfile): Result<ApiResponse> =
         withContext(Dispatchers.IO) {

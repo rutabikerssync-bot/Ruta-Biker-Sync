@@ -16,6 +16,8 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.rutabikersync.app.MainActivity
 import com.rutabikersync.app.R
+import com.rutabikersync.app.feature.update.AppUpdatePrefs
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -198,6 +200,19 @@ class RutaBikerMessagingService : FirebaseMessagingService() {
         val type = data["type"] ?: NotificationRouting.TYPE_DIRECT_MESSAGE
         val title = data["title"] ?: notification?.title ?: NotificationRouting.defaultTitleForType(type)
         val body = data["body"] ?: notification?.body ?: NotificationRouting.defaultBodyForType(type)
+
+        // Los avisos de config/actualización solo marcan un flag: MainActivity consulta
+        // el backend al abrirse (o al recibir el flag en primer plano) y decide qué mostrar.
+        when (type.trim().lowercase(Locale.ROOT)) {
+            NotificationRouting.TYPE_CONFIG_UPDATED -> {
+                AppUpdatePrefs(applicationContext).markConfigRefreshPending()
+                Log.i(TAG, "Configuración remota actualizada; se refrescará en MainActivity")
+            }
+            NotificationRouting.TYPE_APP_UPDATE -> {
+                AppUpdatePrefs(applicationContext).markUpdateCheckPending()
+                Log.i(TAG, "Aviso de actualización recibido; se comprobará en MainActivity")
+            }
+        }
 
         showNotification(type, title, body, data)
     }

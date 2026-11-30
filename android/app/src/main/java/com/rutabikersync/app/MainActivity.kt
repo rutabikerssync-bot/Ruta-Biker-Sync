@@ -2,6 +2,7 @@ package com.rutabikersync.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,9 +27,17 @@ import kotlinx.serialization.json.jsonPrimitive
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.content.ContextCompat
+import androidx.compose.ui.Modifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.rutabikersync.app.core.mesh.BleMeshService
+import com.rutabikersync.app.feature.update.AppConfigResponse
+import com.rutabikersync.app.feature.update.AppUpdateDialog
+import com.rutabikersync.app.feature.update.AppUpdatePrefs
+import com.rutabikersync.app.feature.update.AppUpdateResponse
+import com.rutabikersync.app.feature.update.MaintenanceBanner
+import com.rutabikersync.app.feature.update.UpdateManager
+import com.rutabikersync.app.feature.update.UpdatePromptPolicy
 import com.rutabikersync.app.feature.auth.AuthState
 import com.rutabikersync.app.feature.auth.AuthViewModel
 import com.rutabikersync.app.feature.auth.ProfileSetupScreen
@@ -103,6 +115,60 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf("Existe una actualización obligatoria para continuar rodando con seguridad.")
             }
 
+            val updatePrefs = remember { AppUpdatePrefs(this@MainActivity) }
+            val updateManager = remember { UpdateManager(this@MainActivity) }
+            val apiClient = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+            var maintenanceConfig by remember {
+                mutableStateOf<AppConfigResponse?>(updatePrefs.visibleCachedConfig())
+            }
+            var appUpdate by remember { mutableStateOf<AppUpdateResponse?>(null) }
+            var installingUpdate by remember { mutableStateOf(false) }
+
+            suspend fun refreshMaintenanceBanner() {
+                val config = apiClient.fetchAppConfig().getOrNull() ?: return
+                updatePrefs.saveCachedConfig(config)
+                maintenanceConfig = config.takeIf {
+                    it.values.maintenanceBanner.enabled && !updatePrefs.isBannerDismissed(it.configVersion)
+                }
+            }
+
+            suspend fun refreshAppUpdate() {
+                val update = apiClient.fetchAppUpdate().getOrNull() ?: return
+                appUpdate = update.takeIf {
+                    UpdatePromptPolicy.shouldPrompt(
+                        BuildConfig.VERSION_CODE,
+                        it,
+                        updatePrefs.rejectedVersionCode()
+                    )
+                }
+            }
+
+            // Configuración y actualización se consultan en el arranque sin bloquear el splash.
+            LaunchedEffect(Unit) {
+                updatePrefs.consumeConfigRefreshPending()
+                updatePrefs.consumeUpdateCheckPending()
+                refreshMaintenanceBanner()
+                refreshAppUpdate()
+            }
+
+            // FCM en primer plano escribe flags en SharedPreferences: reaccionamos sin canales nuevos.
+            DisposableEffect(Unit) {
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+                    when (key) {
+                        AppUpdatePrefs.KEY_CONFIG_PENDING -> if (prefs.getBoolean(key, false)) {
+                            updatePrefs.consumeConfigRefreshPending()
+                            lifecycleScope.launch { refreshMaintenanceBanner() }
+                        }
+                        AppUpdatePrefs.KEY_UPDATE_PENDING -> if (prefs.getBoolean(key, false)) {
+                            updatePrefs.consumeUpdateCheckPending()
+                            lifecycleScope.launch { refreshAppUpdate() }
+                        }
+                    }
+                }
+                updatePrefs.registerListener(listener)
+                onDispose { updatePrefs.unregisterListener(listener) }
+            }
+
             // Comprobación de versión en paralelo: el splash ya no espera a la red.
             // Si el backend exige actualización, el diálogo bloqueante se muestra
             // encima de la app tan pronto como llegue la respuesta.
@@ -130,100 +196,140 @@ class MainActivity : ComponentActivity() {
             }
 
             RutaBikerSyncTheme(darkTheme = isDarkMode) {
-                if (showSplash) {
-                    com.rutabikersync.app.feature.splash.SplashScreen(
-                        onNavigateToApp = { showSplash = false }
-                    )
-                } else {
-                    when (val state = authState) {
-                        is AuthState.NotAuthenticated -> {
-                            WelcomeAuthScreen(
-                                activity = this@MainActivity,
-                                isDarkMode = isDarkMode,
-                                onToggleDarkMode = {
-                                    val newMode = !isDarkMode
-                                    isDarkMode = newMode
-                                    prefs.edit().putBoolean("dark_mode", newMode).apply()
-                                },
-                                onGoogleAuthSuccess = { email, displayName ->
-                                    authViewModel.onGoogleLoginSuccess(
-                                        uid = "google-${email.lowercase()}",
-                                        email = email.lowercase(),
-                                        displayName = displayName,
-                                        photoUrl = null
-                                    )
-                                }
-                            )
-                        }
-                        is AuthState.ProfileIncomplete -> {
-                            ProfileSetupScreen(
-                                email = state.email,
-                                initialDisplayName = state.displayName,
-                                onSaveProfile = { alias, moto, pin, ecName, ecPhone, blood ->
-                                    authViewModel.saveProfile(
-                                        aliasBiker = alias,
-                                        motorcycleModel = moto,
-                                        pinColorHex = pin,
-                                        emergencyContactName = ecName,
-                                        emergencyContactPhone = ecPhone,
-                                        bloodType = blood
-                                    )
-                                },
-                                onCancelToOtherAccount = {
-                                    authViewModel.logout()
-                                }
-                            )
-                        }
-                        is AuthState.RoleNotChosen -> {
-                            RoleSelectionScreen(
-                                userName = state.profile.aliasBiker,
-                                onRoleConfirmed = { role ->
-                                    authViewModel.chooseRole(role)
-                                },
-                                userEmail = state.profile.email
-                            )
-                        }
-                        is AuthState.Ready -> {
-                            androidx.compose.runtime.LaunchedEffect(state.profile.uid) {
-                                val clubRepository = com.rutabikersync.app.feature.groups.ClubRepository
-                                    .getInstance()
-                                clubRepository.syncWithLocalProfile(applicationContext)
-                                val apiClient = com.rutabikersync.app.core.network.ClubApiClient
-                                    .getInstance()
-                                // El UID local de rbs_auth_prefs no existe en PostgreSQL: sin esta
-                                // reconciliación el backend responde 403 al crear clubes y la app
-                                // revierte la creación. Reautenticar con el email guardado para
-                                // usar el UID real del backend en x-user-id / Bearer.
-                                if (apiClient.attemptSilentReauth()) {
-                                    clubRepository.syncWithRealBackend()
-                                }
-                                apiClient.ensureAuthenticatedUser()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (showSplash) {
+                        com.rutabikersync.app.feature.splash.SplashScreen(
+                            onNavigateToApp = { showSplash = false }
+                        )
+                    } else {
+                        when (val state = authState) {
+                            is AuthState.NotAuthenticated -> {
+                                WelcomeAuthScreen(
+                                    activity = this@MainActivity,
+                                    isDarkMode = isDarkMode,
+                                    onToggleDarkMode = {
+                                        val newMode = !isDarkMode
+                                        isDarkMode = newMode
+                                        prefs.edit().putBoolean("dark_mode", newMode).apply()
+                                    },
+                                    onGoogleAuthSuccess = { email, displayName ->
+                                        authViewModel.onGoogleLoginSuccess(
+                                            uid = "google-${email.lowercase()}",
+                                            email = email.lowercase(),
+                                            displayName = displayName,
+                                            photoUrl = null
+                                        )
+                                    }
+                                )
                             }
-                            MainAppScaffold(
-                                isDarkMode = isDarkMode,
-                                onToggleDarkMode = {
-                                    val newMode = !isDarkMode
-                                    isDarkMode = newMode
-                                    prefs.edit().putBoolean("dark_mode", newMode).apply()
-                                },
-                                initialStartRidePreview = startRidePreview || startTacticalChat || startMeshMonitor,
-                                initialStartTacticalChat = startTacticalChat,
-                                initialStartMeshMonitor = startMeshMonitor,
-                                initialStartRideHistory = startRideHistory,
-                                initialFocusKeyboard = focusKeyboard,
-                                initialStartGamificationProfile = startGamificationProfile,
-                                initialSelectedTab = if (startProfileTab) 3 else if (startClubTab) 1 else 0,
-                                onLogout = {
-                                    authViewModel.logout()
+                            is AuthState.ProfileIncomplete -> {
+                                ProfileSetupScreen(
+                                    email = state.email,
+                                    initialDisplayName = state.displayName,
+                                    onSaveProfile = { alias, moto, pin, ecName, ecPhone, blood ->
+                                        authViewModel.saveProfile(
+                                            aliasBiker = alias,
+                                            motorcycleModel = moto,
+                                            pinColorHex = pin,
+                                            emergencyContactName = ecName,
+                                            emergencyContactPhone = ecPhone,
+                                            bloodType = blood
+                                        )
+                                    },
+                                    onCancelToOtherAccount = {
+                                        authViewModel.logout()
+                                    }
+                                )
+                            }
+                            is AuthState.RoleNotChosen -> {
+                                RoleSelectionScreen(
+                                    userName = state.profile.aliasBiker,
+                                    onRoleConfirmed = { role ->
+                                        authViewModel.chooseRole(role)
+                                    },
+                                    userEmail = state.profile.email
+                                )
+                            }
+                            is AuthState.Ready -> {
+                                androidx.compose.runtime.LaunchedEffect(state.profile.uid) {
+                                    val clubRepository = com.rutabikersync.app.feature.groups.ClubRepository
+                                        .getInstance()
+                                    clubRepository.syncWithLocalProfile(applicationContext)
+                                    val authApiClient = com.rutabikersync.app.core.network.ClubApiClient
+                                        .getInstance()
+                                    // El UID local de rbs_auth_prefs no existe en PostgreSQL: sin esta
+                                    // reconciliación el backend responde 403 al crear clubes y la app
+                                    // revierte la creación. Reautenticar con el email guardado para
+                                    // usar el UID real del backend en x-user-id / Bearer.
+                                    if (authApiClient.attemptSilentReauth()) {
+                                        clubRepository.syncWithRealBackend()
+                                    }
+                                    authApiClient.ensureAuthenticatedUser()
                                 }
-                            )
+                                MainAppScaffold(
+                                    isDarkMode = isDarkMode,
+                                    onToggleDarkMode = {
+                                        val newMode = !isDarkMode
+                                        isDarkMode = newMode
+                                        prefs.edit().putBoolean("dark_mode", newMode).apply()
+                                    },
+                                    initialStartRidePreview = startRidePreview || startTacticalChat || startMeshMonitor,
+                                    initialStartTacticalChat = startTacticalChat,
+                                    initialStartMeshMonitor = startMeshMonitor,
+                                    initialStartRideHistory = startRideHistory,
+                                    initialFocusKeyboard = focusKeyboard,
+                                    initialStartGamificationProfile = startGamificationProfile,
+                                    initialSelectedTab = if (startProfileTab) 3 else if (startClubTab) 1 else 0,
+                                    onLogout = {
+                                        authViewModel.logout()
+                                    }
+                                )
+                            }
                         }
+                    }
+                    maintenanceConfig?.let { config ->
+                        MaintenanceBanner(
+                            config = config,
+                            onDismiss = {
+                                updatePrefs.dismissBanner(config.configVersion)
+                                maintenanceConfig = null
+                            }
+                        )
                     }
                 }
                 if (mustForceUpdate) {
                     com.rutabikersync.app.feature.splash.ForceUpdateDialog(
                         updateUrl = forcedUpdateUrl,
                         releaseNotes = forcedUpdateNotes
+                    )
+                }
+                appUpdate?.let { update ->
+                    AppUpdateDialog(
+                        update = update,
+                        installing = installingUpdate,
+                        onInstall = {
+                            // Evita dos descargas simultáneas por doble tap.
+                            if (!installingUpdate) {
+                                installingUpdate = true
+                                lifecycleScope.launch {
+                                    val installed = updateManager.downloadVerifyAndInstall(update)
+                                    installingUpdate = false
+                                    if (installed) {
+                                        appUpdate = null
+                                    } else {
+                                        android.widget.Toast.makeText(
+                                            this@MainActivity,
+                                            "No se pudo verificar la actualización",
+                                            android.widget.Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            }
+                        },
+                        onPostpone = {
+                            updatePrefs.rememberRejectedVersion(update.versionCode)
+                            appUpdate = null
+                        }
                     )
                 }
             }
