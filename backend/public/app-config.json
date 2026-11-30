@@ -1,0 +1,10 @@
+{
+  "configVersion": 1,
+  "values": {
+    "maintenanceBanner": {
+      "enabled": false,
+      "title": "Mantenimiento",
+      "message": ""
+    }
+  }
+}

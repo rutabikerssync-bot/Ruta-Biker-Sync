@@ -169,6 +169,29 @@ export class FcmService {
   }
 
   /**
+   * Tokens activos de TODOS los usuarios, respetando la misma regla R15 que
+   * `getActiveTokensByUsers`: se respeta el último consentimiento no revocado;
+   * si no hay registro de consentimiento, se envía.
+   * Se usa sólo para avisos globales (configuración / nueva versión).
+   */
+  public async getAllActiveTokens(db: DbExecutor): Promise<string[]> {
+    const res = await db.query<{ token: string }>(
+      `WITH latest_consent AS (
+         SELECT DISTINCT ON (c.user_id) c.user_id, c.granted
+         FROM consents c
+         WHERE c.kind = 'notifications' AND c.revoked_at IS NULL
+         ORDER BY c.user_id, c.created_at DESC
+       )
+       SELECT t.token
+       FROM fcm_tokens t
+       LEFT JOIN latest_consent c ON c.user_id = t.user_id
+       WHERE c.user_id IS NULL OR c.granted = TRUE
+       ORDER BY t.token`
+    );
+    return res.rows.map((row) => String(row.token));
+  }
+
+  /**
    * Envía una notificación multicast a una lista de tokens FCM
    */
   public async sendMulticast(
@@ -397,6 +420,48 @@ export class FcmService {
         fromAlias: params.fromAlias
       },
       NOTIFICATION_CHANNEL_ID.CONVOY_SIGNAL,
+      'normal'
+    );
+  }
+
+  /**
+   * 7. Aviso de configuración remota actualizada (banner de mantenimiento, etc.).
+   */
+  public async sendAppConfigUpdated(
+    tokens: string[],
+    params: { title: string; body: string; configVersion?: number }
+  ): Promise<SendResult> {
+    return this.sendMulticast(
+      tokens,
+      { title: params.title, body: params.body },
+      {
+        type: NOTIFICATION_FCM_TYPE.APP_CONFIG_UPDATED,
+        title: params.title,
+        body: params.body,
+        ...(params.configVersion !== undefined ? { configVersion: String(params.configVersion) } : {})
+      },
+      NOTIFICATION_CHANNEL_ID.APP_CONFIG_UPDATED,
+      'normal'
+    );
+  }
+
+  /**
+   * 8. Aviso de nueva versión disponible para dispositivos sideload.
+   */
+  public async sendAppUpdateAvailable(
+    tokens: string[],
+    params: { title: string; body: string; versionCode?: number }
+  ): Promise<SendResult> {
+    return this.sendMulticast(
+      tokens,
+      { title: params.title, body: params.body },
+      {
+        type: NOTIFICATION_FCM_TYPE.APP_UPDATE_AVAILABLE,
+        title: params.title,
+        body: params.body,
+        ...(params.versionCode !== undefined ? { versionCode: String(params.versionCode) } : {})
+      },
+      NOTIFICATION_CHANNEL_ID.APP_UPDATE_AVAILABLE,
       'normal'
     );
   }

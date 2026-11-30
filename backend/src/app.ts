@@ -180,6 +180,8 @@ import {
 } from './lib/debugLogs.js';
 import { registerOpsRoutes } from './lib/ops.js';
 import { registerOpsMetrics } from './lib/opsMetrics.js';
+import { readAppConfig, readAppUpdate } from './lib/appUpdates.js';
+import { registerAppReleaseRoutes } from './lib/appReleaseRoutes.js';
 
 export interface BuildAppOptions {
   db: DbExecutor;
@@ -748,16 +750,24 @@ export async function buildApp({
     return { status: 'ready', db: 'ok' };
   });
 
-  // Verificación de versiones y control de actualización (D98)
-  app.get('/v1/app/version', async () => ({
-    minVersion: '1.0.0',
-    minVersionCode: 1,
-    latestVersion: '1.0.0',
-    latestVersionCode: 1,
-    forceUpdate: false,
-    updateUrl: 'https://play.google.com/store/apps/details?id=com.rutabikersync.app',
-    releaseNotes: 'Ruta Biker Sync — Versión estable para rodadas seguras y malla táctica off-grid.'
-  }));
+  // Verificación de versiones y control de actualización (D98).
+  // Los campos históricos NO se tocan: los clientes ya instalados y los k6
+  // siguen leyendo el mismo contrato. Los campos nuevos son aditivos.
+  app.get('/v1/app/version', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const [config, update] = await Promise.all([readAppConfig(), readAppUpdate()]);
+    return {
+      minVersion: '1.0.0',
+      minVersionCode: 1,
+      latestVersion: '1.0.0',
+      latestVersionCode: 1,
+      forceUpdate: false,
+      updateUrl: 'https://play.google.com/store/apps/details?id=com.rutabikersync.app',
+      releaseNotes: 'Ruta Biker Sync — Versión estable para rodadas seguras y malla táctica off-grid.',
+      configVersion: config.configVersion,
+      update
+    };
+  });
 
   // ---------------------------------------------------------------------------
   // 1. Autenticación, rotación de refresh token y cierre de sesión (RULES R1.1, R1.2, R13.6, R15.1; D35, D37, D40)
@@ -3988,6 +3998,15 @@ export async function buildApp({
 
     const { type, groupId, messageId, recipientUserIds, params } = parsed.data;
 
+    // Los avisos globales de configuración/versión sólo los emite el admin
+    // desde /v1/ops/app/notify: un usuario no puede hacer broadcast.
+    if (type === 'APP_CONFIG_UPDATED' || type === 'APP_UPDATE_AVAILABLE') {
+      return reply.code(403).send({
+        error: 'ADMIN_ONLY_NOTIFICATION_TYPE',
+        message: 'Este tipo de notificación sólo puede enviarlo un administrador'
+      });
+    }
+
     const storeAndReply = async (response: Record<string, unknown>) => {
       const inserted = await db.query(
         `INSERT INTO notification_send_receipts
@@ -6174,6 +6193,9 @@ export async function buildApp({
 
     adminFailedAttemptsByIp.delete(ip);
   };
+
+  // Configuración remota, releases y avisos FCM globales (misma clave admin).
+  registerAppReleaseRoutes(app, { db, fcmService, requireAdminAuth });
 
   // 17.0 Logs de desarrollo (Bloque D): nunca en producción y sólo con opt-in
   // explícito. Se devuelven como text/plain y con PII redactada.

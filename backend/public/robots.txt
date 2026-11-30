@@ -5,5 +5,8 @@ Disallow: /admin/
 Disallow: /ops
 Disallow: /ops/
 Disallow: /v1/
+Disallow: /app-config.json
+Disallow: /app-release.json
+Disallow: /downloads/
 
 Sitemap: https://ruta-biker-sync.onrender.com/sitemap.xml
