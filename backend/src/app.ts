@@ -2991,6 +2991,17 @@ export async function buildApp({
     return typeof id === 'string' && UUID_REGEX.test(id);
   }
 
+  /**
+   * Los parámetros de ruta se envían a columnas `uuid` de PostgreSQL. Sin esta
+   * validación, un id malformado produce `22P02` y termina en un 500. Devolver
+   * 400 evita ruido de errores inesperados en /ops y da una respuesta correcta.
+   */
+  function requireUuidParam(reply: FastifyReply, value: string, errorCode: string): boolean {
+    if (isUuid(value)) return true;
+    reply.code(400).send({ error: errorCode });
+    return false;
+  }
+
   app.post('/v1/invitations/:id/accept', async (req, reply) => {
     const uid = requireUserId(req, reply);
     if (!uid) return;
@@ -3614,6 +3625,7 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId } = req.params as { id: string };
+    if (!requireUuidParam(reply, groupId, 'INVALID_GROUP_ID')) return;
     const roles = await listCustomRoles(db, groupId, listLimitOf(req));
     return { roles };
   });
@@ -3622,6 +3634,7 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId } = req.params as { id: string };
+    if (!requireUuidParam(reply, groupId, 'INVALID_GROUP_ID')) return;
     const parsed = CreateCustomRoleSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -3638,6 +3651,8 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId, roleId } = req.params as { id: string; roleId: string };
+    if (!requireUuidParam(reply, groupId, 'INVALID_GROUP_ID')) return;
+    if (!requireUuidParam(reply, roleId, 'INVALID_ROLE_ID')) return;
     try {
       const deleted = await deleteCustomRole(db, groupId, roleId, uid);
       if (!deleted) return reply.code(404).send({ error: 'CUSTOM_ROLE_NOT_FOUND' });
@@ -3651,6 +3666,8 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId, userId: targetUserId } = req.params as { id: string; userId: string };
+    if (!requireUuidParam(reply, groupId, 'INVALID_GROUP_ID')) return;
+    if (!requireUuidParam(reply, targetUserId, 'INVALID_USER_ID')) return;
     const parsed = AssignCustomRoleSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -3667,6 +3684,7 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId } = req.params as { id: string };
+    if (!requireUuidParam(reply, groupId, 'INVALID_GROUP_ID')) return;
     const decisions = await listVisibleDecisionsForUser(db, groupId, uid, listLimitOf(req));
     return { decisions };
   });
@@ -3675,6 +3693,7 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId } = req.params as { id: string };
+    if (!requireUuidParam(reply, groupId, 'INVALID_GROUP_ID')) return;
     const parsed = CreateDecisionSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -3691,6 +3710,7 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { decisionId } = req.params as { decisionId: string };
+    if (!requireUuidParam(reply, decisionId, 'INVALID_DECISION_ID')) return;
     const parsed = CastDecisionVoteSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -3707,6 +3727,7 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { decisionId } = req.params as { decisionId: string };
+    if (!requireUuidParam(reply, decisionId, 'INVALID_DECISION_ID')) return;
     try {
       const result = await closeDecision(db, decisionId, uid);
       return result;
