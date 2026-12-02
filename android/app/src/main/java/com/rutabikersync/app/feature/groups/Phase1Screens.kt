@@ -399,7 +399,6 @@ private fun GroupsOverviewScreenD1(
     var newCountry by remember { mutableStateOf(data.currentUser.countryCode.ifBlank { "VE" }) }
     var newName by remember { mutableStateOf("") }
     var newStateRegion by remember { mutableStateOf("Miranda") }
-    var newPhash by remember { mutableStateOf("123456789abcdef0") }
     var selectedTier by remember { mutableStateOf(ClubTier.MC) }
 
     // =========================================================================
@@ -598,7 +597,8 @@ private fun GroupsOverviewScreenD1(
                             target = "btn_create_group",
                             details = "name=$newName,country=$newCountry,tier=${selectedTier.code}"
                         )
-                        onCreateGroup(newCountry, newName.trim(), newPhash, selectedTier)
+                        // Huella vacía: el ViewModel genera una única por club (R5.2).
+                        onCreateGroup(newCountry, newName.trim(), "", selectedTier)
                     } else if (newName.trim().length < 3) {
                         android.widget.Toast.makeText(context, "El nombre del club debe tener al menos 3 caracteres", android.widget.Toast.LENGTH_SHORT).show()
                     }
@@ -906,7 +906,8 @@ private fun GroupsOverviewScreenD1(
                     Button(
                         onClick = {
                             if (newName.length >= 3) {
-                                onCreateGroup(newCountry, newName, newPhash, ClubTier.MC)
+                                // Huella vacía: el ViewModel genera una única por club (R5.2).
+                                onCreateGroup(newCountry, newName, "", ClubTier.MC)
                                 showCreateForm = false
                             }
                         },

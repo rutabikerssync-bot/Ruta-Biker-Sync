@@ -20,6 +20,10 @@ Render está en **plan gratuito**: no admite Persistent Disk ni Shell/SSH, y el 
 
 El límite de GitHub es 100 MB por archivo. El release de Android configura `packaging.jniLibs.useLegacyPackaging = true`, que comprime las `.so` (~40 MB de ahorro) sin quitar ningún ABI (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`). El APK publicado queda en ~62 MiB. Si se desactiva esa opción, el APK supera el límite y el push falla.
 
+### Huella de logo en la creación de clubes
+
+La pantalla de creación todavía no permite elegir logo, así que los APK ≤ 0.2.0 envían la huella placeholder `123456789abcdef0` para todos los clubes. El backend **ignora esa huella** en la unicidad R5.2 (no representa ninguna imagen); si participara, el segundo club de un país chocaría siempre con el primero (distancia Hamming 0) y la creación se revertiría con `409`. A partir de 0.2.1 el cliente genera una huella aleatoria por club y muestra el motivo real del `409`.
+
 ## Publicar un cambio de configuración
 
 1. Editar `backend/public/app-config.json` e incrementar `configVersion`.

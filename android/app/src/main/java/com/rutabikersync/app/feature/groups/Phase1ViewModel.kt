@@ -553,7 +553,12 @@ class Phase1ViewModel(
         tier: ClubTier = ClubTier.MC
     ) {
         val user = repository.currentUser.value
-        val res = repository.createGroup(user.id, countryCode, name, logoPhashHex, stateRegion, isExtension, parentGroupId, tier)
+        // La creación aún no elige logo: si el cliente no aporta una huella real,
+        // generamos una única por club para no chocar con el placeholder R5.2.
+        val effectivePhash = logoPhashHex
+            .takeIf { it.isNotBlank() && !it.equals(ClubLogoPhash.LEGACY_PLACEHOLDER, ignoreCase = true) }
+            ?: ClubLogoPhash.random()
+        val res = repository.createGroup(user.id, countryCode, name, effectivePhash, stateRegion, isExtension, parentGroupId, tier)
         res.fold(
             onSuccess = { grp ->
                 val typeLabel = if (grp.isExtension) "Extensión oficial de '${grp.parentGroupName}'" else "Club único"
@@ -562,7 +567,7 @@ class Phase1ViewModel(
 
                 // Despacho optimista en segundo plano al backend Fastify
                 viewModelScope.launch {
-                    val remoteRes = repository.apiClient.createGroup(countryCode, name, logoPhashHex)
+                    val remoteRes = repository.apiClient.createGroup(countryCode, name, effectivePhash)
                     remoteRes.fold(
                         onSuccess = { apiRes ->
                             if (apiRes.isSuccess) {
@@ -583,7 +588,7 @@ class Phase1ViewModel(
                                 }
                             } else if (!repository.devOverrides.value.useFakeBackend) {
                                 repository.removeGroup(grp.id)
-                                _statusBanner.value = "⚠️ Error del servidor (${apiRes.statusCode}). Creación de club revertida."
+                                _statusBanner.value = GroupCreateError.message(apiRes.statusCode, apiRes.body)
                             }
                         },
                         onFailure = { err ->
