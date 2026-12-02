@@ -38,7 +38,7 @@ import {
   checkGroupNameCollision,
   normalizeGroupName
 } from './lib/normalizer.js';
-import { evaluateLogoUniqueness } from './lib/phash.js';
+import { evaluateLogoUniqueness, isLegacyPlaceholderPhash } from './lib/phash.js';
 import {
   CLUB_ROLES,
   DEFAULT_ROLE_PERMISSIONS,
@@ -1607,15 +1607,21 @@ export async function buildApp({
     }
 
     const candidatePhash = Buffer.from(logoPhashHex, 'hex');
-    const logoCheck = evaluateLogoUniqueness(
-      candidatePhash,
-      sameCountryRes.rows.map((r) => ({
-        id: String(r.id),
-        logoPhash: parseBytea(r.logo_phash) ?? Buffer.alloc(0)
-      }))
-    );
+    // R5.2 solo aplica a huellas reales. El placeholder histórico no identifica
+    // ningún logo, así que se ignora como candidato y en los clubes existentes.
+    const logoCheck = isLegacyPlaceholderPhash(candidatePhash)
+      ? null
+      : evaluateLogoUniqueness(
+          candidatePhash,
+          sameCountryRes.rows
+            .map((r) => ({
+              id: String(r.id),
+              logoPhash: parseBytea(r.logo_phash) ?? Buffer.alloc(0)
+            }))
+            .filter((row) => !isLegacyPlaceholderPhash(row.logoPhash))
+        );
 
-    if (logoCheck.rejected) {
+    if (logoCheck && logoCheck.rejected) {
       return reply.code(409).send({
         error: 'GROUP_LOGO_TAKEN_IN_COUNTRY',
         closestGroupId: logoCheck.closestGroupId,
@@ -1623,6 +1629,8 @@ export async function buildApp({
         message: `El logo es demasiado similar (distancia Hamming=${logoCheck.minHammingDistance}) a otro grupo registrado en ${countryCode} (RULES R5.2)`
       });
     }
+
+    const logoNeedsManualReview = logoCheck?.needsManualReview ?? false;
 
     const groupId = randomUUID();
     await db.query(
@@ -1659,7 +1667,7 @@ export async function buildApp({
       name: name.trim(),
       nameNormalized,
       countryCode,
-      logoNeedsManualReview: logoCheck.needsManualReview
+      logoNeedsManualReview
     });
 
     return reply.code(201).send({
@@ -1668,7 +1676,7 @@ export async function buildApp({
       name: name.trim(),
       nameNormalized,
       principalLeader: uid,
-      logoNeedsManualReview: logoCheck.needsManualReview
+      logoNeedsManualReview
     });
   });
 
@@ -3988,7 +3996,18 @@ export async function buildApp({
     }
 
     const { token, platform = 'android' } = parsed.data;
-    await fcmService.registerToken(db, uid, token, platform);
+    try {
+      await fcmService.registerToken(db, uid, token, platform);
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      // 23503: la FK users(id) no encuentra la sesión (usuario borrado o sesión
+      // obsoleta). 22P02: el `sub` del token no es un UUID. Ninguno es un fallo
+      // del servidor; devolver 404 evita que ensucien los 5xx de /ops.
+      if (code === '23503' || code === '22P02') {
+        return reply.code(404).send({ error: 'USER_NOT_FOUND' });
+      }
+      throw err;
+    }
 
     return reply.code(200).send({
       success: true,

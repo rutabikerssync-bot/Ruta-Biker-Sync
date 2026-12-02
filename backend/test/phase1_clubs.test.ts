@@ -273,6 +273,51 @@ describe('Fase 1 — Clubes, Cuentas, Grupos, Líderes, Cargos, Invitaciones y R
     });
     expect(otherCountry.statusCode).toBe(201);
 
+    // El placeholder histórico de la app no participa en R5.2: dos clubes
+    // nuevos en un país pueden compartir esa huella sin bloquearse. Antes el
+    // segundo recibía 409 (distancia Hamming 0) y se revertía la creación.
+    const registerArLeader = async (email: string, displayName: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/login',
+        payload: {
+          email,
+          displayName,
+          countryCode: 'AR',
+          acceptedTermsAndConvivencia: true,
+          activateLeaderDemo: true
+        }
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json().user.id as string;
+    };
+    const arLeaderOne = await registerArLeader('leader-ar-1@rbs.ar', 'Líder Argentina Uno');
+    const arLeaderTwo = await registerArLeader('leader-ar-2@rbs.ar', 'Líder Argentina Dos');
+
+    const placeholderOne = await app.inject({
+      method: 'POST',
+      url: '/v1/groups',
+      headers: { 'x-user-id': arLeaderOne },
+      payload: {
+        countryCode: 'AR',
+        name: 'Cóndores de Cuyo',
+        logoPhashHex: '123456789abcdef0'
+      }
+    });
+    expect(placeholderOne.statusCode).toBe(201);
+
+    const placeholderTwo = await app.inject({
+      method: 'POST',
+      url: '/v1/groups',
+      headers: { 'x-user-id': arLeaderTwo },
+      payload: {
+        countryCode: 'AR',
+        name: 'Pumas de la Pampa',
+        logoPhashHex: '123456789abcdef0'
+      }
+    });
+    expect(placeholderTwo.statusCode).toBe(201);
+
     // Crear un segundo grupo distinto en MX para probar reglas multi-grupo (R2)
     const secondGrp = await app.inject({
       method: 'POST',

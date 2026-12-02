@@ -6,6 +6,20 @@
 export const LOGO_PHASH_REJECT_DISTANCE = 7;       // < 8 bits (0..7) de diferencia de 64: rechazo directo
 export const LOGO_PHASH_REVIEW_DISTANCE = 12;      // 8..12 bits de diferencia: pasa con marca de revisión manual
 
+/**
+ * Huella placeholder que enviaba la app cuando la creación de club todavía no
+ * permitía elegir logo. No representa ninguna imagen, así que no debe
+ * participar en la unicidad R5.2: si participara, el segundo club del mismo
+ * país chocaría siempre con el primero (distancia Hamming 0) y la creación se
+ * revertía con 409.
+ */
+export const LEGACY_PLACEHOLDER_PHASH_HEX = '123456789abcdef0';
+
+export function isLegacyPlaceholderPhash(phash: Buffer): boolean {
+  if (phash.length !== 8) return false;
+  return phash.equals(Buffer.from(LEGACY_PLACEHOLDER_PHASH_HEX, 'hex'));
+}
+
 const POPCOUNT_BYTE = new Uint8Array(256);
 for (let i = 0; i < 256; i++) {
   let v = i;
