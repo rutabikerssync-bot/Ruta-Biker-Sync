@@ -1,6 +1,5 @@
 package com.rutabikersync.app.feature.vault
 
-import android.util.Log
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.Image
@@ -54,8 +53,6 @@ import com.rutabikersync.app.ui.theme.HeritageCopper
 import com.rutabikersync.app.ui.theme.HeritageLeatherBrown
 import com.rutabikersync.app.ui.theme.HeritageLeatherMuted
 import com.rutabikersync.app.ui.theme.HeritageSand
-
-private const val TAG = "RBS_Vault"
 
 /**
  * Puerta biométrica para la Bóveda (Bloque 5.2 — Fase 5).
@@ -170,16 +167,10 @@ fun VaultBiometricGate(
             // Botón principal: huella / PIN
             Button(
                 onClick = {
-                    Log.d(TAG, "Button clicked: launching biometric prompt")
                     launchBiometricPrompt(
                         context = context,
-                        onSuccess = {
-                            Log.d(TAG, "Biometric auth succeeded")
-                            isUnlocked = true
-                        },
-                        onError = { msg ->
-                            Log.w(TAG, "Biometric auth error: $msg")
-                        }
+                        onSuccess = { isUnlocked = true },
+                        onError = { /* permanece bloqueado */ }
                     )
                 },
                 modifier = Modifier
@@ -251,9 +242,7 @@ private fun launchBiometricPrompt(
     onSuccess: () -> Unit,
     onError: (String) -> Unit
 ) {
-    Log.d(TAG, "launchBiometricPrompt: start")
     val activity = findFragmentActivity(context) ?: run {
-        Log.e(TAG, "findFragmentActivity returned null")
         android.widget.Toast.makeText(
             context,
             "No se pudo iniciar el servicio de seguridad del sistema.",
@@ -262,18 +251,14 @@ private fun launchBiometricPrompt(
         onError("No se pudo iniciar el servicio de seguridad del sistema.")
         return
     }
-    Log.d(TAG, "FragmentActivity found: ${activity.javaClass.name}")
 
     val biometricManager = BiometricManager.from(context)
     val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
     val canAuthenticate = biometricManager.canAuthenticate(authenticators)
-    Log.d(TAG, "canAuthenticate result: $canAuthenticate")
 
     if (canAuthenticate != BiometricManager.BIOMETRIC_SUCCESS &&
         canAuthenticate != BiometricManager.BIOMETRIC_STATUS_UNKNOWN) {
-        // Si no hay biométrico ni credencial configurada en el teléfono
-        Log.w(TAG, "Device has no usable authenticator: $canAuthenticate")
         android.widget.Toast.makeText(
             context,
             "Configura un PIN, patrón o huella en Ajustes de tu teléfono para proteger tu Bóveda.",
@@ -286,17 +271,15 @@ private fun launchBiometricPrompt(
     val executor = ContextCompat.getMainExecutor(context)
     val callback = object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-            Log.d(TAG, "onAuthenticationSucceeded")
             onSuccess()
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-            Log.e(TAG, "onAuthenticationError: code=$errorCode msg=$errString")
             onError(errString.toString())
         }
 
         override fun onAuthenticationFailed() {
-            Log.w(TAG, "onAuthenticationFailed (user can retry)")
+            // Intento fallido — no hacer nada; el prompt se mantiene abierto
         }
     }
 
@@ -310,7 +293,6 @@ private fun launchBiometricPrompt(
         )
         .build()
 
-    Log.d(TAG, "Calling prompt.authenticate()")
     prompt.authenticate(promptInfo)
 }
 
