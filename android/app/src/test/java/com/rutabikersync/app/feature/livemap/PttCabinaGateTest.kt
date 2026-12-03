@@ -38,21 +38,23 @@ class PttCabinaGateTest {
     }
 
     @Test
-    fun `orientacion por defecto mantiene norte fijo 0 grados en ambos telefonos`() = runTest {
+    fun `orientacion por defecto sigue el rumbo y la brujula fija el norte`() = runTest {
         val controllerA = LiveMapController(scope = backgroundScope)
         val controllerB = LiveMapController(scope = backgroundScope)
 
         controllerA.updateLocalRiderPose(10.34, -67.04, speedKmh = 35, bearingDegrees = 42f, batteryPercent = 90)
         controllerB.updateLocalRiderPose(10.34, -67.04, speedKmh = 35, bearingDegrees = 180f, batteryPercent = 90)
 
-        assertTrue(controllerA.uiState.value.isNorthLocked)
-        assertTrue(controllerB.uiState.value.isNorthLocked)
-        assertEquals(0f, controllerA.uiState.value.navigationBearingDegrees, 0.01f)
-        assertEquals(0f, controllerB.uiState.value.navigationBearingDegrees, 0.01f)
-
-        controllerB.toggleNorthLock(false)
-        controllerB.updateLocalRiderPose(10.34, -67.04, speedKmh = 35, bearingDegrees = 180f, batteryPercent = 90)
+        // Rumbo arriba por defecto: la pantalla se orienta con la marcha.
+        assertFalse(controllerA.uiState.value.isNorthLocked)
         assertFalse(controllerB.uiState.value.isNorthLocked)
+        assertEquals(42f, controllerA.uiState.value.navigationBearingDegrees, 0.01f)
         assertEquals(180f, controllerB.uiState.value.navigationBearingDegrees, 0.01f)
+
+        // El botón de brújula fija el norte y deja de girar con el piloto.
+        controllerB.toggleNorthLock(true)
+        controllerB.updateLocalRiderPose(10.34, -67.04, speedKmh = 35, bearingDegrees = 90f, batteryPercent = 90)
+        assertTrue(controllerB.uiState.value.isNorthLocked)
+        assertEquals(0f, controllerB.uiState.value.navigationBearingDegrees, 0.01f)
     }
 }

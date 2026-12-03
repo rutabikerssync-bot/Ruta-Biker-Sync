@@ -96,7 +96,9 @@ data class LiveMapUiState(
     val cameraTargetLon: Double = 0.0,
     val navigationBearingDegrees: Float = 0f,
     val navigationTiltDegrees: Float = CameraModeManager.FOLLOW_TILT_DEGREES,
-    val isNorthLocked: Boolean = true,
+    // Por defecto el mapa gira con el rumbo: es lo que un piloto necesita para leer la
+    // vía. El botón de brújula fija el norte y desactiva la rotación automática.
+    val isNorthLocked: Boolean = false,
     val overviewBounds: MapBounds? = null,
     val focusedPeerShortId: UShort? = null,
     val isCleanRideMode: Boolean = false,

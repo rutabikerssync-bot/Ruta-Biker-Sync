@@ -38,7 +38,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -70,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1137,7 +1137,7 @@ fun LiveMapScreen(
                     .clip(CircleShape)
                     .background(Color(0xFF16181F).copy(alpha = 0.78f))
                     .border(1.2.dp, Color(0xFF353945), CircleShape)
-                    .clickable { liveMapViewModel.controller.centerOnMyLocation() },
+                    .clickable { liveMapViewModel.controller.toggleNorthLock() },
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -1146,9 +1146,16 @@ fun LiveMapScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Navigation,
-                        contentDescription = "Norte",
-                        tint = Color(0xFFD92D35),
-                        modifier = Modifier.size(15.dp)
+                        contentDescription = if (state.isNorthLocked) {
+                            "Norte fijo · tocar para rumbo arriba"
+                        } else {
+                            "Rumbo arriba · tocar para fijar norte"
+                        },
+                        // La aguja gira con el rumbo para señalar el norte real en pantalla.
+                        tint = if (state.isNorthLocked) Color(0xFFD92D35) else HeritageCopper,
+                        modifier = Modifier
+                            .size(15.dp)
+                            .rotate(if (state.isNorthLocked) 0f else -state.navigationBearingDegrees)
                     )
                     Text(
                         text = "N",
@@ -2710,7 +2717,8 @@ private fun MapLibreCorridorSurface(
         }
     }
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
-    var cameraProjectionRevision by remember { mutableIntStateOf(0) }
+    // Se pasa como State a la capa de avatares: incrementarlo no recompone el mapa.
+    val cameraProjectionRevision = remember { mutableIntStateOf(0) }
     // Fase 1: estado de renderizado de cámara fuera del cuerpo de LiveMapScreen.
     val navCameraRenderState = remember { NavCameraRenderState() }
 
@@ -2738,10 +2746,7 @@ private fun MapLibreCorridorSurface(
         }
     }
 
-    BoxWithConstraints(modifier = modifier) {
-        val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-
+    Box(modifier = modifier) {
         // Controla el redibujo cuando "Recalcular ruta" sustituye la polilínea activa.
         val lastDrawnRouteId = remember { mutableStateOf<String?>(null) }
 
@@ -2765,7 +2770,12 @@ private fun MapLibreCorridorSurface(
                                 onMapClick()
                                 true
                             }
-                            map.addOnCameraIdleListener { cameraProjectionRevision++ }
+                            map.addOnCameraMoveListener {
+                                // Reproyectar también durante el gesto: si solo se
+                                // refresca al quedar quieta, los avatares se quedan
+                                // clavados en pantalla mientras el mapa se mueve.
+                                cameraProjectionRevision.intValue++
+                            }
                             map.addOnCameraMoveStartedListener { reason ->
                                 // Solo un gesto real del usuario entra en inspección libre.
                                 // REASON_DEVELOPER_ANIMATION (nuestro animateCamera) NO
@@ -2780,7 +2790,8 @@ private fun MapLibreCorridorSurface(
                             map.uiSettings.setAttributionMargins(32, 0, 0, 140)
                             map.uiSettings.isLogoEnabled = false
                             map.uiSettings.isCompassEnabled = false
-                            map.uiSettings.isRotateGesturesEnabled = !state.isNorthLocked
+                            map.uiSettings.isRotateGesturesEnabled = true
+                            map.uiSettings.isTiltGesturesEnabled = true
                             map.uiSettings.isScrollGesturesEnabled = true
                             map.uiSettings.isZoomGesturesEnabled = true
 
@@ -2845,7 +2856,8 @@ private fun MapLibreCorridorSurface(
             },
             update = { view ->
                 view.getMapAsync { map ->
-                    map.uiSettings.isRotateGesturesEnabled = !state.isNorthLocked
+                    map.uiSettings.isRotateGesturesEnabled = true
+                    map.uiSettings.isTiltGesturesEnabled = true
                     // Fase 1: la cámara de navegación decide objetivo, zoom, bearing y
                     // tilt. FREE_INSPECT se congela; norte fijo mantiene bearing = 0.
                     applyNavigationCamera(
@@ -2871,76 +2883,16 @@ private fun MapLibreCorridorSurface(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Convoy sobre la vía: se proyectan los peers reales sobre la polilínea activa.
-        // Sin ruta, ConvoyRouteProjection devuelve vacío y se usa la posición exacta.
-        val convoyPlacements = remember(state.markers, activeWaypoints) {
-            ConvoyRouteProjection.layout(state.markers, activeWaypoints, selfShortId)
-        }
-        val orderedConvoyMarkers = remember(state.markers, convoyPlacements) {
-            state.markers.sortedWith(
-                compareByDescending<RiderMarkerUiModel> { it.shortId == selfShortId }
-                    .thenBy { convoyPlacements[it.shortId]?.cumulativeMeters ?: Int.MAX_VALUE }
-            )
-        }
-
-        // La proyección nativa considera zoom, tilt, rotación y viewport reales. Leer
-        // cameraProjectionRevision fuerza el cálculo de píxeles al terminar gestos de cámara.
-        // La separación anti-solapamiento es solo visual y nunca modifica lat/lon del modelo.
-        @Suppress("UNUSED_VARIABLE")
-        val projectionRevision = cameraProjectionRevision
-        var lastScreenOffset: IntOffset? = null
-        orderedConvoyMarkers.forEach { marker ->
-            val placement = convoyPlacements[marker.shortId]
-            val displayLat = placement?.latitude ?: marker.displayLatitude
-            val displayLon = placement?.longitude ?: marker.displayLongitude
-            val point = mapLibreMap?.projection?.toScreenLocation(LatLng(displayLat, displayLon))
-            if (point == null) {
-                return@forEach
-            }
-            if (!RiderViewportLayout.isPointVisible(point.x, point.y, widthPx, heightPx)) {
-                val edgePlacement = ViewportEdgeProjector.project(point.x, point.y, widthPx, heightPx)
-                if (edgePlacement != null) {
-                    ViewportEdgeMarker(
-                        marker = marker,
-                        placement = edgePlacement,
-                        onClick = {
-                            onSelectRider(marker.shortId)
-                            onFocusPeer(marker.shortId)
-                        }
-                    )
-                }
-                return@forEach
-            }
-
-            var xOffsetPx = point.x.roundToInt() - 36
-            var yOffsetPx = point.y.roundToInt() - 36
-            val previous = lastScreenOffset
-            if (previous != null &&
-                kotlin.math.abs(xOffsetPx - previous.x) < 44 &&
-                kotlin.math.abs(yOffsetPx - previous.y) < 44
-            ) {
-                val headingRad = Math.toRadians((placement?.headingDegrees ?: marker.bearingDegrees).toDouble())
-                xOffsetPx += (kotlin.math.sin(headingRad) * 32.0).roundToInt()
-                yOffsetPx -= (kotlin.math.cos(headingRad) * 32.0).roundToInt()
-            }
-            lastScreenOffset = IntOffset(xOffsetPx, yOffsetPx)
-
-            val markerLeaderText = LeaderDistanceFormatter.format(
-                meters = marker.distanceToLeaderMeters,
-                isLeader = marker.rideRole == com.rutabikersync.app.feature.livemap.RiderRideRole.LEADER ||
-                    marker.shortId == state.leaderPin?.leaderShortId,
-                hasGpsFix = state.gpsFixed
-            )
-            RiderMarker(
-                marker = marker,
-                isSelected = state.selectedRiderShortId == marker.shortId,
-                onClick = { onSelectRider(marker.shortId) },
-                modifier = Modifier
-                    .offset { IntOffset(xOffsetPx, yOffsetPx) }
-                    .zIndex(if (marker.shortId == selfShortId) 2f else 1f),
-                headingDegrees = placement?.headingDegrees ?: marker.bearingDegrees,
-                leaderDistanceText = markerLeaderText
-            )
-        }
+        // Avatares del convoy: interpolación por frame + reproyección durante gestos.
+        ConvoyMarkerOverlay(
+            state = state,
+            map = mapLibreMap,
+            selfShortId = selfShortId,
+            activeWaypoints = activeWaypoints,
+            cameraProjectionRevision = cameraProjectionRevision,
+            onSelectRider = onSelectRider,
+            onFocusPeer = onFocusPeer,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }

@@ -15,7 +15,15 @@ import com.rutabikersync.app.feature.routes.LatLngPoint
 class NavCameraRenderState {
     var lastRequestedCamera: CameraPosition? = null
     var lastRequestedBoundsKey: String? = null
+    var lastAppliedMode: NavCameraMode? = null
 }
+
+/**
+ * Duración de la animación de cámara. Se iguala a la cadencia de GPS (1 s) para que el
+ * mapa no se detenga entre ticks: con 450 ms el desplazamiento terminaba antes del
+ * siguiente paquete y el mundo daba un tirón por segundo.
+ */
+private const val CAMERA_ANIMATION_MS = 1_000
 
 /** Bounds construidos solo con posiciones reales y recientes; nunca con (0,0). */
 fun mapBoundsOf(points: Iterable<Pair<Double, Double>>): MapBounds? {
@@ -54,6 +62,15 @@ fun applyNavigationCamera(
     density: Float,
     renderState: NavCameraRenderState
 ) {
+    // Un cambio de modo invalida la caché anti-rebote. Sin esto, volver de la
+    // inspección libre con el mismo objetivo no movía el mapa (se comparaba contra la
+    // posición previa al gesto y se descartaba la orden de "Re-centrar").
+    if (renderState.lastAppliedMode != state.navCameraMode) {
+        renderState.lastAppliedMode = state.navCameraMode
+        renderState.lastRequestedCamera = null
+        renderState.lastRequestedBoundsKey = null
+    }
+
     // El usuario tomó el control: ni un tick de GPS ni una recomposición lo recupera.
     if (state.navCameraMode == NavCameraMode.FREE_INSPECT) return
 
@@ -89,7 +106,7 @@ fun applyNavigationCamera(
                 (72 * density).toInt()
             )
         }
-        map.animateCamera(update, 450)
+        map.animateCamera(update, CAMERA_ANIMATION_MS)
         return
     }
 
@@ -111,5 +128,5 @@ fun applyNavigationCamera(
     if (renderState.lastRequestedCamera == target) return
     renderState.lastRequestedCamera = target
     renderState.lastRequestedBoundsKey = null
-    map.animateCamera(CameraUpdateFactory.newCameraPosition(target), 450)
+    map.animateCamera(CameraUpdateFactory.newCameraPosition(target), CAMERA_ANIMATION_MS)
 }
