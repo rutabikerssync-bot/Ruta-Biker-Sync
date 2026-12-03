@@ -411,11 +411,34 @@ class ClubRepository(
                         list
                     }
 
+                // El backend separa clubes liderados y clubes donde solo se es miembro.
+                // Conocerlo evita depender del roster para mostrar la tarjeta del club
+                // desde el primer render de la home de Rodadas.
+                val groupsBody = groupsRes.body
+                fun groupIds(key: String): Set<String> =
+                    (groupsBody[key] as? kotlinx.serialization.json.JsonArray)
+                        ?.mapNotNull {
+                            (it as? kotlinx.serialization.json.JsonObject)
+                                ?.get("id")?.jsonPrimitive?.content
+                        }
+                        ?.toSet()
+                        .orEmpty()
+                val ledGroupIds = groupIds("ledGroups")
+                val memberGroupIds = groupIds("memberGroups")
+
                 if (rawGroups.isNotEmpty()) {
                     for (elem in rawGroups) {
                         val gObj = elem as? kotlinx.serialization.json.JsonObject ?: continue
                         val gId = gObj["id"]?.jsonPrimitive?.content ?: continue
                         val gName = gObj["name"]?.jsonPrimitive?.content ?: "Club"
+                        val viewerMembership = when {
+                            gId in ledGroupIds -> ClubMembership.LEADER
+                            gId in memberGroupIds -> ClubMembership.MEMBER
+                            gObj["myRole"].asString() != null -> ClubMembership.LEADER
+                            gObj["clubRole"].asString() != null ||
+                                gObj["statusKind"].asString() != null -> ClubMembership.MEMBER
+                            else -> null
+                        }
                         val country = gObj["countryCode"].asString() ?: "MX"
                         val phash = gObj["logoPhashHex"].asString() ?: "0000000000000000"
                         val leaderId = gObj["principalLeader"].asString()
@@ -457,7 +480,8 @@ class ClubRepository(
                                 logoCustomUri = logoUrl,
                                 facebookUrl = facebookUrl,
                                 instagramUrl = instagramUrl,
-                                whatsappGroupUrl = whatsappGroupUrl
+                                whatsappGroupUrl = whatsappGroupUrl,
+                                localMembership = viewerMembership
                             )
                             _groups.value = _groups.value + newGroup
                         } else {
@@ -477,20 +501,25 @@ class ClubRepository(
                                     logoCustomUri = logoUrl ?: it.logoCustomUri,
                                     facebookUrl = facebookUrl ?: it.facebookUrl,
                                     instagramUrl = instagramUrl ?: it.instagramUrl,
-                                    whatsappGroupUrl = whatsappGroupUrl ?: it.whatsappGroupUrl
+                                    whatsappGroupUrl = whatsappGroupUrl ?: it.whatsappGroupUrl,
+                                    localMembership = viewerMembership ?: it.localMembership
                                 ) else it
                             }
                         }
 
                         // Propagación por versión: el detalle con ?since devuelve 304
                         // cuando no hay cambios y no debe reescribir la UI local.
+                        val cacheOwnerEmail = _currentUser.value.email.trim().lowercase()
                         val localVersion = _groups.value.firstOrNull { it.id == gId }?.profileVersion
                         val detailCall = async(Dispatchers.IO) { apiClient.getGroupDetail(gId, localVersion) }
                         val membersCall = async(Dispatchers.IO) { apiClient.getGroupMembers(gId) }
                         val groupInvitesCall = async(Dispatchers.IO) { apiClient.getGroupInvitations(gId) }
                         val detailRes = detailCall.await().getOrNull()
                         if (detailRes != null && detailRes.statusCode == 304) {
-                            // Sin cambios: conservar el estado local intacto.
+                            // Sin cambios en el perfil del club, pero la caché puede
+                            // necesitar la pertenencia del usuario para pintar la
+                            // tarjeta sin esperar al roster.
+                            patchClubProfileCache(gId, viewerMembership, cacheOwnerEmail)
                         } else if (detailRes != null && detailRes.isSuccess && detailRes.body != null) {
                             val remoteVersion = detailRes.body["profileVersion"]
                                 ?.jsonPrimitive?.content?.toIntOrNull()
@@ -508,7 +537,7 @@ class ClubRepository(
                                     ) else it
                                 }
                                 // Lectura inmediata en el próximo arranque, sin esperar a la red.
-                                resolveProfileStore()?.save(gId, remoteVersion, gObj.toString())
+                                saveClubProfileCache(gId, remoteVersion, gObj, viewerMembership, cacheOwnerEmail)
                             }
                         }
 
@@ -778,6 +807,72 @@ class ClubRepository(
     }
 
     /**
+     * Guarda el perfil del club en caché añadiendo la pertenencia conocida del usuario
+     * (`viewerRole`) y el dueño de la caché (`cacheOwner`).
+     */
+    private suspend fun saveClubProfileCache(
+        groupId: String,
+        profileVersion: Int?,
+        groupJson: kotlinx.serialization.json.JsonObject,
+        membership: ClubMembership?,
+        ownerEmail: String
+    ) {
+        val extraFields = buildCacheMetadata(membership, ownerEmail)
+        val payload = if (extraFields.isEmpty()) {
+            groupJson
+        } else {
+            kotlinx.serialization.json.JsonObject(groupJson + extraFields)
+        }
+        resolveProfileStore()?.save(groupId, profileVersion, payload.toString())
+    }
+
+    /**
+     * Añade los metadatos de pertenencia a una caché ya existente sin esperar a que el
+     * club cambie de versión (el backend responde 304 y antes no se reescribía nada).
+     */
+    private suspend fun patchClubProfileCache(
+        groupId: String,
+        membership: ClubMembership?,
+        ownerEmail: String
+    ) {
+        val extras = buildCacheMetadata(membership, ownerEmail)
+        if (extras.isEmpty()) return
+        val store = resolveProfileStore() ?: return
+        val cached = store.get(groupId) ?: return
+        val obj = runCatching {
+            kotlinx.serialization.json.Json.parseToJsonElement(cached.profileJson)
+                as? kotlinx.serialization.json.JsonObject
+        }.getOrNull() ?: return
+        if (extras.all { (key, value) -> obj[key] == value }) return
+        store.save(groupId, cached.profileVersion, kotlinx.serialization.json.JsonObject(obj + extras).toString())
+    }
+
+    private fun buildCacheMetadata(
+        membership: ClubMembership?,
+        ownerEmail: String
+    ): Map<String, kotlinx.serialization.json.JsonElement> = buildMap {
+        if (membership != null) {
+            put("viewerRole", kotlinx.serialization.json.JsonPrimitive(membership.name))
+        }
+        if (ownerEmail.isNotBlank()) {
+            put("cacheOwner", kotlinx.serialization.json.JsonPrimitive(ownerEmail))
+        }
+    }
+
+    /**
+     * Persiste el club primario en `rbs_auth_prefs` (`current_club_id`) para que el
+     * mapa en vivo filtre peers por club y para conservar la selección entre sesiones.
+     */
+    fun persistActiveClubId(groupId: String?) {
+        val ctx = apiClient.appContext ?: return
+        if (groupId.isNullOrBlank()) return
+        ctx.getSharedPreferences("rbs_auth_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("current_club_id", groupId)
+            .apply()
+    }
+
+    /**
      * Sincroniza el usuario del repositorio local de perfiles (rbs_auth_prefs)
      * asegurando que el identificador determinista y rol de Líder/Miembro estén
      * reflejados tanto en ClubRepository como en ClubApiClient.
@@ -792,6 +887,12 @@ class ClubRepository(
                 val isLeader = prefs.getString("account_type", "") == "LEADER"
                 val bike = prefs.getString("user_bike_model", "") ?: ""
                 val color = prefs.getString("user_map_color", "#FFB300") ?: "#FFB300"
+
+                // Cambio de cuenta en el mismo proceso: no arrastrar clubes del anterior.
+                val previousEmail = _currentUser.value.email.trim().lowercase()
+                if (previousEmail.isNotBlank() && previousEmail != email.trim().lowercase()) {
+                    _groups.value = emptyList()
+                }
 
                 val syncedUser = UserProfileModel(
                     id = uid,
@@ -828,6 +929,16 @@ class ClubRepository(
             } catch (_: Exception) {
                 null
             } ?: return@mapNotNull null
+            // La caché de clubes es del dispositivo, no de la cuenta: no se hereda
+            // a otra cuenta que inicie sesión en el mismo equipo.
+            val cachedOwner = json["cacheOwner"].asString()?.trim()?.lowercase()
+            val currentEmail = _currentUser.value.email.trim().lowercase()
+            if (cachedOwner.isNullOrBlank()) {
+                // Caché heredada (sin dueño): se conserva el club, pero sin membresía
+                // implícita para no mostrar la tarjeta de un club ajeno.
+            } else if (currentEmail.isNotBlank() && cachedOwner != currentEmail) {
+                return@mapNotNull null
+            }
             val id = json["id"]?.asString() ?: item.groupId
             val name = json["name"]?.asString() ?: return@mapNotNull null
             val leaderId = json["principalLeader"].asString()
@@ -854,7 +965,14 @@ class ClubRepository(
                 profileVersion = item.profileVersion,
                 facebookUrl = json["facebookUrl"].asString(),
                 instagramUrl = json["instagramUrl"].asString(),
-                whatsappGroupUrl = json["whatsappGroupUrl"].asString()
+                whatsappGroupUrl = json["whatsappGroupUrl"].asString(),
+                localMembership = if (!cachedOwner.isNullOrBlank() && cachedOwner == currentEmail) {
+                    when (json["viewerRole"].asString()?.uppercase()) {
+                        "LEADER" -> ClubMembership.LEADER
+                        "MEMBER" -> ClubMembership.MEMBER
+                        else -> null
+                    }
+                } else null
             )
         }
         if (restored.isEmpty()) return

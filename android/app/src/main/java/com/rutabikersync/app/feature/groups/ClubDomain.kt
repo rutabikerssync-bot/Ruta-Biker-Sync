@@ -485,6 +485,16 @@ data class LeaderVoteModel(
     val state: String
 )
 
+/**
+ * Pertenencia del usuario local a un club, conocida antes de que cargue el roster.
+ * Se usa solo para saber "¿pertenezco?"; los permisos de publicación siguen
+ * dependiendo de `group_leaders` (`principalLeaderId`/`leaderIds`).
+ */
+enum class ClubMembership {
+    LEADER,
+    MEMBER
+}
+
 data class ClubGroupModel(
     val id: String,
     val countryCode: String,
@@ -520,7 +530,12 @@ data class ClubGroupModel(
     /** Redes públicas del club (Rodadas Abiertas). Nunca teléfonos ni correos. */
     val facebookUrl: String? = null,
     val instagramUrl: String? = null,
-    val whatsappGroupUrl: String? = null
+    val whatsappGroupUrl: String? = null,
+    /**
+     * Pertenencia conocida del usuario local (líder o miembro) sin depender de que
+     * el roster haya terminado de cargar. `null` = aún desconocida.
+     */
+    val localMembership: ClubMembership? = null
 ) {
     /**
      * Sistema de 8 Estrellas Biker:

@@ -96,6 +96,7 @@ import com.rutabikersync.app.BuildConfig
 import com.rutabikersync.app.R
 import com.rutabikersync.app.core.mesh.RideLifecycleState
 import com.rutabikersync.app.core.mesh.RideService
+import com.rutabikersync.app.feature.groups.ClubMembershipResolver
 import com.rutabikersync.app.feature.groups.DevPanelDialog
 import com.rutabikersync.app.feature.groups.GroupsMainTabScreen
 import com.rutabikersync.app.feature.groups.Phase1ViewModel
@@ -748,14 +749,16 @@ private fun RidesReleaseHomeScreen(
     val isStartingRide by phase1ViewModel.isStartingRide.collectAsState()
     val rsvpPendingCount by phase1ViewModel.rsvpPendingCount.collectAsState()
 
-    val primaryGroup = groups.firstOrNull { group ->
-        group.principalLeaderId == currentUser.id ||
-            group.leaderIds.contains(currentUser.id) ||
-            group.members.any { it.userId == currentUser.id }
-    }
+    val primaryGroup = ClubMembershipResolver.primaryGroup(groups, currentUser.id)
     val canPublishClubRoute = primaryGroup?.let { group ->
         group.principalLeaderId == currentUser.id || group.leaderIds.contains(currentUser.id)
     } == true
+
+    // Persiste el club activo para el filtrado por club del mapa en vivo y para
+    // conservarlo entre sesiones. Solo escribe cuando hay un club resuelto.
+    LaunchedEffect(primaryGroup?.id) {
+        primaryGroup?.id?.let { phase1ViewModel.repository.persistActiveClubId(it) }
+    }
 
     LaunchedEffect(currentRide?.clubRouteId, requestedRosterRouteId, primaryGroup?.id) {
         // La ruta elegida explícitamente en RUTAS DEL CLUB gana: abrir el roster
