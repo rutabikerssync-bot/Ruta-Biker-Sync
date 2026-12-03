@@ -265,6 +265,9 @@ class MainActivity : ComponentActivity() {
                                         clubRepository.syncWithRealBackend()
                                     }
                                     authApiClient.ensureAuthenticatedUser()
+                                    // Restaura perfil y fotos desde PostgreSQL cuando el
+                                    // almacenamiento local quedó vacío (p. ej. reinstalación).
+                                    authViewModel.hydrateProfileFromServer()
                                 }
                                 MainAppScaffold(
                                     isDarkMode = isDarkMode,

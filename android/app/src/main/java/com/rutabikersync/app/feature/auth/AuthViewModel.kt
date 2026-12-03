@@ -160,6 +160,16 @@ class AuthViewModel @JvmOverloads constructor(
 
         repository.saveUserProfile(updatedProfile)
 
+        // Deja copia en el backend desde el onboarding para poder hidratar perfil y
+        // fotos en equipos nuevos. Sin conexión el guardado local sigue siendo válido.
+        viewModelScope.launch {
+            runCatching {
+                val api = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+                api.initContext(getApplication())
+                api.updateEnrichedProfile(updatedProfile)
+            }
+        }
+
         val role = repository.getUserRole()
         if (role == null) {
             _authState.value = AuthState.RoleNotChosen(updatedProfile)
@@ -201,10 +211,52 @@ class AuthViewModel @JvmOverloads constructor(
     }
 
     /**
-     * Cierra la sesión y regresa la máquina de estados al inicio.
+     * Hidrata el perfil local desde `GET /v1/users/me` sin pisar ediciones locales.
+     * Se invoca al confirmar la sesión con el UID real del backend.
+     */
+    suspend fun hydrateProfileFromServer(): Boolean {
+        val current = _authState.value as? AuthState.Ready ?: return false
+        return runCatching {
+            val api = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+            api.initContext(getApplication())
+            val response = api.getMyProfile().getOrNull() ?: return false
+            if (!response.isSuccess) return false
+            val remote = ProfileHydration.parse(response.body)?.let { snapshot ->
+                // `GET /v1/users/me` puede devolver rutas relativas (`/v1/users/photo/...`).
+                // El cargador de imágenes necesita una URL absoluta.
+                fun absolute(url: String?): String? = when {
+                    url.isNullOrBlank() -> url
+                    url.startsWith("http://") || url.startsWith("https://") -> url
+                    url.startsWith("/") -> api.baseUrl.trimEnd('/') + url
+                    else -> url
+                }
+                snapshot.copy(
+                    photoUrl = absolute(snapshot.photoUrl),
+                    motorcyclePhotoUrl = absolute(snapshot.motorcyclePhotoUrl)
+                )
+            } ?: return false
+            val merged = ProfileHydration.merge(current.profile, remote)
+            if (merged != current.profile) {
+                repository.saveUserProfile(merged)
+                _authState.value = current.copy(profile = merged)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Cierra la sesión y regresa la máquina de estados al inicio. Conserva perfil,
+     * contacto de emergencia y fotos en el dispositivo para la misma cuenta.
      */
     fun logout() {
-        repository.clearAll()
+        runCatching {
+            val api = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+            api.accessToken = null
+            api.refreshToken = null
+        }
+        repository.clearSession()
         _authState.value = AuthState.NotAuthenticated
     }
 }

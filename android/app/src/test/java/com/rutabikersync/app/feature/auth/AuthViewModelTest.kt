@@ -51,6 +51,11 @@ class FakeProfileRepository : IProfileRepository {
         this.clubId = clubId
     }
 
+    override fun clearSession() {
+        authenticated = false
+        clubId = null
+    }
+
     override fun clearAll() {
         authenticated = false
         uid = null
@@ -221,17 +226,31 @@ class AuthViewModelTest {
     }
 
     @Test
-    fun `logout limpia la persistencia y regresa de inmediato a NotAuthenticated`() {
+    fun `logout cierra la sesion pero conserva perfil y rol para la misma cuenta`() {
         val testUid = UUID.randomUUID().toString()
         val testEmail = "piloto@biker.com"
         fakeRepo.setAuthenticated(testUid, testEmail, "Rayo", null)
         fakeRepo.saveUserRole(AccountType.MEMBER)
+        val completeProfile = UserProfile(
+            uid = testUid,
+            email = testEmail,
+            aliasBiker = "Rayo",
+            motorcycleModel = "Honda Africa Twin",
+            pinColorHex = "#2563EB",
+            emergencyContactName = "Ana",
+            emergencyContactPhone = "04121234567",
+            bloodType = BloodType.O_NEG
+        )
+        fakeRepo.saveUserProfile(completeProfile)
 
         val viewModel = AuthViewModel(app, fakeRepo)
         viewModel.logout()
 
         assertEquals(AuthState.NotAuthenticated, viewModel.authState.value)
         assertFalse(fakeRepo.isAuthenticated())
-        assertNull(fakeRepo.getUserRole())
+        assertNull(fakeRepo.getClubId())
+        assertEquals(AccountType.MEMBER, fakeRepo.getUserRole())
+        assertEquals("Rayo", fakeRepo.getUserProfile()?.aliasBiker)
+        assertEquals("Ana", fakeRepo.getUserProfile()?.emergencyContactName)
     }
 }

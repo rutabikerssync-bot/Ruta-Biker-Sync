@@ -21,6 +21,9 @@ interface IProfileRepository {
     fun saveUserRole(role: AccountType)
     fun getClubId(): String?
     fun saveClubId(clubId: String?)
+    /** Cierra la sesión sin borrar perfil, contacto de emergencia ni fotos. */
+    fun clearSession()
+    /** Borrado total (cambio de cuenta o eliminación explícita de datos). */
     fun clearAll()
 }
 
@@ -59,6 +62,11 @@ class ProfileRepository(context: Context) : IProfileRepository {
         private const val KEY_MOTO_PHOTO_BASE64 = "motorcycle_photo_base64"
         private const val KEY_PROFILE_VISIBILITY = "profile_visibility"
         private const val KEY_MOTO_VISIBILITY = "motorcycle_visibility"
+        /**
+         * Cuenta dueña de los datos de perfil conservados entre sesiones. Permite mantener
+         * el perfil tras cerrar sesión sin filtrarlo a otra cuenta en el mismo dispositivo.
+         */
+        private const val KEY_PROFILE_OWNER_EMAIL = "profile_owner_email"
 
         fun generateDeterministicUuid(email: String): String {
             val cleanEmail = email.trim().lowercase()
@@ -87,11 +95,27 @@ class ProfileRepository(context: Context) : IProfileRepository {
         val cleanEmail = email.trim().lowercase()
         val validUid = ensureValidUuid(uid, cleanEmail)
 
-        prefs.edit()
+        val editor = prefs.edit()
+        // Cambio de cuenta: los datos del perfil anterior no deben heredarse.
+        val owner = prefs.getString(KEY_PROFILE_OWNER_EMAIL, null)
+        val previousEmail = prefs.getString(KEY_USER_EMAIL, null)
+        val isDifferentAccount = (!owner.isNullOrBlank() && !owner.equals(cleanEmail, ignoreCase = true)) ||
+            (owner.isNullOrBlank() && !previousEmail.isNullOrBlank() && !previousEmail.equals(cleanEmail, ignoreCase = true))
+        if (isDifferentAccount) {
+            clearProfileData(editor)
+        }
+
+        editor
             .putBoolean(KEY_IS_AUTH, true)
             .putString(KEY_USER_ID, validUid)
             .putString(KEY_USER_EMAIL, cleanEmail)
-            .putString(KEY_USER_DISPLAY_NAME, displayName ?: cleanEmail.substringBefore("@"))
+        // El alias elegido por el piloto no se pisa con el nombre de Google al volver a
+        // iniciar sesión en la misma cuenta: forma parte del perfil conservado.
+        val storedAlias = prefs.getString(KEY_USER_DISPLAY_NAME, null)
+        if (isDifferentAccount || storedAlias.isNullOrBlank()) {
+            editor.putString(KEY_USER_DISPLAY_NAME, displayName ?: cleanEmail.substringBefore("@"))
+        }
+        editor
             .putString(KEY_USER_PHOTO_URL, photoUrl)
             .apply()
     }
@@ -99,6 +123,15 @@ class ProfileRepository(context: Context) : IProfileRepository {
     override fun getUserProfile(): UserProfile? {
         val uid = prefs.getString(KEY_USER_ID, null) ?: return null
         val email = prefs.getString(KEY_USER_EMAIL, "") ?: ""
+        // Perfil conservado tras logout: solo es válido para la misma cuenta.
+        val owner = prefs.getString(KEY_PROFILE_OWNER_EMAIL, null)
+        if (owner.isNullOrBlank()) {
+            if (prefs.contains(KEY_USER_DISPLAY_NAME) || prefs.contains(KEY_BIKE_MODEL)) {
+                prefs.edit().putString(KEY_PROFILE_OWNER_EMAIL, email.trim().lowercase()).apply()
+            }
+        } else if (email.isNotBlank() && !owner.equals(email, ignoreCase = true)) {
+            return null
+        }
         val alias = prefs.getString(KEY_USER_DISPLAY_NAME, "")?.replace("Capit?n", "Capitán") ?: ""
         val bike = prefs.getString(KEY_BIKE_MODEL, "") ?: ""
         val color = prefs.getString(KEY_MAP_COLOR, "#E5B869") ?: "#E5B869"
@@ -162,6 +195,7 @@ class ProfileRepository(context: Context) : IProfileRepository {
         prefs.edit()
             .putString(KEY_USER_ID, validUid)
             .putString(KEY_USER_EMAIL, cleanEmail)
+            .putString(KEY_PROFILE_OWNER_EMAIL, cleanEmail)
             .putString(KEY_USER_DISPLAY_NAME, profile.aliasBiker.trim())
             .putString(KEY_BIKE_MODEL, profile.motorcycleModel.trim())
             .putString(KEY_MAP_COLOR, cleanColor)
@@ -238,7 +272,33 @@ class ProfileRepository(context: Context) : IProfileRepository {
         }
     }
 
+    override fun clearSession() {
+        // La sesión termina, pero el perfil, el contacto de emergencia y las fotos se
+        // conservan para la misma cuenta en este dispositivo.
+        prefs.edit()
+            .remove(KEY_IS_AUTH)
+            .remove(KEY_CLUB_ID)
+            .apply()
+    }
+
     override fun clearAll() {
         prefs.edit().clear().apply()
+    }
+
+    /** Borra solo los datos personales del perfil, conservando la sesión recién abierta. */
+    private fun clearProfileData(editor: SharedPreferences.Editor) {
+        val profileKeys = listOf(
+            KEY_USER_DISPLAY_NAME, KEY_BIKE_MODEL, KEY_MAP_COLOR,
+            KEY_EMERGENCY_NAME, KEY_EMERGENCY_PHONE, KEY_BLOOD_TYPE,
+            KEY_USER_PHOTO_URL, KEY_USER_PHOTO_BASE64,
+            KEY_MOTO_BRAND, KEY_MOTO_DISPLACEMENT, KEY_MOTO_YEAR, KEY_MOTO_COLOR,
+            KEY_MOTO_SERIAL, KEY_MOTO_PLATE, KEY_MOTO_PHOTO_URL, KEY_MOTO_PHOTO_BASE64,
+            KEY_PROFILE_VISIBILITY, KEY_MOTO_VISIBILITY, KEY_PROFILE_COMPLETE,
+            KEY_PROFILE_OWNER_EMAIL, KEY_ACCOUNT_TYPE, KEY_CLUB_ID
+        )
+        profileKeys.forEach { editor.remove(it) }
+        prefs.all.keys
+            .filter { it.startsWith("user_role_") || it.startsWith("google_role_") }
+            .forEach { editor.remove(it) }
     }
 }

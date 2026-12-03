@@ -1291,7 +1291,7 @@ fun ProfileScreen(
                     onClick = {
                         showLogoutConfirm = false
                         showSettingsDialog = false
-                        repository.clearAll()
+                        repository.clearSession()
                         Toast.makeText(context, "Sesión cerrada correctamente", Toast.LENGTH_LONG).show()
                         onLogout()
                     },
