@@ -1,6 +1,5 @@
 package com.rutabikersync.app.feature.vault
 
-import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.Image
@@ -244,6 +243,11 @@ private fun launchBiometricPrompt(
     onError: (String) -> Unit
 ) {
     val activity = findFragmentActivity(context) ?: run {
+        android.widget.Toast.makeText(
+            context,
+            "No se pudo iniciar el servicio de seguridad del sistema.",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
         onError("No se pudo iniciar el servicio de seguridad del sistema.")
         return
     }
@@ -255,7 +259,6 @@ private fun launchBiometricPrompt(
 
     if (canAuthenticate != BiometricManager.BIOMETRIC_SUCCESS &&
         canAuthenticate != BiometricManager.BIOMETRIC_STATUS_UNKNOWN) {
-        // Si no hay biométrico ni credencial configurada en el teléfono
         android.widget.Toast.makeText(
             context,
             "Configura un PIN, patrón o huella en Ajustes de tu teléfono para proteger tu Bóveda.",
