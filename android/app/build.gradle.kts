@@ -45,8 +45,8 @@ android {
         applicationId = "com.rutabikersync.app"
         minSdk = 26          // Android 8.0; BLE extendido requiere 26+ (se comprueba en ejecución)
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.2.3"
+        versionCode = 6
+        versionName = "0.2.4"
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
         buildConfigField("boolean", "GIT_DIRTY", "$gitDirty")
         buildConfigField("boolean", "UX_TEST_MODE", "false")
