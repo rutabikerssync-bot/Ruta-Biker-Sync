@@ -46,12 +46,18 @@ class UpdateManager(private val context: Context) {
 
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
             ?: return@withContext false
-        val source = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), DOWNLOAD_NAME)
+        val downloadName = "rbs-update-${update.versionCode}.apk"
+        val source = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), downloadName)
         val request = DownloadManager.Request(Uri.parse(downloadUrl))
             .setTitle("Actualizando Ruta Biker Sync")
             .setDescription("Descargando versión ${update.versionName}")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, DOWNLOAD_NAME)
+            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, downloadName)
+
+        // DownloadManager falla con ERROR_FILE_ALREADY_EXISTS si el destino ya existe
+        // (típico al repetir una actualización). Se borra antes de encolar.
+        source.delete()
+        File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), DOWNLOAD_NAME).delete()
 
         val downloadId = try {
             manager.enqueue(request)

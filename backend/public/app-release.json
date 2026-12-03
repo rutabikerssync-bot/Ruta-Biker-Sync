@@ -1,7 +1,7 @@
 {
-  "versionCode": 4,
-  "versionName": "0.2.2",
+  "versionCode": 5,
+  "versionName": "0.2.3",
   "apkFile": "ruta-biker-sync.apk",
-  "releaseNotes": "Conserva perfil, contacto de emergencia y fotos al cerrar sesión; muestra tu club desde el primer render de Rodadas; mapa con rumbo arriba, re-centrado fiable y avatares suaves; creación de clubes sin bloqueo por logo duplicado.",
+  "releaseNotes": "Corrige la actualización automática cuando ya existía una descarga previa; conserva perfil/contacto/fotos al cerrar sesión; muestra el club desde el primer render; mapa con rumbo arriba, re-centrado fiable y avatares suaves.",
   "mandatory": false
 }
