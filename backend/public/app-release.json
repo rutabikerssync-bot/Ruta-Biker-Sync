@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "0.2.1",
+  "versionCode": 4,
+  "versionName": "0.2.2",
   "apkFile": "ruta-biker-sync.apk",
-  "releaseNotes": "Corrige el bloqueo al crear un club cuando ya existe otro en el país: el aviso de logo duplicado ya no usa una huella compartida. Mensaje accionable si el nombre o el logo están en uso (409). Incluye el flujo de actualización in-app con validación SHA-256.",
+  "releaseNotes": "Conserva perfil, contacto de emergencia y fotos al cerrar sesión; muestra tu club desde el primer render de Rodadas; mapa con rumbo arriba, re-centrado fiable y avatares suaves; creación de clubes sin bloqueo por logo duplicado.",
   "mandatory": false
 }
