@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Soporte Técnico y Diagnóstico — Ruta Biker Sync</title>
+  <meta name="description" content="Envía un reporte de bug, consulta preguntas frecuentes sobre la malla BLE y Bóveda SOS, o revisa el diagnóstico de dispositivos piloto en Ruta Biker Sync.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://ruta-biker-sync.onrender.com/soporte">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/tokens.css?v=20261204">
+  <link rel="stylesheet" href="/css/soporte.css?v=20261204">
+</head>
+<body>
+
+  <header class="support-header">
+    <div class="support-container support-nav">
+      <a href="/" class="brand-link">
+        <img src="/images/logo-patch.webp" alt="Ruta Biker Sync" width="42" height="42" class="brand-logo">
+        <div class="brand-text">
+          <span class="brand-name">RUTA BIKER <span>SYNC</span></span>
+          <span class="brand-sub">PORTAL DE SOPORTE OFICIAL</span>
+        </div>
+      </a>
+      <nav aria-label="Navegación de soporte">
+        <ul class="nav-links">
+          <li><a href="/">Inicio</a></li>
+          <li><a href="/rodadas">Rodadas Abiertas</a></li>
+          <li><a href="#report-form-section">Reportar Bug</a></li>
+          <li><a href="#support-faq">FAQ</a></li>
+          <li><a href="#pilot-diagnostics">Piloto</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="support-container support-main">
+    <section class="support-hero">
+      <span class="eyebrow">ASISTENCIA TÉCNICA · RED MESH &amp; APP ANDROID</span>
+      <h1>Centro de Soporte y Diagnóstico</h1>
+      <p class="hero-lead">
+        Reporta fallas técnicas directamente al equipo de ingeniería sin exponer tus credenciales, resuelve dudas frecuentes sobre la Bóveda SOS o consulta el estado en vivo de tu terminal piloto.
+      </p>
+    </section>
+
+    <div class="support-grid">
+      <!-- COLUMNA PRINCIPAL: FORMULARIO DE REPORTE PÚBLICO -->
+      <section class="support-card" id="report-form-section" aria-labelledby="report-form-title">
+        <div class="card-head">
+          <h2 id="report-form-title">Reportar un Problema o Sugerencia</h2>
+          <p>Tu reporte ingresa directo a nuestra mesa de soporte con un código de seguimiento único.</p>
+        </div>
+
+        <form id="public-support-form" class="support-form" novalidate>
+          <!-- Honeypot anti-bot -->
+          <div class="hp-field" aria-hidden="true">
+            <label for="support-website">Sitio web</label>
+            <input type="text" id="support-website" name="website" tabindex="-1" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="support-subject">Asunto del reporte *</label>
+            <input type="text" id="support-subject" name="subject" required minlength="3" maxlength="150" placeholder="Ej. Desconexión BLE al bloquear pantalla" aria-describedby="err-support-subject">
+            <span class="field-error" id="err-support-subject" role="alert" hidden></span>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="support-email">Correo de contacto (opcional)</label>
+              <input type="email" id="support-email" name="contactEmail" maxlength="160" placeholder="tu@correo.com" autocomplete="email" aria-describedby="err-support-email">
+              <span class="field-error" id="err-support-email" role="alert" hidden></span>
+            </div>
+            <div class="field">
+              <label for="support-version">Versión de la app</label>
+              <input type="text" id="support-version" name="appVersion" maxlength="40" placeholder="Ej. 0.2.5">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="support-device">Modelo de teléfono y Android (opcional)</label>
+            <input type="text" id="support-device" name="deviceInfo" maxlength="160" placeholder="Ej. Pixel 8 · Android 15 · Intercom Cardo Packtalk">
+          </div>
+
+          <div class="field">
+            <label for="support-message">Descripción detallada *</label>
+            <textarea id="support-message" name="message" rows="5" required minlength="10" maxlength="4000" placeholder="Describe qué estabas haciendo, los pasos para reproducir el problema y lo que ocurrió…" aria-describedby="err-support-message"></textarea>
+            <span class="field-error" id="err-support-message" role="alert" hidden></span>
+          </div>
+
+          <div class="field">
+            <label for="support-screenshot">Captura de pantalla (opcional · optimización local)</label>
+            <div class="upload-row">
+              <input type="file" id="support-screenshot" accept="image/png,image/jpeg,image/webp" class="file-input">
+              <span class="field-hint" id="screenshot-meta">Se comprime en tu navegador antes de adjuntar metadatos técnicos.</span>
+            </div>
+            <div id="screenshot-preview-wrap" class="screenshot-preview" hidden>
+              <img id="screenshot-preview-img" alt="Vista previa de captura seleccionada">
+              <div class="screenshot-preview-actions">
+                <span id="screenshot-preview-info" class="tabular-nums"></span>
+                <button type="button" id="btn-remove-screenshot" class="btn-secondary btn-sm">Quitar captura</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="support-form-alert" class="form-alert" role="alert" hidden></div>
+
+          <div class="form-actions">
+            <button type="submit" id="btn-submit-support" class="btn-primary">Enviar Reporte de Soporte</button>
+            <a href="mailto:soporte@rutabikersync.com" class="btn-secondary">Escribir por Correo</a>
+          </div>
+        </form>
+
+        <div id="support-success-card" class="success-card" role="status" aria-live="polite" hidden>
+          <div class="success-badge">REPORTE REGISTRADO</div>
+          <h3>Recibimos tu reporte correctamente</h3>
+          <p id="support-success-msg">Nuestro equipo revisará el caso a la brevedad.</p>
+          <div class="tracking-box">
+            <span class="tracking-label">Código de seguimiento:</span>
+            <code id="support-tracking-id" class="tracking-id tabular-nums"></code>
+            <button type="button" id="btn-copy-tracking" class="btn-secondary btn-sm">Copiar ID</button>
+          </div>
+          <button type="button" id="btn-new-report" class="btn-secondary btn-sm">Enviar otro reporte</button>
+        </div>
+      </section>
+
+      <!-- COLUMNA LATERAL: FAQ ACCESIBLE -->
+      <section class="support-card" id="support-faq" aria-labelledby="faq-heading">
+        <div class="card-head">
+          <h2 id="faq-heading">Preguntas Frecuentes</h2>
+          <p>Soluciones rápidas para rodadas en convoy, malla Bluetooth y Bóveda Médica.</p>
+        </div>
+
+        <div class="faq-list">
+          <div class="faq-item">
+            <h3>
+              <button type="button" class="faq-trigger" aria-expanded="true" aria-controls="sfaq-1" id="sfaq-btn-1">
+                <span>¿Cómo funciona la red mesh cuando mis compañeros pierden señal?</span>
+                <span class="faq-chevron" aria-hidden="true">▾</span>
+              </button>
+            </h3>
+            <div class="faq-panel" id="sfaq-1" role="region" aria-labelledby="sfaq-btn-1">
+              <p>Ruta Biker Sync usa Bluetooth Low Energy (BLE) multi-salto. Cada teléfono retransmite paquetes cifrados de posición, alertas SOS y voz PTT hacia las motos cercanas sin requerir cobertura celular.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <h3>
+              <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="sfaq-2" id="sfaq-btn-2">
+                <span>¿Qué hacer si el Bluetooth se pausa con la pantalla apagada?</span>
+                <span class="faq-chevron" aria-hidden="true">▾</span>
+              </button>
+            </h3>
+            <div class="faq-panel" id="sfaq-2" role="region" aria-labelledby="sfaq-btn-2" hidden>
+              <p>En Ajustes de Android → Aplicaciones → Ruta Biker Sync → Batería, selecciona <strong>Sin restricciones</strong> y mantén concedido el permiso de Dispositivos Cercanos.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <h3>
+              <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="sfaq-3" id="sfaq-btn-3">
+                <span>¿Cómo recupero mi Bóveda Médica si cambio de teléfono?</span>
+                <span class="faq-chevron" aria-hidden="true">▾</span>
+              </button>
+            </h3>
+            <div class="faq-panel" id="sfaq-3" role="region" aria-labelledby="sfaq-btn-3" hidden>
+              <p>La bóveda usa cifrado de extremo a extremo (E2EE). Al instalar la app en tu nuevo equipo, ingresa tu frase de recuperación BIP-39 guardada al crear la bóveda para restaurar tu ficha médica y documentos.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <h3>
+              <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="sfaq-4" id="sfaq-btn-4">
+                <span>¿Dónde puedo exportar o eliminar mis datos personales?</span>
+                <span class="faq-chevron" aria-hidden="true">▾</span>
+              </button>
+            </h3>
+            <div class="faq-panel" id="sfaq-4" role="region" aria-labelledby="sfaq-btn-4" hidden>
+              <p>Desde la app abre <strong>Perfil → Exportar mis Datos</strong> o <strong>Eliminar Cuenta y Datos</strong>. También puedes consultar el procedimiento completo en <a href="/account-deletion.html">Eliminación de cuenta</a>.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- DIAGNÓSTICO DE DISPOSITIVOS PILOTO -->
+    <section class="support-card diagnostics-section" id="pilot-diagnostics" aria-labelledby="pilot-heading">
+      <div class="diag-header">
+        <div>
+          <h2 id="pilot-heading">Diagnóstico de Dispositivos Piloto</h2>
+          <p>Vista ligera de telemetría para participantes autorizados del programa piloto (<code>/v1/support/devices/light</code>).</p>
+        </div>
+        <div class="diag-controls">
+          <span class="status-pill tabular-nums" id="pilot-poll-status">En espera</span>
+          <button type="button" id="btn-pilot-toggle" class="btn-secondary btn-sm" aria-pressed="false" disabled>⏸ Pausar</button>
+        </div>
+      </div>
+
+      <form id="pilot-query-form" class="pilot-toolbar">
+        <div class="field pilot-key-field">
+          <label for="pilot-key-input">Clave de piloto (opcional, solo en memoria)</label>
+          <input type="password" id="pilot-key-input" placeholder="x-rbs-pilot-key (si el entorno piloto está habilitado)" autocomplete="off">
+        </div>
+        <button type="submit" id="btn-pilot-load" class="btn-primary">Consultar Diagnóstico</button>
+      </form>
+
+      <div id="pilot-feedback" class="diag-feedback" role="status" aria-live="polite" hidden></div>
+
+      <div class="table-scroll">
+        <table class="diag-table">
+          <thead>
+            <tr>
+              <th>Dispositivo</th>
+              <th>Build / Huella</th>
+              <th>Batería</th>
+              <th>Malla BLE</th>
+              <th>Último latido</th>
+              <th>Último aviso</th>
+            </tr>
+          </thead>
+          <tbody id="pilot-devices-body">
+            <tr>
+              <td colspan="6" class="table-empty">Pulsa «Consultar Diagnóstico» para verificar el estado de los dispositivos piloto.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="support-footer">
+    <div class="support-container footer-row">
+      <div>&copy; 2026 Ruta Biker Sync · Plataforma local-first para motociclistas.</div>
+      <div class="footer-links">
+        <a href="/">Inicio</a>
+        <a href="/rodadas">Rodadas</a>
+        <a href="/privacy.html">Privacidad</a>
+        <a href="/terms.html">Términos</a>
+        <a href="/account-deletion.html">Eliminar cuenta</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/soporte.js?v=20261204"></script>
+</body>
+</html>
