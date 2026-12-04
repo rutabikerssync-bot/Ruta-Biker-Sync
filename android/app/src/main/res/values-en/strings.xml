@@ -118,7 +118,15 @@
 
     <!-- Screen 2: Rides -->
     <string name="rides_title">RIDES</string>
-    <string name="rides_weather_default">Weather: 28°C · Clear</string>
+    <string name="rides_history_btn">Ride Logbook</string>
+    <string name="rides_status_convoy_active">Active convoy · %1$d riders in mesh</string>
+    <string name="rides_status_ride_active">Ride active · BLE mesh online</string>
+    <string name="rides_status_club_ready">Club: %1$s · BLE mesh ready</string>
+    <string name="rides_status_mesh_ready">Off-grid BLE mesh ready to ride</string>
+    <string name="rides_free_ride_title">Free Ride</string>
+    <string name="rides_free_ride_badge">Free Mode</string>
+    <string name="rides_free_ride_desc">Free Mode (no club log, no gamification)</string>
+    <string name="rides_btn_plan_free_ride">🗺️ Plan Route</string>
     <string name="rides_next_ride">Next Ride</string>
     <string name="rides_no_scheduled">No rides scheduled</string>
     <string name="rides_no_scheduled_desc">Create a ride with your club or start a free ride.</string>

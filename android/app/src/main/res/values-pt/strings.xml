@@ -118,7 +118,15 @@
 
     <!-- Tela 2: Rolês -->
     <string name="rides_title">ROLÊS</string>
-    <string name="rides_weather_default">Clima: 28°C · Ensolarado</string>
+    <string name="rides_history_btn">Diário de Rotas</string>
+    <string name="rides_status_convoy_active">Comboio ativo · %1$d pilotos na malha</string>
+    <string name="rides_status_ride_active">Rota em andamento · Malha BLE ativa</string>
+    <string name="rides_status_club_ready">Clube: %1$s · Malha BLE pronta</string>
+    <string name="rides_status_mesh_ready">Malha BLE off-grid pronta para rodar</string>
+    <string name="rides_free_ride_title">Rota Livre</string>
+    <string name="rides_free_ride_badge">Modo Livre</string>
+    <string name="rides_free_ride_desc">Modo Livre (sem registro de clube, sem gamificação)</string>
+    <string name="rides_btn_plan_free_ride">🗺️ Planejar</string>
     <string name="rides_next_ride">Próximo Rolê</string>
     <string name="rides_no_scheduled">Nenhum rolê agendado</string>
     <string name="rides_no_scheduled_desc">Crie um rolê com seu clube ou inicie um rolê livre.</string>

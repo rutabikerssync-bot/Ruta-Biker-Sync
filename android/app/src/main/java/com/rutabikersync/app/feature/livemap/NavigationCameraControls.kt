@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -20,12 +21,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.rutabikersync.app.ui.theme.DarkCardElevated
 import com.rutabikersync.app.ui.theme.HeritageCopper
-import com.rutabikersync.app.ui.theme.HeritageLeatherBrown
 
 /**
  * Control compacto de re-centrado de cámara bajo la brújula N.
@@ -40,12 +43,13 @@ fun NavigationCameraControls(
 ) {
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         NavCameraChip(
             icon = Icons.Default.MyLocation,
             label = "Re-centrar",
+            a11yLabel = "Re-centrar cámara en mi motocicleta",
             active = navCameraMode == NavCameraMode.FOLLOW_HEADING_3D,
             onClick = onRecenter
         )
@@ -53,6 +57,7 @@ fun NavigationCameraControls(
             NavCameraChip(
                 icon = Icons.Default.Groups,
                 label = "Convoy",
+                a11yLabel = "Mostrar vista general del convoy y ruta",
                 active = navCameraMode == NavCameraMode.ROUTE_OVERVIEW,
                 onClick = onOverview
             )
@@ -64,39 +69,46 @@ fun NavigationCameraControls(
 private fun NavCameraChip(
     icon: ImageVector,
     label: String,
+    a11yLabel: String,
     active: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier = modifier
-            .widthIn(min = 68.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .widthIn(min = 74.dp)
+            .heightIn(min = CockpitHudStyle.MIN_GLOVE_CONTROL_DP.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(
-                if (active) HeritageCopper.copy(alpha = 0.85f) else DarkCardElevated.copy(alpha = 0.78f)
+                if (active) HeritageCopper else CockpitHudStyle.HighContrastDarkSurface
             )
             .border(
-                1.2.dp,
-                HeritageCopper.copy(alpha = if (active) 1f else 0.5f),
-                RoundedCornerShape(12.dp)
+                1.5.dp,
+                if (active) Color(0xFFFFEEBA) else Color(0xFFC5A059),
+                RoundedCornerShape(14.dp)
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .semantics { contentDescription = a11yLabel }
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
-            tint = if (active) Color.White else HeritageCopper,
-            modifier = Modifier.size(16.dp)
+            contentDescription = null,
+            tint = if (active) Color.White else Color(0xFFC5A059),
+            modifier = Modifier.size(20.dp)
         )
         Text(
             text = label,
-            color = if (active) Color.White else HeritageLeatherBrown,
+            color = Color.White,
             fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            lineHeight = 11.sp
+            fontSize = 12.sp,
+            lineHeight = 14.sp
         )
     }
 }

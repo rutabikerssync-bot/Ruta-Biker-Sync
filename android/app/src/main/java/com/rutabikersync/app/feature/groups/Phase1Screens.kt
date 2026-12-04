@@ -43,6 +43,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -83,6 +84,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.BitmapFactory
@@ -106,6 +108,112 @@ import com.rutabikersync.app.ui.components.skeleton.UiState
 import com.rutabikersync.app.ui.theme.BikerColors
 import com.rutabikersync.app.core.uxtest.UxTestTracker
 
+enum class ClubBannerTone {
+    ERROR,
+    WARNING,
+    SUCCESS
+}
+
+object ClubBannerClassifier {
+    fun classify(message: String, isPending: Boolean = ClubRsvpUi.isPendingBanner(message)): ClubBannerTone {
+        val lower = message.lowercase()
+        val isError = message.startsWith("🔴") ||
+            message.startsWith("❌") ||
+            message.startsWith("⚠️") ||
+            message.startsWith("Error", ignoreCase = true) ||
+            lower.contains("offline") ||
+            lower.contains("fallo") ||
+            lower.contains("failed to connect") ||
+            lower.contains("timeout") ||
+            lower.contains("rechaz") ||
+            lower.contains("revertida") ||
+            lower.contains("no se pudo")
+        if (isError) return ClubBannerTone.ERROR
+        if (isPending || message.startsWith("🛡️") || message.contains("Estatuto", ignoreCase = true)) {
+            return ClubBannerTone.WARNING
+        }
+        return ClubBannerTone.SUCCESS
+    }
+}
+
+@Composable
+private fun ClubStatusBanner(
+    message: String,
+    isPending: Boolean,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tone = ClubBannerClassifier.classify(message, isPending)
+    val bgColor = when (tone) {
+        ClubBannerTone.ERROR -> Color(0xFF3B1219)
+        ClubBannerTone.WARNING -> Color(0xFF2B2113)
+        ClubBannerTone.SUCCESS -> Color(0xFF132A1F)
+    }
+    val borderColor = when (tone) {
+        ClubBannerTone.ERROR -> Color(0xFFF87171)
+        ClubBannerTone.WARNING -> Color(0xFFC5A059)
+        ClubBannerTone.SUCCESS -> Color(0xFF34D399)
+    }
+    val textColor = when (tone) {
+        ClubBannerTone.ERROR -> Color(0xFFFEE2E2)
+        ClubBannerTone.WARNING -> Color(0xFFFEF08A)
+        ClubBannerTone.SUCCESS -> Color(0xFFD1FAE5)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(bgColor, RoundedCornerShape(12.dp))
+            .border(1.2.dp, borderColor, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = message,
+                color = textColor,
+                fontSize = 13.sp,
+                fontWeight = if (tone != ClubBannerTone.SUCCESS) FontWeight.SemiBold else FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            if (!isPending) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Close,
+                        contentDescription = "Cerrar aviso",
+                        tint = textColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+        if (tone == ClubBannerTone.ERROR) {
+            OutlinedButton(
+                onClick = onRetry,
+                border = BorderStroke(1.2.dp, Color(0xFFF87171)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFEE2E2)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = stringResource(id = R.string.action_retry),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+        }
+    }
+}
+
 /**
  * Pestaña Grupo (SCREENS.md D1–D9) con soporte completo para StateHost y Skeletons (SKELETONS.md §7).
  */
@@ -125,6 +233,19 @@ fun GroupsMainTabScreen(
     val rsvpPendingCount by viewModel.rsvpPendingCount.collectAsState()
     val showClubRoutes by viewModel.showClubRoutes.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
+
+    val hasSubScreen = showClubRoutes ||
+        selectedMemberUserId != null ||
+        selectedInvitationId != null ||
+        (selectedGroupId != null && selectedGroupId != "OVERVIEW")
+    BackHandler(enabled = hasSubScreen) {
+        when {
+            showClubRoutes -> viewModel.closeClubRoutes()
+            selectedMemberUserId != null -> viewModel.selectMember(null)
+            selectedInvitationId != null -> viewModel.selectInvitation(null)
+            selectedGroupId != null && selectedGroupId != "OVERVIEW" -> viewModel.selectGroup("OVERVIEW")
+        }
+    }
 
     // Fase 5: vista informativa de convocatorias; la respuesta se da en PARTICIPANTES.
     if (showClubRoutes) {
@@ -174,39 +295,12 @@ fun GroupsMainTabScreen(
 
         val currentBanner = ClubRsvpUi.bannerMessage(banner, rsvpPendingCount)
         if (currentBanner != null) {
-            val isPending = ClubRsvpUi.isPendingBanner(currentBanner)
-            val isAlertOrWarning = isPending || currentBanner.startsWith("🛡️") || currentBanner.startsWith("Error") || currentBanner.contains("Estatuto") || currentBanner.contains("Rechazado")
-            val bannerTextColor = if (isAlertOrWarning) Color(0xFFF5D061) else BikerColors.StatusGreen
-            val bannerBorderColor = if (isAlertOrWarning) Color(0xFFD4AF37) else Color.Transparent
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF241C15), RoundedCornerShape(8.dp))
-                    .border(1.dp, bannerBorderColor, RoundedCornerShape(8.dp))
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = currentBanner,
-                    color = bannerTextColor,
-                    fontSize = 13.sp,
-                    fontWeight = if (isAlertOrWarning) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.weight(1f)
-                )
-                // El aviso de pendientes no se puede cerrar: se retira solo al sincronizar.
-                if (!isPending) {
-                    Icon(
-                        imageVector = AppIcons.Close,
-                        contentDescription = null,
-                        tint = BikerColors.TextSecondary,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clickable { viewModel.clearBanner() }
-                    )
-                }
-            }
+            ClubStatusBanner(
+                message = currentBanner,
+                isPending = ClubRsvpUi.isPendingBanner(currentBanner),
+                onRetry = { viewModel.syncWithBackend() },
+                onDismiss = { viewModel.clearBanner() }
+            )
         }
 
         StateHost(
@@ -376,6 +470,7 @@ fun GroupsMainTabScreen(
                 }
             }
         }
+        Spacer(modifier = Modifier.height(28.dp))
     }
 }
 
@@ -578,8 +673,8 @@ private fun GroupsOverviewScreenD1(
                     )
                     Text(
                         text = "• Estructura: ${selectedTier.structureDescription}",
-                        color = Color(0xFF9E9285),
-                        fontSize = 10.sp
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp
                     )
                 }
             }
@@ -606,7 +701,7 @@ private fun GroupsOverviewScreenD1(
                 icon = AppIcons.TabGroups
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Enlace sutil secundario para escanear QR de co-liderazgo
             Text(
@@ -616,9 +711,10 @@ private fun GroupsOverviewScreenD1(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(6.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable { showScanOptionForLeader = !showScanOptionForLeader }
-                    .padding(vertical = 6.dp, horizontal = 10.dp)
+                    .padding(vertical = 12.dp, horizontal = 12.dp)
             )
 
             if (showScanOptionForLeader) {

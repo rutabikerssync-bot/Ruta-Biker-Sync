@@ -170,6 +170,7 @@ fun HeritageBrassButton(
     enabled: Boolean = true
 ) {
     val isDark = HeritageTheme.colors.isDark
+    val haptics = LocalHapticFeedback.current
 
     val buttonBgColors = if (!isDark) {
         // Heritage Warm: Cobre profundo / Terracota quemado elegante
@@ -223,7 +224,10 @@ fun HeritageBrassButton(
                 brush = Brush.verticalGradient(colors = buttonBorderColors),
                 shape = RoundedCornerShape(14.dp)
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -262,7 +266,7 @@ fun HeritageEmblemBadge(
     modifier: Modifier = Modifier,
     badgeSize: Dp = 44.dp,
     iconSize: Dp = 22.dp,
-    glowColor: Color = Color(0xFFF3C766)
+    glowColor: Color = Color(0xFFC5A059)
 ) {
     val isBright = HeritageTheme.isBrightRider
     Box(
@@ -308,11 +312,11 @@ fun HeritageEmblemBadge(
                 } else {
                     Brush.sweepGradient(
                         colors = listOf(
-                            Color(0xFFF6CE74),
-                            Color(0xFF8A550C),
-                            Color(0xFFF6CE74),
-                            Color(0xFFB8781B),
-                            Color(0xFFF6CE74)
+                            Color(0xFFE8CE8A),
+                            Color(0xFF8C6A2E),
+                            Color(0xFFC5A059),
+                            Color(0xFFA6813E),
+                            Color(0xFFE8CE8A)
                         )
                     )
                 },
@@ -330,7 +334,7 @@ fun HeritageEmblemBadge(
             Icon(
                 imageVector = imageVector,
                 contentDescription = contentDescription,
-                tint = if (isBright && (glowColor == Color(0xFFF3C766) || glowColor == Color(0xFFD4AF37))) Color(0xFF1769E0) else glowColor,
+                tint = if (isBright && (glowColor == Color(0xFFF3C766) || glowColor == Color(0xFFD4AF37) || glowColor == Color(0xFFC5A059))) Color(0xFF1769E0) else glowColor,
                 modifier = Modifier.size(iconSize)
             )
         }
@@ -767,6 +771,7 @@ fun HeritageBottomNavigationBar(
     )
 
     val isDark = HeritageTheme.colors.isDark
+    val haptics = LocalHapticFeedback.current
     val barBg = if (!isDark) HeritageTheme.colors.surface else Color(0xFF111317)
     val borderCol = HeritageTheme.colors.borderSubtle
     val barBorderBrush = if (!isDark) {
@@ -774,8 +779,8 @@ fun HeritageBottomNavigationBar(
     } else {
         Brush.horizontalGradient(listOf(Color(0xFF20232B), Color(0xFF434A5B), Color(0xFF20232B)))
     }
-    val activeColor = if (!isDark) HeritageTheme.colors.primary else Color(0xFFF3C766)
-    val inactiveColor = if (!isDark) HeritageTheme.colors.textSecondary else Color(0xFF7E8494)
+    val activeColor = if (!isDark) HeritageTheme.colors.primary else Color(0xFFC5A059)
+    val inactiveColor = if (!isDark) HeritageTheme.colors.textSecondary else Color(0xFFA0A8B8)
 
     Surface(
         color = barBg,
@@ -802,8 +807,12 @@ fun HeritageBottomNavigationBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { onTabSelected(index) }
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTabSelected(index)
+                        }
                         .padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -826,7 +835,7 @@ fun HeritageBottomNavigationBar(
                         Text(
                             text = title,
                             color = itemColor,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
                         // Indicador inferior con píldora
