@@ -3,18 +3,16 @@ package com.rutabikersync.app.feature.groups
 import androidx.lifecycle.viewModelScope
 import com.rutabikersync.app.core.network.ClubApiClient
 import com.rutabikersync.app.core.network.TokenCipherStore
-import kotlinx.coroutines.Dispatchers
+import com.rutabikersync.app.testing.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -41,7 +39,10 @@ class Phase1ViewModelPollingAndRidesTest {
         }
     }
 
-    private lateinit var testDispatcher: TestDispatcher
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule { StandardTestDispatcher() }
+
+    private val testDispatcher get() = mainDispatcherRule.testDispatcher
     private lateinit var serverSocket: ServerSocket
     private lateinit var serverThread: Thread
     private val running = AtomicBoolean(true)
@@ -52,8 +53,6 @@ class Phase1ViewModelPollingAndRidesTest {
 
     @Before
     fun setUp() {
-        testDispatcher = StandardTestDispatcher()
-        Dispatchers.setMain(testDispatcher)
         groupsGetCount.set(0)
         ridesGetCount.set(0)
         running.set(true)
@@ -109,16 +108,21 @@ class Phase1ViewModelPollingAndRidesTest {
         createdViewModels.clear()
         running.set(false)
         runCatching { serverSocket.close() }
-        Dispatchers.resetMain()
+        runCatching { serverThread.join(1_000) }
     }
 
     @Test
     fun `en una hora virtual Phase1ViewModel no supera 60 GET a v1 groups y no consulta v1 rides en polling`() {
-        val apiClient = ClubApiClient(baseUrl = baseUrl, tokenStore = InMemoryTokenStore())
+        val apiClient = ClubApiClient(
+            baseUrl = baseUrl,
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = testDispatcher
+        )
         val repo = ClubRepository(apiClient = apiClient)
         val vm = Phase1ViewModel(
             repository = repo,
-            syncDispatcher = testDispatcher
+            syncDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
         ).also { createdViewModels.add(it) }
 
         val stepMs = 5_000L
@@ -126,11 +130,7 @@ class Phase1ViewModelPollingAndRidesTest {
         for (step in 0 until totalSteps) {
             testDispatcher.scheduler.advanceTimeBy(stepMs)
             testDispatcher.scheduler.runCurrent()
-            if (step % 13 == 0) {
-                Thread.sleep(5)
-            }
         }
-        Thread.sleep(25)
         testDispatcher.scheduler.runCurrent()
 
         val count = groupsGetCount.get()
@@ -147,16 +147,20 @@ class Phase1ViewModelPollingAndRidesTest {
 
     @Test
     fun `syncWithBackend aplica debounce ante rafagas de llamadas`() {
-        val apiClient = ClubApiClient(baseUrl = baseUrl, tokenStore = InMemoryTokenStore())
+        val apiClient = ClubApiClient(
+            baseUrl = baseUrl,
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = testDispatcher
+        )
         val repo = ClubRepository(apiClient = apiClient)
         val vm = Phase1ViewModel(
             repository = repo,
-            syncDispatcher = testDispatcher
+            syncDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
         ).also { createdViewModels.add(it) }
 
         testDispatcher.scheduler.advanceTimeBy(Phase1ViewModel.SYNC_DEBOUNCE_MS + 100L)
         testDispatcher.scheduler.runCurrent()
-        Thread.sleep(25)
         val baseline = groupsGetCount.get()
 
         repeat(8) {
@@ -165,7 +169,6 @@ class Phase1ViewModelPollingAndRidesTest {
         }
         testDispatcher.scheduler.advanceTimeBy(Phase1ViewModel.SYNC_DEBOUNCE_MS + 100L)
         testDispatcher.scheduler.runCurrent()
-        Thread.sleep(25)
 
         val afterBurst = groupsGetCount.get()
         assertEquals(
@@ -176,8 +179,12 @@ class Phase1ViewModelPollingAndRidesTest {
     }
 
     @Test
-    fun `peticiones a v1 rides se ejecutan bajo demanda cuando corresponde`() = runBlocking {
-        val apiClient = ClubApiClient(baseUrl = baseUrl, tokenStore = InMemoryTokenStore())
+    fun `peticiones a v1 rides se ejecutan bajo demanda cuando corresponde`() = runTest(testDispatcher) {
+        val apiClient = ClubApiClient(
+            baseUrl = baseUrl,
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = testDispatcher
+        )
         assertEquals(0, ridesGetCount.get())
 
         val rosterRes = apiClient.fetchRideRoster("ride-42")

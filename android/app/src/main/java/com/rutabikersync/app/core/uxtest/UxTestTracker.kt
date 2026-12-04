@@ -304,6 +304,19 @@ object UxTestTracker {
         _simulatedAlertEvent.value = null
     }
 
+    @Synchronized
+    fun resetForTesting() {
+        _participantId.value = "P1"
+        _leaderShortId.value = 1u
+        _activeTaskId.value = null
+        _sosMeshBroadcastEnabled.value = false
+        _simulatedAlertEvent.value = null
+        taskStartTimes.clear()
+        taskDurationsSeconds.clear()
+        taskResults.clear()
+        events.clear()
+    }
+
     fun shareReportJson(context: Context) {
         val json = exportReportJson(context)
         saveReportToFile(context)

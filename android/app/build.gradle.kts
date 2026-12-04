@@ -1,4 +1,3 @@
-import java.io.ByteArrayOutputStream
 import java.util.Properties
 
 plugins {
@@ -16,21 +15,15 @@ android {
     compileSdk = 36
 
     val gitCommit: String = runCatching {
-        val stdout = ByteArrayOutputStream()
-        project.exec {
+        providers.exec {
             commandLine("git", "rev-parse", "--short", "HEAD")
-            standardOutput = stdout
-        }
-        stdout.toString().trim()
+        }.standardOutput.asText.get().trim()
     }.getOrDefault("unknown")
 
     val gitDirty: Boolean = runCatching {
-        val stdout = ByteArrayOutputStream()
-        project.exec {
+        providers.exec {
             commandLine("git", "status", "--porcelain")
-            standardOutput = stdout
-        }
-        stdout.toString().trim().isNotEmpty()
+        }.standardOutput.asText.get().trim().isNotEmpty()
     }.getOrDefault(false)
 
     val localProperties = Properties().apply {
@@ -112,8 +105,13 @@ android {
         .map { (p, e) -> "-P$p / $e" }
     val releaseSigningReady = releaseSigningMissing.isEmpty()
     val releaseSigningKeystoreMissingFile = releaseSigningReady && !file(releaseKeystorePath).exists()
-    val isReleaseTaskRequested = gradle.startParameter.taskNames.any {
-        it.contains("Release", ignoreCase = true) || it.contains("bundleStandard", ignoreCase = true) || it.contains("assembleStandard", ignoreCase = true)
+    val isReleaseTaskRequested = gradle.startParameter.taskNames.any { rawName ->
+        val task = rawName.substringAfterLast(':')
+        task.contains("Release", ignoreCase = true) ||
+            task.equals("assembleStandard", ignoreCase = true) ||
+            task.equals("bundleStandard", ignoreCase = true) ||
+            task.equals("assemble", ignoreCase = true) ||
+            task.equals("bundle", ignoreCase = true)
     }
     if (isReleaseTaskRequested) {
         if (!releaseSigningReady) {
@@ -237,6 +235,10 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2)
+            it.forkEvery = 0
+        }
     }
 }
 
@@ -339,13 +341,9 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.kotlinx.serialization.cbor)
     implementation(libs.androidx.datastore)
     implementation(libs.androidx.work)
 
-    implementation(libs.play.billing)
-    implementation(libs.play.nearby)
-    implementation(libs.play.integrity)
     implementation(libs.maplibre)
     implementation(libs.tink)
     implementation(libs.concentus)
@@ -358,7 +356,6 @@ dependencies {
     implementation(libs.google.id)
     implementation(libs.mlkit.barcode)
     implementation(libs.zxing.core)
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // 7.1.2: Notificaciones Push FCM
     implementation(platform(libs.firebase.bom))
@@ -366,6 +363,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.play.billing)
     testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.test.ext)
     // testInstrumentationRunner apunta a AndroidJUnitRunner: debe estar en el APK de tests.

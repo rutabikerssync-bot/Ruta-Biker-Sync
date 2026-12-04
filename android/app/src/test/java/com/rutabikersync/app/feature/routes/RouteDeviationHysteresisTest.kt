@@ -1,14 +1,19 @@
 package com.rutabikersync.app.feature.routes
 
+import com.rutabikersync.app.testing.SingletonResetRule
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 class RouteDeviationHysteresisTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
     private val route = listOf(
         LatLngPoint(0.0, 0.0),
         LatLngPoint(0.01, 0.0)

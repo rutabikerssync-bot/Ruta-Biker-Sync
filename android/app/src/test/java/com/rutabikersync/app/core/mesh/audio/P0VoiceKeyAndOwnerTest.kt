@@ -2,9 +2,15 @@ package com.rutabikersync.app.core.mesh.audio
 
 import com.rutabikersync.app.core.mesh.MeshHeader
 import com.rutabikersync.app.core.mesh.MeshRelayEngine
+import com.rutabikersync.app.testing.SingletonResetRule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -13,9 +19,11 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 /** P0.4: clave PTT derivada del manifiesto, fail-closed y dueño único del motor. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class P0VoiceKeyAndOwnerTest {
 
     private class FakeAudioFocusController : AudioFocusController {
@@ -23,13 +31,25 @@ class P0VoiceKeyAndOwnerTest {
         override fun abandonPttFocus() = Unit
     }
 
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
+
     private lateinit var scope: CoroutineScope
+    private lateinit var testIoDispatcher: TestDispatcher
     private val clubId: UInt = 0x52425301u
 
     @Before
     fun setUp() {
+        testIoDispatcher = StandardTestDispatcher()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         PttAudioEngineHolder.release()
+    }
+
+    @After
+    fun tearDown() {
+        PttAudioEngineHolder.release()
+        scope.cancel()
+        testIoDispatcher.cancel()
     }
 
     @Test
@@ -91,7 +111,8 @@ class P0VoiceKeyAndOwnerTest {
             localShortId = 1u,
             activeRelayEngine = mesh,
             audioFocusController = FakeAudioFocusController(),
-            pttKey = pttKey
+            pttKey = pttKey,
+            ioDispatcher = testIoDispatcher
         )!!
 
         install()
@@ -138,7 +159,8 @@ class P0VoiceKeyAndOwnerTest {
             localShortId = 1u,
             activeRelayEngine = mesh,
             audioFocusController = FakeAudioFocusController(),
-            pttKey = pttKey
+            pttKey = pttKey,
+            ioDispatcher = testIoDispatcher
         )!!
 
         val first = install()
@@ -166,7 +188,8 @@ class P0VoiceKeyAndOwnerTest {
             localShortId = 1u,
             activeRelayEngine = relay,
             audioFocusController = FakeAudioFocusController(),
-            pttKey = pttKey
+            pttKey = pttKey,
+            ioDispatcher = testIoDispatcher
         )!!
 
         fun packet(sequence: Int) = VoicePacket(

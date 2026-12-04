@@ -6,10 +6,12 @@ import com.rutabikersync.app.core.mesh.text.TacticalChatMessage
 import com.rutabikersync.app.core.mesh.text.TacticalChatStore
 import com.rutabikersync.app.core.mesh.text.TextMessageCrypto
 import com.rutabikersync.app.core.mesh.text.TextMessagePacket
+import com.rutabikersync.app.testing.SingletonResetRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -23,6 +25,9 @@ import org.junit.Test
  * 5. Ciclo de entrega y ACK: transición de DeliveryStatus (SENT -> ACK_RECEIVED).
  */
 class TacticalChatScreenTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     private val testRideKey = ByteArray(32) { (it + 7).toByte() }
     private val testClubNetworkId: UInt = 0x52425301u

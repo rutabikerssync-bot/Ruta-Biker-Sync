@@ -1,12 +1,17 @@
 package com.rutabikersync.app.core.uxtest
 
+import com.rutabikersync.app.testing.SingletonResetRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 class UxTestTrackerTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     @Before
     fun setUp() {

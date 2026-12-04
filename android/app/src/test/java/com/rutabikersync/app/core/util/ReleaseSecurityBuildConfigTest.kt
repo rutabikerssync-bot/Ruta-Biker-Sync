@@ -1,14 +1,19 @@
 package com.rutabikersync.app.core.util
 
 import com.rutabikersync.app.core.uxtest.UxTestTracker
+import com.rutabikersync.app.testing.SingletonResetRule
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import java.io.File
 
 class ReleaseSecurityBuildConfigTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     @Test
     fun `release buildType garantiza ALLOW_DEFAULT_TEST_RIDE_KEY en false y DEV_PANEL_ENABLED en false`() {

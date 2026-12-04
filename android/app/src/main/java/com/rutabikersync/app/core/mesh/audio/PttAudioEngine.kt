@@ -7,6 +7,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Log
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +44,7 @@ class PttAudioEngine(
     // a propósito: nunca más una clave maestra fija y predecible.
     private val clubPttKey: ByteArray? = null,
     val audioFocusController: AudioFocusController? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val onSendVoicePacket: (VoicePacket) -> Unit
 ) {
     companion object {
@@ -119,7 +121,7 @@ class PttAudioEngine(
         lastUiStatePublishMs = System.currentTimeMillis()
         _pttState.value = PttState.Transmitting(frameIndex = 0, packetsSent = voicePacketsSent.get())
 
-        recordJob = scope.launch(Dispatchers.IO) {
+        recordJob = scope.launch(ioDispatcher) {
             val minBuf = AudioRecord.getMinBufferSize(
                 OpusConfig.SAMPLE_RATE_HZ,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -289,7 +291,7 @@ class PttAudioEngine(
 
         audioFocusController?.requestPttFocus()
 
-        playbackJob = scope.launch(Dispatchers.IO) {
+        playbackJob = scope.launch(ioDispatcher) {
             val minBuf = AudioTrack.getMinBufferSize(
                 OpusConfig.SAMPLE_RATE_HZ,
                 AudioFormat.CHANNEL_OUT_MONO,

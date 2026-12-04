@@ -1,5 +1,6 @@
 package com.rutabikersync.app.core.audio
 
+import com.rutabikersync.app.testing.SingletonResetRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -19,6 +21,9 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SosTonePlayerTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     sealed class ToneEvent {
         data class ToneOn(val durationMs: Long) : ToneEvent()

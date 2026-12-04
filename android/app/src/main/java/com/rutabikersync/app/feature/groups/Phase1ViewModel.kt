@@ -41,7 +41,8 @@ class Phase1ViewModel(
     val repository: ClubRepository = ClubRepository.getInstance(),
     val invitationRepository: InvitationRepository = repository.invitationRepository,
     private val syncDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val groupsSyncIntervalMs: Long = DEFAULT_GROUPS_SYNC_INTERVAL_MS
+    private val groupsSyncIntervalMs: Long = DEFAULT_GROUPS_SYNC_INTERVAL_MS,
+    private val ioDispatcher: CoroutineDispatcher = syncDispatcher
 ) : ViewModel() {
 
     companion object {
@@ -153,7 +154,7 @@ class Phase1ViewModel(
             } catch (_: Exception) {
                 // Sin Context inicializado (tests JVM): se conserva lo ya pintado.
             }
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch(ioDispatcher) {
                 try {
                     val fresh = repository.clubRoutes.loadRoutes(groupId)
                     paintRoutes(fresh)
@@ -480,7 +481,7 @@ class Phase1ViewModel(
             _statusBanner.value = "🟢 Fastify online (status: ok) · PostgreSQL 16"
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             try {
                 val res = repository.apiClient.checkHealth()
                 res.onSuccess { apiRes ->
@@ -1164,7 +1165,7 @@ class Phase1ViewModel(
     }
 
     fun updateClubLogoFromUri(context: android.content.Context, groupId: String, uri: android.net.Uri) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             try {
                 val inputStream = context.contentResolver.openInputStream(uri)
                 val bitmap = android.graphics.BitmapFactory.decodeStream(inputStream)

@@ -3,9 +3,17 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -45,6 +53,7 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: android
@@ -80,13 +89,4 @@ jobs:
             "configuration_version": "1"
           }
           EOF
-      - name: Aislar clases de tests unitarios en JVMs separadas
-        run: |
-          cat > "$RUNNER_TEMP/rbs-test-isolation.gradle" <<'EOF'
-          allprojects {
-              tasks.withType(Test).configureEach {
-                  forkEvery = 1
-              }
-          }
-          EOF
-      - run: ./gradlew -I "$RUNNER_TEMP/rbs-test-isolation.gradle" :app:testStandardDebugUnitTest
+      - run: ./gradlew :app:testStandardDebugUnitTest

@@ -3,15 +3,22 @@ package com.rutabikersync.app.core.mesh
 import com.rutabikersync.app.core.transport.SimulatedBleMedium
 import com.rutabikersync.app.feature.badges.toTacticalBadges
 import com.rutabikersync.app.feature.routes.RideScheduleRepository
+import com.rutabikersync.app.testing.SingletonResetRule
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RideBitacoraOdometerSyncTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     @Before
     fun setup() {

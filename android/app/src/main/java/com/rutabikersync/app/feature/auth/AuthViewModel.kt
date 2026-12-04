@@ -5,7 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.rutabikersync.app.core.network.ClubApiClient
+import com.rutabikersync.app.core.network.RutaBikerMessagingService
 import com.rutabikersync.app.feature.groups.AccountType
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,7 +20,14 @@ import kotlinx.coroutines.launch
  */
 class AuthViewModel @JvmOverloads constructor(
     application: Application,
-    private val repository: IProfileRepository = ProfileRepository(application.applicationContext)
+    private val repository: IProfileRepository = ProfileRepository(application.applicationContext),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val onReadySideEffect: () -> Unit = {
+        RutaBikerMessagingService.syncFcmToken(application)
+    },
+    private val apiClientProvider: () -> ClubApiClient = {
+        ClubApiClient.getInstance()
+    }
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -81,7 +92,7 @@ class AuthViewModel @JvmOverloads constructor(
             role = role,
             clubId = clubId
         )
-        com.rutabikersync.app.core.network.RutaBikerMessagingService.syncFcmToken(getApplication())
+        onReadySideEffect()
     }
 
     /**
@@ -162,9 +173,9 @@ class AuthViewModel @JvmOverloads constructor(
 
         // Deja copia en el backend desde el onboarding para poder hidratar perfil y
         // fotos en equipos nuevos. Sin conexión el guardado local sigue siendo válido.
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             runCatching {
-                val api = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+                val api = apiClientProvider()
                 api.initContext(getApplication())
                 api.updateEnrichedProfile(updatedProfile)
             }
@@ -196,7 +207,7 @@ class AuthViewModel @JvmOverloads constructor(
             role = role,
             clubId = clubId
         )
-        com.rutabikersync.app.core.network.RutaBikerMessagingService.syncFcmToken(getApplication())
+        onReadySideEffect()
     }
 
     /**
@@ -217,7 +228,7 @@ class AuthViewModel @JvmOverloads constructor(
     suspend fun hydrateProfileFromServer(): Boolean {
         val current = _authState.value as? AuthState.Ready ?: return false
         return runCatching {
-            val api = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+            val api = apiClientProvider()
             api.initContext(getApplication())
             val response = api.getMyProfile().getOrNull() ?: return false
             if (!response.isSuccess) return false
@@ -252,7 +263,7 @@ class AuthViewModel @JvmOverloads constructor(
      */
     fun logout() {
         runCatching {
-            val api = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+            val api = apiClientProvider()
             api.accessToken = null
             api.refreshToken = null
         }

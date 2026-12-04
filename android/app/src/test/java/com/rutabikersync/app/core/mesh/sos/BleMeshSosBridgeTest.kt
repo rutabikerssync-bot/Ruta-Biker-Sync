@@ -5,8 +5,10 @@ import com.rutabikersync.app.core.network.ClubApiClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import com.rutabikersync.app.testing.SingletonResetRule
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -14,6 +16,9 @@ import org.junit.Test
  * Valida deduplicación, verificación de consentimiento del motero puente y cola persistente.
  */
 class BleMeshSosBridgeTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     private lateinit var fakeDao: FakePendingSosRetryDao
 

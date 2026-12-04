@@ -1,12 +1,20 @@
 package com.rutabikersync.app.feature.auth
 
 import android.app.Application
+import androidx.lifecycle.viewModelScope
+import com.rutabikersync.app.core.network.ClubApiClient
+import com.rutabikersync.app.core.network.TokenCipherStore
 import com.rutabikersync.app.feature.groups.AccountType
+import com.rutabikersync.app.testing.MainDispatcherRule
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
 
@@ -71,27 +79,62 @@ class FakeProfileRepository : IProfileRepository {
  * Pruebas unitarias de la máquina de estados AuthViewModel (Bloque A).
  * Verifica que ninguna pantalla principal pueda abrirse sin pasar por la cadena estricta de gates.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class AuthViewModelTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private class InMemoryTokenStore : TokenCipherStore {
+        override val isUsingHardwareAndroidKeystore: Boolean = false
+        override val requiresRelogin: Boolean = false
+        private var token: String? = null
+        override fun saveRefreshToken(refreshToken: String) { token = refreshToken }
+        override fun loadRefreshToken(): String? = token
+        override fun clear() { token = null }
+    }
 
     private lateinit var fakeRepo: FakeProfileRepository
     private lateinit var app: Application
+    private lateinit var fakeApiClient: ClubApiClient
+    private val createdViewModels = mutableListOf<AuthViewModel>()
 
     @Before
     fun setUp() {
         fakeRepo = FakeProfileRepository()
         app = Application()
+        fakeApiClient = ClubApiClient(
+            baseUrl = "http://127.0.0.1:1",
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = mainDispatcherRule.testDispatcher,
+            requestExecutorOverride = { _, _, _ -> Result.success(ClubApiClient.ApiResponse(200, null)) }
+        )
     }
+
+    @After
+    fun tearDown() {
+        createdViewModels.forEach { it.viewModelScope.cancel() }
+        createdViewModels.clear()
+    }
+
+    private fun createViewModel(): AuthViewModel = AuthViewModel(
+        application = app,
+        repository = fakeRepo,
+        ioDispatcher = mainDispatcherRule.testDispatcher,
+        onReadySideEffect = {},
+        apiClientProvider = { fakeApiClient }
+    ).also { createdViewModels.add(it) }
 
     @Test
     fun `checkSession emite NotAuthenticated si no hay sesion iniciada`() {
-        val viewModel = AuthViewModel(app, fakeRepo)
+        val viewModel = createViewModel()
         assertEquals(AuthState.NotAuthenticated, viewModel.authState.value)
     }
 
     @Test
     fun `checkSession emite NotAuthenticated si UID o email son nulos aunque isAuth sea true`() {
         fakeRepo.setAuthenticated("", "", null, null)
-        val viewModel = AuthViewModel(app, fakeRepo)
+        val viewModel = createViewModel()
         viewModel.checkSession()
         assertEquals(AuthState.NotAuthenticated, viewModel.authState.value)
     }
@@ -102,7 +145,7 @@ class AuthViewModelTest {
         val testEmail = "piloto@biker.com"
         fakeRepo.setAuthenticated(testUid, testEmail, "Piloto", null)
 
-        val viewModel = AuthViewModel(app, fakeRepo)
+        val viewModel = createViewModel()
         viewModel.checkSession()
 
         val state = viewModel.authState.value
@@ -130,7 +173,7 @@ class AuthViewModelTest {
         )
         fakeRepo.saveUserProfile(completeProfile)
 
-        val viewModel = AuthViewModel(app, fakeRepo)
+        val viewModel = createViewModel()
         viewModel.checkSession()
 
         val state = viewModel.authState.value
@@ -160,7 +203,7 @@ class AuthViewModelTest {
         fakeRepo.saveUserRole(AccountType.LEADER)
         fakeRepo.saveClubId("club-alpha-01")
 
-        val viewModel = AuthViewModel(app, fakeRepo)
+        val viewModel = createViewModel()
         viewModel.checkSession()
 
         val state = viewModel.authState.value
@@ -177,7 +220,7 @@ class AuthViewModelTest {
         val testEmail = "piloto@biker.com"
         fakeRepo.setAuthenticated(testUid, testEmail, "Piloto", null)
 
-        val viewModel = AuthViewModel(app, fakeRepo)
+        val viewModel = createViewModel()
         viewModel.checkSession()
 
         // Intento con alias de 1 letra (invalido segun UserProfile.isComplete)
@@ -213,7 +256,7 @@ class AuthViewModelTest {
         )
         fakeRepo.saveUserProfile(completeProfile)
 
-        val viewModel = AuthViewModel(app, fakeRepo)
+        val viewModel = createViewModel()
         viewModel.checkSession()
         assertTrue(viewModel.authState.value is AuthState.RoleNotChosen)
 
@@ -243,7 +286,7 @@ class AuthViewModelTest {
         )
         fakeRepo.saveUserProfile(completeProfile)
 
-        val viewModel = AuthViewModel(app, fakeRepo)
+        val viewModel = createViewModel()
         viewModel.logout()
 
         assertEquals(AuthState.NotAuthenticated, viewModel.authState.value)
