@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 
 const TEST_ADMIN_KEY = 'test-admin-key-users-club-fallback';
 
@@ -43,7 +43,7 @@ describe('Directorio admin: club y cargo del fundador sin memberships', () => {
     try {
       const pool = createPgPool(resolveTestDatabaseUrl());
       await pool.query('SELECT 1');
-      await pool.query(readInitMigrationSql());
+      await runMigrations(pool);
       db = pool;
       isDbOnline = true;
 

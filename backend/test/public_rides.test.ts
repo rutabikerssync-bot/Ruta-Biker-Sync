@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 
 function resolveTestDatabaseUrl(): string | undefined {
   if (process.env.PG_TEST_URL || process.env.DATABASE_URL) {
@@ -41,7 +41,7 @@ describe('Rodadas Abiertas: cartelera, detalle, privacidad y solicitudes', () =>
   beforeAll(async () => {
     db = createPgPool(resolveTestDatabaseUrl());
     await db.query('SELECT 1');
-    await db.query(readInitMigrationSql());
+    await runMigrations(db);
     await db.query(`
       TRUNCATE TABLE
         public_ride_join_requests, public_ride_listings, club_route_rsvps, club_routes,

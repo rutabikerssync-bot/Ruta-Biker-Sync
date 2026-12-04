@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import type { FastifyInstance } from 'fastify';
 
 describe('Fase 5: Bóveda Biker Avanzada (E2EE, Recuperación y Ficha Médica)', () => {
@@ -20,8 +20,7 @@ describe('Fase 5: Bóveda Biker Avanzada (E2EE, Recuperación y Ficha Médica)',
     const connectionString = process.env.PG_TEST_URL ?? 'postgres://rbs:rbs_dev_password@localhost:5433/rbs_test';
     db = createPgPool(connectionString);
     await db.query('SELECT 1');
-    const sql = readInitMigrationSql();
-    await db.query(sql);
+        await runMigrations(db);
 
     // Limpiar usuarios específicos de Phase 5 si quedaron remanentes
     const phase5Filter = `email LIKE '%.e2ee@rbs.dev' OR email = 'ratelimit.user@rbs.dev'`;

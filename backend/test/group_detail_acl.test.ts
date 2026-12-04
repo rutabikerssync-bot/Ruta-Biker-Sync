@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 
 function resolveTestDatabaseUrl(): string | undefined {
   if (process.env.PG_TEST_URL || process.env.DATABASE_URL) {
@@ -36,7 +36,7 @@ describe('ACL de detalle de club (GET /v1/groups/:id)', () => {
     const pool = createPgPool(resolveTestDatabaseUrl());
     await pool.query('SELECT 1');
     db = pool;
-    await db.query(readInitMigrationSql());
+    await runMigrations(db);
     await db.query(`
       TRUNCATE TABLE
         refresh_tokens, rate_limit_events, ephemeral_telemetry, imitation_reports,

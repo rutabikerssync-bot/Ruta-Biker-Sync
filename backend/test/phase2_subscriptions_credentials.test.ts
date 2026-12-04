@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { verify } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { ScryptConcurrencyLimiter } from '../src/lib/auth.js';
 import {
   CredentialKeyring,
@@ -41,8 +41,7 @@ function resolveTestDatabaseUrl(): string | undefined {
 async function createRealPostgresTestDb(): Promise<DbExecutor> {
   const pool = createPgPool(resolveTestDatabaseUrl());
   await pool.query('SELECT 1');
-  const sql = readInitMigrationSql();
-  await pool.query(sql);
+    await runMigrations(pool);
   await pool.query(`
     TRUNCATE TABLE
       refresh_tokens,
@@ -100,7 +99,8 @@ describe('Fase 2 (Bloques 2.1 y 2.2) — Ajustes de Seguridad, P7, Máquina de 6
       useFakeBilling: true,
       playVerifier,
       credentialKeyring,
-      rateLimitAuthMaxPerHour: 50
+      rateLimitAuthMaxPerHour: 50,
+      scryptOptions: { N: 1024, r: 8, p: 1 }
     });
   });
 

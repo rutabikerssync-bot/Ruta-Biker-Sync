@@ -127,10 +127,13 @@ describe('Módulo Ops — /v1/ops/*', () => {
   ];
 
   it('protege TODAS las rutas /v1/ops/* con ADMIN_API_KEY', async () => {
-    for (const route of protectedRoutes) {
+    for (let i = 0; i < protectedRoutes.length; i += 1) {
+      const route = protectedRoutes[i];
+      const probeIp = `198.51.100.${i + 10}`;
       const withoutKey = await app.inject({
         method: route.method,
         url: route.url,
+        remoteAddress: probeIp,
         payload: route.body as object
       });
       expect(withoutKey.statusCode, route.url).toBe(401);
@@ -139,6 +142,7 @@ describe('Módulo Ops — /v1/ops/*', () => {
       const withWrongKey = await app.inject({
         method: route.method,
         url: route.url,
+        remoteAddress: probeIp,
         headers: headers('clave-erronea'),
         payload: route.body as object
       });
@@ -217,6 +221,7 @@ describe('Módulo Ops — /v1/ops/*', () => {
     const isolated = await buildApp({ db: stubDb, env: { ADMIN_API_KEY: TEST_ADMIN_KEY } });
     await isolated.ready();
     try {
+      await isolated.inject({ method: 'GET', url: '/health' }); // 200 OK
       await isolated.inject({ method: 'GET', url: '/v1/ops/metrics' }); // 401 UNAUTHORIZED_OPS
       await isolated.inject({ method: 'GET', url: '/admin' }); // 404 NOT_FOUND
       dbDown = true;

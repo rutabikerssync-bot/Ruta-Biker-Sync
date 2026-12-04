@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { generateKeyPairSync, sign, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { issueSessionToken } from '../src/lib/auth.js';
 import { canonicalRideSummaryString, type RideSummaryData } from '../src/lib/credentials.js';
 import { executeRgpdPurge } from '../src/jobs/rgpdPurgeJob.js';
@@ -15,8 +15,7 @@ async function createTestDb(): Promise<{ db: DbExecutor; pool: any }> {
   const connectionString = resolveTestDatabaseUrl();
   const pool = createPgPool(connectionString);
   await pool.query('SELECT 1');
-  const sql = readInitMigrationSql();
-  await pool.query(sql);
+    await runMigrations(pool);
   await pool.query(`
     TRUNCATE TABLE
       refresh_tokens,
@@ -70,7 +69,8 @@ describe('Fase 7.1.1 — Hardening de Servidor & Backend', () => {
       db,
       logger: false,
       rateLimitAuthMaxPerHour: 10,
-      rateLimitInviteMaxPerHour: 5
+      rateLimitInviteMaxPerHour: 5,
+      scryptOptions: { N: 1024, r: 8, p: 1 }
     });
 
     // Generar par de claves Ed25519 nativo

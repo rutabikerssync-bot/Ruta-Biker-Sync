@@ -74,4 +74,18 @@ describe('Registro de migraciones de arranque', () => {
     expect(sql).toContain('idx_prl_country_board_expr');
     expect(sql).toContain('idx_subscriptions_revocations');
   });
+
+  it('registra 0033 (indices compuestos y fixes de triggers) y 0034 (telemetria piloto)', () => {
+    const sql = readInitMigrationSql();
+    const m33 = migrationSql('0033_hot_indexes_and_fixes.sql');
+    const m34 = migrationSql('0034_pilot_telemetry.sql');
+    expect(sql).toContain(m33);
+    expect(sql).toContain(m34);
+    expect(sql.indexOf(m33)).toBeGreaterThan(sql.indexOf(migrationSql('0032_query_indexes.sql')));
+    expect(sql.indexOf(m34)).toBeGreaterThan(sql.indexOf(m33));
+    expect(sql).toContain('idx_memberships_user_invite_state');
+    expect(sql).toContain('idx_consents_user_kind_created');
+    expect(sql).toContain('pilot_devices');
+    expect(sql).toContain('pilot_device_events');
+  });
 });

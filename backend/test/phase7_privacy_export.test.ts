@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import type { FastifyInstance } from 'fastify';
 
 function resolveTestDatabaseUrl(): string | undefined {
@@ -30,8 +30,7 @@ async function createTestDb(): Promise<{ db: DbExecutor; usingRealPostgres: bool
   const connectionString = resolveTestDatabaseUrl();
   const pool = createPgPool(connectionString);
   await pool.query('SELECT 1');
-  const sql = readInitMigrationSql();
-  await pool.query(sql);
+    await runMigrations(pool);
   await pool.query(`
     TRUNCATE TABLE
       refresh_tokens,
@@ -70,7 +69,7 @@ describe('Fase 7 — Privacidad, Consentimientos y Exportación RGPD (RULES R15)
     try {
       const dbSetup = await createTestDb();
       db = dbSetup.db;
-      app = await buildApp({ db });
+      app = await buildApp({ db, scryptOptions: { N: 1024, r: 8, p: 1 } });
       await app.ready();
     } catch (err: any) {
       console.warn('[phase7_privacy_export] PostgreSQL test DB offline, test skipped:', err?.message || err);

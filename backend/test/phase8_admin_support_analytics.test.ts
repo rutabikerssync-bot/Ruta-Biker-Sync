@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { verifyAdminAccess } from '../src/lib/admin.js';
 import type { FastifyInstance } from 'fastify';
 
@@ -33,8 +33,7 @@ async function createTestDb(): Promise<{ db: DbExecutor; usingRealPostgres: bool
   const connectionString = resolveTestDatabaseUrl();
   const pool = createPgPool(connectionString);
   await pool.query('SELECT 1');
-  const sql = readInitMigrationSql();
-  await pool.query(sql);
+    await runMigrations(pool);
   return { db: pool, usingRealPostgres: true };
 }
 

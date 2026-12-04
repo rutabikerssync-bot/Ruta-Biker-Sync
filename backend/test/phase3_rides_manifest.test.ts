@@ -70,7 +70,8 @@ describe('Fase 3 (Bloque 3.1) — Ciclo de vida de Rodada, Manifiesto firmado Ed
     app = await buildApp({
       db,
       useFakeBilling: true,
-      credentialKeyring
+      credentialKeyring,
+      scryptOptions: { N: 1024, r: 8, p: 1 }
     });
 
     const registerUser = async (

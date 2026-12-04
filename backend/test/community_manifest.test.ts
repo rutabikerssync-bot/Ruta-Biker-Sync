@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { verifyRideManifest } from '../src/lib/credentials.js';
 
 describe('Manifiesto comunitario para Ruta Libre (GET /v1/community/manifest)', () => {
@@ -14,7 +14,7 @@ describe('Manifiesto comunitario para Ruta Libre (GET /v1/community/manifest)', 
   beforeAll(async () => {
     const pool = createPgPool();
     await pool.query('SELECT 1');
-    await pool.query(readInitMigrationSql());
+    await runMigrations(pool);
     db = pool;
     app = await buildApp({ db });
     await app.ready();

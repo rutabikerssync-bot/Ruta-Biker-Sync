@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { withUserDb } from '../src/db/withUserDb.js';
 
 function resolveTestDatabaseUrl(): string | undefined {
@@ -41,7 +41,7 @@ describe('Ciclo de rodada: presencia, fases y ventana RSVP con reloj servidor', 
     pool = createPgPool(resolveTestDatabaseUrl());
     await pool.query('SELECT 1');
     db = pool;
-    await db.query(readInitMigrationSql());
+    await runMigrations(db);
     await db.query(`
       TRUNCATE TABLE
         club_route_rsvps, club_routes,
