@@ -1,7 +1,9 @@
 package com.rutabikersync.app.feature.routes
 
+import com.rutabikersync.app.testing.SingletonResetRule
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -15,6 +17,9 @@ import org.junit.Test
  * 6. Empty state asistido y comportamiento sin registros.
  */
 class RideHistoryScreenTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     @Before
     fun setUp() {

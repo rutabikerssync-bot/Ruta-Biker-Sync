@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -19,12 +20,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -49,11 +52,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +71,47 @@ import com.rutabikersync.app.feature.auth.ProfileRepository
 import com.rutabikersync.app.feature.auth.UserProfile
 import com.rutabikersync.app.feature.auth.Visibility
 import kotlinx.coroutines.launch
+
+object ProfileEditValidation {
+    data class ValidationResult(
+        val aliasError: String? = null,
+        val yearError: String? = null,
+        val displacementError: String? = null
+    ) {
+        val isValid: Boolean
+            get() = aliasError == null && yearError == null && displacementError == null
+    }
+
+    fun validate(
+        aliasBiker: String,
+        motorcycleYear: String,
+        motorcycleDisplacement: String
+    ): ValidationResult {
+        val trimmedAlias = aliasBiker.trim()
+        val aliasError = when {
+            trimmedAlias.isEmpty() -> "Ingresa tu apodo de piloto"
+            trimmedAlias.length < 3 -> "El apodo debe tener al menos 3 caracteres"
+            else -> null
+        }
+        val yearError = if (motorcycleYear.isNotBlank()) {
+            val year = motorcycleYear.toIntOrNull()
+            if (year == null || year !in 1950..2035) "Año inválido (1950–2035)" else null
+        } else {
+            null
+        }
+        val displacementError = if (motorcycleDisplacement.isNotBlank()) {
+            val cc = motorcycleDisplacement.toIntOrNull()
+            if (cc == null || cc !in 49..3000) "Cilindrada inválida (49–3000 cc)" else null
+        } else {
+            null
+        }
+        return ValidationResult(
+            aliasError = aliasError,
+            yearError = yearError,
+            displacementError = displacementError
+        )
+    }
+}
 
 /**
  * Pantalla completa de Edición Enriquecida de Perfil de Piloto y Motocicleta (D98).
@@ -75,11 +124,13 @@ fun ProfileEditScreen(
     onProfileSaved: (UserProfile) -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val repository = remember { ProfileRepository(context) }
 
     var aliasBiker by remember { mutableStateOf(currentProfile.aliasBiker) }
     var pinColorHex by remember { mutableStateOf(currentProfile.pinColorHex) }
+    var showValidationErrors by remember { mutableStateOf(false) }
 
     var photoBase64 by remember { mutableStateOf<String?>(currentProfile.photoBase64) }
     var photoUrl by remember { mutableStateOf<String?>(currentProfile.photoUrl) }
@@ -99,24 +150,23 @@ fun ProfileEditScreen(
     var motorcycleVisibility by remember { mutableStateOf(currentProfile.motorcycleVisibility) }
 
     var isSaving by remember { mutableStateOf(false) }
+    BackHandler(enabled = !isSaving) { onNavigateBack() }
 
-    val avatarBitmap = remember(photoBase64) {
-        if (!photoBase64.isNullOrBlank()) {
-            runCatching {
-                val bytes = Base64.decode(photoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else null
-    }
+    val validation = ProfileEditValidation.validate(
+        aliasBiker = aliasBiker,
+        motorcycleYear = motorcycleYear,
+        motorcycleDisplacement = motorcycleDisplacement
+    )
 
-    val motoBitmap = remember(motorcyclePhotoBase64) {
-        if (!motorcyclePhotoBase64.isNullOrBlank()) {
-            runCatching {
-                val bytes = Base64.decode(motorcyclePhotoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else null
-    }
+    val avatarBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = photoBase64,
+        maxDimPx = 256
+    )
+
+    val motoBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = motorcyclePhotoBase64,
+        maxDimPx = 512
+    )
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -246,20 +296,28 @@ fun ProfileEditScreen(
                     OutlinedTextField(
                         value = aliasBiker,
                         onValueChange = { aliasBiker = it },
-                        label = { Text("Apodo de rider", color = Color(0xFF94A3B8)) },
+                        label = { Text("Apodo de rider", color = Color(0xFFCBD5E1)) },
+                        singleLine = true,
+                        isError = showValidationErrors && validation.aliasError != null,
+                        supportingText = if (showValidationErrors && validation.aliasError != null) {
+                            { Text(validation.aliasError, color = Color(0xFFF87171), fontSize = 12.sp) }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
                             focusedBorderColor = Color(0xFFE5B869),
-                            unfocusedBorderColor = Color(0xFF333B4F)
+                            unfocusedBorderColor = Color(0xFF333B4F),
+                            errorBorderColor = Color(0xFFF87171)
                         )
                     )
 
-                    // Selector de Color de Pin
+                    // Selector de Color de Pin (objetivos táctiles >= 48 dp)
                     Text(
                         text = "Color de tu pin en el mapa:",
-                        color = Color(0xFF94A3B8),
+                        color = Color(0xFFCBD5E1),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.align(Alignment.Start)
@@ -274,16 +332,24 @@ fun ProfileEditScreen(
                             val isSelected = pinColorHex.equals(hex, ignoreCase = true)
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(color)
-                                    .border(
-                                        width = if (isSelected) 3.dp else 1.dp,
-                                        color = if (isSelected) Color.White else Color(0xFF3E4455),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { pinColorHex = hex }
-                            )
+                                    .semantics { contentDescription = "Seleccionar color de pin $hex" }
+                                    .clickable { pinColorHex = hex },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                        .border(
+                                            width = if (isSelected) 3.dp else 1.dp,
+                                            color = if (isSelected) Color.White else Color(0xFF3E4455),
+                                            shape = CircleShape
+                                        )
+                                )
+                            }
                         }
                     }
 
@@ -318,8 +384,11 @@ fun ProfileEditScreen(
                         OutlinedTextField(
                             value = motorcycleBrand,
                             onValueChange = { motorcycleBrand = it },
-                            label = { Text("Marca", color = Color(0xFF94A3B8)) },
-                            placeholder = { Text("Ej. BMW", color = Color(0xFF475569)) },
+                            label = { Text("Marca", color = Color(0xFFCBD5E1)) },
+                            placeholder = { Text("Ej. BMW", color = Color(0xFF94A3B8)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
                             modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
@@ -332,8 +401,11 @@ fun ProfileEditScreen(
                         OutlinedTextField(
                             value = motorcycleModel,
                             onValueChange = { motorcycleModel = it },
-                            label = { Text("Modelo", color = Color(0xFF94A3B8)) },
-                            placeholder = { Text("Ej. R1250GS", color = Color(0xFF475569)) },
+                            label = { Text("Modelo", color = Color(0xFFCBD5E1)) },
+                            placeholder = { Text("Ej. R1250GS", color = Color(0xFF94A3B8)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                             modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
@@ -348,28 +420,42 @@ fun ProfileEditScreen(
                         OutlinedTextField(
                             value = motorcycleDisplacement,
                             onValueChange = { motorcycleDisplacement = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Cilindrada (cc)", color = Color(0xFF94A3B8)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            label = { Text("Cilindrada (cc)", color = Color(0xFFCBD5E1)) },
+                            singleLine = true,
+                            isError = showValidationErrors && validation.displacementError != null,
+                            supportingText = if (showValidationErrors && validation.displacementError != null) {
+                                { Text(validation.displacementError, color = Color(0xFFF87171), fontSize = 12.sp) }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
                             modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
                                 unfocusedTextColor = Color.White,
                                 focusedBorderColor = Color(0xFFE5B869),
-                                unfocusedBorderColor = Color(0xFF333B4F)
+                                unfocusedBorderColor = Color(0xFF333B4F),
+                                errorBorderColor = Color(0xFFF87171)
                             )
                         )
 
                         OutlinedTextField(
                             value = motorcycleYear,
                             onValueChange = { if (it.length <= 4) motorcycleYear = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Año", color = Color(0xFF94A3B8)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            label = { Text("Año", color = Color(0xFFCBD5E1)) },
+                            singleLine = true,
+                            isError = showValidationErrors && validation.yearError != null,
+                            supportingText = if (showValidationErrors && validation.yearError != null) {
+                                { Text(validation.yearError, color = Color(0xFFF87171), fontSize = 12.sp) }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                             modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
                                 unfocusedTextColor = Color.White,
                                 focusedBorderColor = Color(0xFFE5B869),
-                                unfocusedBorderColor = Color(0xFF333B4F)
+                                unfocusedBorderColor = Color(0xFF333B4F),
+                                errorBorderColor = Color(0xFFF87171)
                             )
                         )
                     }
@@ -378,8 +464,11 @@ fun ProfileEditScreen(
                         OutlinedTextField(
                             value = motorcycleColor,
                             onValueChange = { motorcycleColor = it },
-                            label = { Text("Color", color = Color(0xFF94A3B8)) },
-                            placeholder = { Text("Ej. Negro", color = Color(0xFF475569)) },
+                            label = { Text("Color", color = Color(0xFFCBD5E1)) },
+                            placeholder = { Text("Ej. Negro", color = Color(0xFF94A3B8)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
                             modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
@@ -392,8 +481,11 @@ fun ProfileEditScreen(
                         OutlinedTextField(
                             value = motorcycleSerial,
                             onValueChange = { motorcycleSerial = it.uppercase() },
-                            label = { Text("Serial / VIN", color = Color(0xFF94A3B8)) },
-                            placeholder = { Text("Nº motor/VIN", color = Color(0xFF475569)) },
+                            label = { Text("Serial / VIN", color = Color(0xFFCBD5E1)) },
+                            placeholder = { Text("Nº motor/VIN", color = Color(0xFF94A3B8)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                             modifier = Modifier.weight(1.2f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
@@ -407,9 +499,11 @@ fun ProfileEditScreen(
                     OutlinedTextField(
                         value = motorcyclePlate,
                         onValueChange = { motorcyclePlate = it.uppercase() },
-                        label = { Text("Número de Placa / Matrícula", color = Color(0xFF94A3B8)) },
-                        placeholder = { Text("Ej. AB123CD", color = Color(0xFF475569)) },
+                        label = { Text("Número de Placa / Matrícula", color = Color(0xFFCBD5E1)) },
+                        placeholder = { Text("Ej. AB123CD", color = Color(0xFF94A3B8)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
@@ -465,8 +559,10 @@ fun ProfileEditScreen(
             // Botón Guardar Perfil
             Button(
                 onClick = {
-                    if (aliasBiker.trim().length < 3) {
-                        Toast.makeText(context, "El apodo de rider debe tener al menos 3 caracteres", Toast.LENGTH_SHORT).show()
+                    showValidationErrors = true
+                    if (!validation.isValid) {
+                        val firstError = validation.aliasError ?: validation.displacementError ?: validation.yearError ?: "Revisa los campos marcados"
+                        Toast.makeText(context, firstError, Toast.LENGTH_SHORT).show()
                         return@Button
                     }
                     isSaving = true

@@ -250,7 +250,7 @@ fun RouteListScreen(
                     contentPadding = PaddingValues(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(routesList) { routeItem ->
+                    items(routesList, key = { it.id }) { routeItem ->
                         val isDownloaded = CorridorOfflineManager.isCorridorDownloaded(context, routeItem.id)
                         val estimatedMb = CorridorOfflineManager.estimateCorridorSizeMb(routeItem.distanceKm, 10)
 

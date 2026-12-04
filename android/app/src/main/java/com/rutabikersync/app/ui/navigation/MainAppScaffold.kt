@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -114,6 +115,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import com.rutabikersync.app.core.uxtest.UxTestTracker
@@ -156,8 +159,20 @@ fun MainAppScaffold(
     var enteredPin by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf(false) }
     val uxParticipant by UxTestTracker.participantId.collectAsState()
-    val rideState by RideService.sharedState.collectAsState()
-    val isRideActive = rideState.lifecycleState == RideLifecycleState.RUNNING || rideState.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+    val isRideActiveFlow = remember {
+        RideService.sharedState
+            .map {
+                it.lifecycleState == RideLifecycleState.RUNNING ||
+                    it.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+            }
+            .distinctUntilChanged()
+    }
+    val isRideActive by isRideActiveFlow.collectAsState(
+        initial = RideService.sharedState.value.let {
+            it.lifecycleState == RideLifecycleState.RUNNING ||
+                it.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+        }
+    )
     val isFullscreenCockpit = isRideActive || showLiveMapPreview
 
     val promoRepository = remember { com.rutabikersync.app.feature.promo.PromoBannerRepository(context) }
@@ -180,26 +195,21 @@ fun MainAppScaffold(
         UxTestTracker.logEvent(screen = screenName, action = "SCREEN_ENTER", target = "tab_$selectedTab")
     }
 
+    BackHandler(enabled = selectedTab != 0 && !isFullscreenCockpit) {
+        selectedTab = 0
+    }
+
     Scaffold(
         containerColor = HeritageTheme.colors.background,
-        floatingActionButton = {
+        topBar = {
             if (BuildConfig.DEV_PANEL_ENABLED && !isFullscreenCockpit) {
-                FloatingActionButton(
-                    onClick = {
+                DebugDevToolbarStrip(
+                    label = stringResource(id = R.string.dev_panel_btn),
+                    onOpenDevPanel = {
                         UxTestTracker.logEvent("DEV_PANEL", "OPEN_PANEL", "btn_dev_panel")
                         showDevPanel = true
-                    },
-                    modifier = Modifier.size(44.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    containerColor = HeritageTheme.colors.primary,
-                    contentColor = HeritageTheme.colors.onPrimary
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.dev_panel_btn),
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 11.sp
-                    )
-                }
+                    }
+                )
             }
         },
         bottomBar = {
@@ -738,9 +748,24 @@ private fun RidesReleaseHomeScreen(
     val context = LocalContext.current
     val startRideScope = rememberCoroutineScope()
     val activity = context as? Activity
-    val rideState by RideService.sharedState.collectAsState()
-    val rideActiveNow = rideState.lifecycleState == RideLifecycleState.RUNNING ||
-        rideState.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+    val rideUiSummaryFlow = remember {
+        RideService.sharedState
+            .map {
+                val active = it.lifecycleState == RideLifecycleState.RUNNING ||
+                    it.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+                active to it.lastStartError
+            }
+            .distinctUntilChanged()
+    }
+    val rideUiSummary by rideUiSummaryFlow.collectAsState(
+        initial = RideService.sharedState.value.let {
+            val active = it.lifecycleState == RideLifecycleState.RUNNING ||
+                it.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+            active to it.lastStartError
+        }
+    )
+    val rideActiveNow = rideUiSummary.first
+    val lastRideStartError = rideUiSummary.second
     val currentRide by RideScheduleRepository.currentRide.collectAsState()
     val groups by phase1ViewModel.repository.groups.collectAsState()
     val currentUser by phase1ViewModel.repository.currentUser.collectAsState()
@@ -792,6 +817,11 @@ private fun RidesReleaseHomeScreen(
     var showSimulatedFallbackPrompt by remember { mutableStateOf(false) }
     var permanentlyDeniedDetected by remember { mutableStateOf(false) }
     var startErrorBroadcastMessage by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = showScheduleMapPlanner || showRideHistoryDialog) {
+        showScheduleMapPlanner = false
+        showRideHistoryDialog = false
+    }
 
     if (showScheduleMapPlanner) {
         ScheduleRideMapScreen(
@@ -955,73 +985,31 @@ private fun RidesReleaseHomeScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Cabecera RODADAS (Screen 2) con Escudo en relieve y Acciones
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                HeritageEmblemBadge(
-                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_logo_ruta_biker_sync),
-                    contentDescription = "Club",
-                    badgeSize = 58.dp,
-                    iconSize = 44.dp,
-                    glowColor = Color(0xFFF3C766)
-                )
-                Column {
-                    Text(
-                        text = "RODADAS",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.5.sp
-                    )
-                    Text(
-                        text = "Clima: 28°C · Despejado",
-                        color = Color(0xFF9CA3AF),
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            // Botón: 📖 Bitácora de Rodadas (Historial y Estadísticas de Club)
-            Box(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF2E1C0C), Color(0xFF1E2129))
-                        )
-                    )
-                    .border(1.2.dp, Color(0xFFDF9E32), RoundedCornerShape(10.dp))
-                    .clickable {
-                        UxTestTracker.logEvent("RODADAS_HOME", "TAP_RIDE_HISTORY", "btn_bitacora_rodadas")
-                        showRideHistoryDialog = true
-                    }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("📖", fontSize = 14.sp)
-                    Text(
-                        text = "Bitácora de Rodadas",
-                        color = Color(0xFFFFEEBA),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+        // Cabecera RODADAS (Screen 2) con Escudo en relieve y Bitácora de Rodadas
+        val statusKind = RodadasPolicy.resolveOperationalStatusKind(
+            primaryGroupName = primaryGroup?.name,
+            rideActiveNow = rideActiveNow,
+            participantsCount = rideRoster?.participants?.size ?: 0
+        )
+        val statusSubtitle = when (statusKind) {
+            RodadasPolicy.OperationalStatusKind.CONVOY_ACTIVE ->
+                stringResource(id = R.string.rides_status_convoy_active, rideRoster?.participants?.size ?: 0)
+            RodadasPolicy.OperationalStatusKind.RIDE_ACTIVE ->
+                stringResource(id = R.string.rides_status_ride_active)
+            RodadasPolicy.OperationalStatusKind.CLUB_READY ->
+                stringResource(id = R.string.rides_status_club_ready, primaryGroup?.name.orEmpty())
+            RodadasPolicy.OperationalStatusKind.MESH_READY ->
+                stringResource(id = R.string.rides_status_mesh_ready)
         }
+        RodadasHeaderBar(
+            title = stringResource(id = R.string.rides_title),
+            statusSubtitle = statusSubtitle,
+            historyButtonLabel = stringResource(id = R.string.rides_history_btn),
+            onOpenRideHistory = {
+                UxTestTracker.logEvent("RODADAS_HOME", "TAP_RIDE_HISTORY", "btn_bitacora_rodadas")
+                showRideHistoryDialog = true
+            }
+        )
 
         // Normalización: sin club no hay convocatoria ni ruta oficial que crear.
         // Bitácora, permisos, offline y Ruta Libre siguen disponibles para todos.
@@ -1128,15 +1116,49 @@ private fun RidesReleaseHomeScreen(
             }
         }
 
-        // Botón fuera de la tarjeta con imagen.
-        if (currentRide == null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            HeritageBrassButton(
-                text = "🗺️ + Crear Ruta Oficial de Club",
-                onClick = { showScheduleMapPlanner = true },
-                modifier = Modifier.fillMaxWidth()
+        // Botón fuera de la tarjeta con imagen (solo visible para líderes cuando no hay rodada programada).
+        when (
+            RodadasPolicy.resolveClubConvocationCta(
+                hasPrimaryGroup = true,
+                canPublishClubRoute = canPublishClubRoute,
+                hasScheduledRide = currentRide != null
             )
+        ) {
+            RodadasPolicy.ClubConvocationCta.SHOW_LEADER_CREATE -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                HeritageBrassButton(
+                    text = "🗺️ + Crear Ruta Oficial de Club",
+                    onClick = { showScheduleMapPlanner = true },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            RodadasPolicy.ClubConvocationCta.SHOW_MEMBER_INFO_ONLY -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Tu directiva del club publicará aquí la próxima convocatoria oficial.",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+            RodadasPolicy.ClubConvocationCta.HIDDEN_SCHEDULED,
+            RodadasPolicy.ClubConvocationCta.HIDDEN_NO_CLUB -> Unit
         }
+        }
+
+        if (primaryGroup != null && rideRoster == null && !rideRosterError.isNullOrBlank()) {
+            RodadasRosterErrorRetryCard(
+                errorMessage = rideRosterError.orEmpty(),
+                isRetrying = false,
+                onRetry = {
+                    val routeId = requestedRosterRouteId ?: currentRide?.clubRouteId
+                    if (routeId != null) {
+                        phase1ViewModel.loadRideRoster(routeId)
+                    } else {
+                        phase1ViewModel.loadUpcomingRideRoster(primaryGroup.id)
+                    }
+                }
+            )
         }
 
         // Sección 1: Rodada de Club (roster real, RSVP y arranque del líder).
@@ -1216,7 +1238,7 @@ private fun RidesReleaseHomeScreen(
         }
 
         // Manejo de advertencias de permisos o errores
-        (startErrorBroadcastMessage ?: rideState.lastStartError)?.let { errorMsg ->
+        (startErrorBroadcastMessage ?: lastRideStartError)?.let { errorMsg ->
             Text(
                 text = "⚠ $errorMsg",
                 color = Color(0xFFD92D35),
@@ -1268,7 +1290,7 @@ private fun CardStatusBadge(text: String, modifier: Modifier = Modifier) {
         Text(
             text = text,
             color = Color.White,
-            fontSize = 10.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold
         )
     }

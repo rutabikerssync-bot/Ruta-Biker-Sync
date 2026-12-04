@@ -189,14 +189,11 @@ fun RiderMarker(
         RiderRouteStatus.ON_ROUTE -> Color(marker.markerColorHex)
     }
 
-    // Foto real del perfil cacheado (base64). Si no hay foto, se muestran iniciales.
-    val avatarBitmap = remember(marker.avatarBase64) {
-        val raw = marker.avatarBase64 ?: return@remember null
-        runCatching {
-            val bytes = Base64.decode(raw, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
-    }
+    // Foto real del perfil cacheado (base64) decodificada en segundo plano con LRU compartida.
+    val avatarBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = marker.avatarBase64,
+        maxDimPx = 128
+    )
 
     // Detalle bajo demanda: selección (toque) u hover (ratón). Por defecto sólo el avatar.
     var hovered by remember { mutableStateOf(false) }

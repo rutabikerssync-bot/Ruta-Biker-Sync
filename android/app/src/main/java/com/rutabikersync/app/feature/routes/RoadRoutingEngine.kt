@@ -465,7 +465,7 @@ object RoadGeometryCleaner {
      *   garantizar que la polilínea no "corte" la curva ni se salga de la calzada en curvas de 180°
      *   (como en la subida a Colonia Tovar, El Jarillo o Galipán).
      */
-    private fun chaikinSmooth(points: List<LatLngPoint>, iterations: Int): List<LatLngPoint> {
+    internal fun chaikinSmooth(points: List<LatLngPoint>, iterations: Int): List<LatLngPoint> {
         var current = points
         for (it in 0 until iterations) {
             if (current.size < 3) break
@@ -495,7 +495,7 @@ object RoadGeometryCleaner {
                     val qLat = 0.82 * p0.latitude + 0.18 * p1.latitude
                     val qLon = 0.82 * p0.longitude + 0.18 * p1.longitude
                     val rLat = 0.18 * p0.latitude + 0.82 * p1.latitude
-                    val rLon = 0.18 * p0.longitude + 0.82 * p1.latitude
+                    val rLon = 0.18 * p0.longitude + 0.82 * p1.longitude
                     smoothed.add(LatLngPoint(qLat, qLon))
                     smoothed.add(LatLngPoint(rLat, rLon))
                 }

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { checkGroupNameCollision, normalizeGroupName, toLeetSkeleton } from '../src/lib/normalizer.js';
 import { computePhashHammingDistance, evaluateLogoUniqueness } from '../src/lib/phash.js';
 import { computePaymentSemaphore } from '../src/lib/roles.js';
@@ -34,8 +34,7 @@ async function createTestDb(): Promise<{ db: DbExecutor; usingRealPostgres: bool
   const connectionString = resolveTestDatabaseUrl();
   const pool = createPgPool(connectionString);
   await pool.query('SELECT 1');
-  const sql = readInitMigrationSql();
-  await pool.query(sql);
+  await runMigrations(pool);
   await pool.query(`
     TRUNCATE TABLE
       refresh_tokens,
@@ -83,7 +82,7 @@ describe('Fase 1 — Clubes, Cuentas, Grupos, Líderes, Cargos, Invitaciones y R
   beforeAll(async () => {
     const setup = await createTestDb();
     db = setup.db;
-    app = await buildApp({ db, logger: false });
+    app = await buildApp({ db, logger: false, rateLimitAuthMaxPerHour: 100 });
   });
 
   afterAll(async () => {

@@ -1,18 +1,11 @@
 /**
  * Configuración remota y metadata de releases para la app Android (sideload).
  *
- * Las fuentes son DOS JSON públicos y un APK opcional en `backend/public`.
- * Nada de esto sustituye al contrato canónico `/v1/app/version`, que se
- * enriquece de forma aditiva para no romper a los clientes ya instalados.
- *
- * Reglas de seguridad:
- * - El nombre del APK se valida contra un patrón estricto: nunca se acepta
- *   una ruta relativa del cliente ni un nombre con `..` o separadores.
- * - El SHA-256 se calcula en el SERVIDOR leyendo el archivo real. El JSON no
- *   contiene hashes escritos a mano que puedan quedar desactualizados.
- * - Si falta el JSON o el APK, se devuelve un valor seguro por defecto:
- *   banner desactivado y `available: false` (sin descarga ni diálogo).
+ * Optimizaciones:
+ * - Caché por `(size, mtimeMs)` para JSON de configuración/release (evita lectura y parseo en cada petición).
+ * - Cálculo de SHA-256 en streaming (`createReadStream`) para evitar cargar APKs grandes en RAM.
  */
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -39,7 +32,6 @@ export const AppConfigSchema = z.object({
 export const AppReleaseSchema = z.object({
   versionCode: z.number().int().positive(),
   versionName: z.string().min(1).max(40),
-  // Un componente único: evita traversal y URLs de APK fuera de /downloads/.
   apkFile: z.string().min(1).max(120).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\.apk$/),
   releaseNotes: z.string().max(1000),
   mandatory: z.boolean()
@@ -75,6 +67,13 @@ export const DEFAULT_APP_UPDATE: AppUpdateInfo = {
   mandatory: false
 };
 
+interface JsonCacheEntry<T> {
+  statKey: string;
+  value: T;
+}
+
+const jsonCache = new Map<string, JsonCacheEntry<unknown>>();
+
 async function readValidatedJson<T>(
   filePath: string,
   schema: z.ZodType<T>,
@@ -82,14 +81,24 @@ async function readValidatedJson<T>(
   label: string
 ): Promise<T> {
   try {
+    const stat = await fs.stat(filePath);
+    const statKey = `${stat.size}:${stat.mtimeMs}`;
+    const cached = jsonCache.get(filePath);
+    if (cached && cached.statKey === statKey) {
+      return cached.value as T;
+    }
+
     const raw = await fs.readFile(filePath, 'utf8');
     const parsed = schema.safeParse(JSON.parse(raw));
     if (!parsed.success) {
       console.warn(`⚠️ ${label} inválido; se usa la configuración segura por defecto.`);
+      jsonCache.delete(filePath);
       return fallback;
     }
+    jsonCache.set(filePath, { statKey, value: parsed.data });
     return parsed.data;
   } catch (error) {
+    jsonCache.delete(filePath);
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       console.warn(`⚠️ No se pudo leer ${label}; se usa la configuración segura por defecto.`);
     }
@@ -99,6 +108,16 @@ async function readValidatedJson<T>(
 
 let apkHashCache: { key: string; sha256: string } | null = null;
 
+function streamSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(filePath, { highWaterMark: 256 * 1024 });
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
 async function sha256ForApk(apkPath: string): Promise<string> {
   try {
     const stat = await fs.stat(apkPath);
@@ -106,17 +125,21 @@ async function sha256ForApk(apkPath: string): Promise<string> {
       apkHashCache = null;
       return '';
     }
-    const key = `${stat.size}:${stat.mtimeMs}`;
+    const key = `${apkPath}:${stat.size}:${stat.mtimeMs}`;
     if (apkHashCache?.key === key) return apkHashCache.sha256;
 
-    const bytes = await fs.readFile(apkPath);
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const sha256 = await streamSha256(apkPath);
     apkHashCache = { key, sha256 };
     return sha256;
   } catch {
     apkHashCache = null;
     return '';
   }
+}
+
+export function clearAppUpdateCaches(): void {
+  jsonCache.clear();
+  apkHashCache = null;
 }
 
 export async function readAppConfig(): Promise<AppConfig> {
@@ -139,7 +162,6 @@ export async function readAppUpdate(): Promise<AppUpdateInfo> {
   const sha256 = await sha256ForApk(apkPath);
 
   return {
-    // Sin APK real no hay release instalable: el cliente no muestra diálogo.
     available: sha256.length === 64,
     versionCode: release.versionCode,
     versionName: release.versionName,

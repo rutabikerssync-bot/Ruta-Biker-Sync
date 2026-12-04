@@ -79,9 +79,17 @@ class RodadasCockpitCardContractTest {
     @Test
     fun `ruta libre sin registro de club`() {
         assertTrue(freeRide.contains("fun RutaLibreCard("))
-        assertTrue(freeRide.contains("text = \"Ruta Libre\""))
-        assertTrue(freeRide.contains("Modo Libre (sin registro de club, sin gamificación)"))
+        assertTrue(freeRide.contains("R.string.rides_free_ride_title"))
+        assertTrue(freeRide.contains("R.string.rides_free_ride_desc"))
         assertTrue(freeRide.contains("R.drawable.card_rodada_solitaria"))
+        assertTrue(source("app/src/main/res/values/strings.xml")
+            .contains("<string name=\"rides_free_ride_title\">Ruta Libre</string>"))
+        assertTrue(source("app/src/main/res/values/strings.xml")
+            .contains("Modo Libre (sin registro de club, sin gamificación)"))
+        assertTrue(source("app/src/main/res/values-en/strings.xml")
+            .contains("<string name=\"rides_free_ride_title\">Free Ride</string>"))
+        assertTrue(source("app/src/main/res/values-pt/strings.xml")
+            .contains("<string name=\"rides_free_ride_title\">Rota Livre</string>"))
 
         assertFalse(scaffold.contains("Rodada Individual / Solitaria"))
         assertFalse(scaffold.contains("Para usuarios simples y premium"))

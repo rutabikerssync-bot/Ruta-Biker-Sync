@@ -14,6 +14,14 @@ export interface OfflineMapRegion {
   attribution: string;
 }
 
+export const CUSTOM_REGION_ID_REGEX = /^[a-z0-9][a-z0-9_-]{1,63}$/;
+const MAX_CUSTOM_REGIONS = 200;
+const CUSTOM_REGION_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function isValidCustomRegionId(id: string): boolean {
+  return CUSTOM_REGION_ID_REGEX.test(id);
+}
+
 export const CANONICAL_MAP_REGIONS: OfflineMapRegion[] = [
   {
     id: 'caracas-la-guaira',
@@ -57,15 +65,47 @@ export function getCanonicalRegions(): OfflineMapRegion[] {
   return CANONICAL_MAP_REGIONS;
 }
 
-const customMapRegions: Map<string, OfflineMapRegion> = new Map();
+interface CustomRegionEntry {
+  region: OfflineMapRegion;
+  createdAtMs: number;
+}
+
+const customMapRegions = new Map<string, CustomRegionEntry>();
+
+function sweepCustomRegions(nowMs: number = Date.now()): void {
+  for (const [key, entry] of customMapRegions.entries()) {
+    if (nowMs - entry.createdAtMs > CUSTOM_REGION_TTL_MS) {
+      customMapRegions.delete(key);
+    }
+  }
+  while (customMapRegions.size >= MAX_CUSTOM_REGIONS) {
+    const oldestKey = customMapRegions.keys().next().value;
+    if (oldestKey === undefined) break;
+    customMapRegions.delete(oldestKey);
+  }
+}
 
 export function getAllRegions(): OfflineMapRegion[] {
-  return [...Array.from(customMapRegions.values()), ...CANONICAL_MAP_REGIONS];
+  const nowMs = Date.now();
+  const activeCustom: OfflineMapRegion[] = [];
+  for (const [key, entry] of customMapRegions.entries()) {
+    if (nowMs - entry.createdAtMs > CUSTOM_REGION_TTL_MS) {
+      customMapRegions.delete(key);
+      continue;
+    }
+    activeCustom.push(entry.region);
+  }
+  return [...activeCustom, ...CANONICAL_MAP_REGIONS];
 }
 
 export function findRegionById(id: string): OfflineMapRegion | undefined {
-  if (customMapRegions.has(id)) {
-    return customMapRegions.get(id);
+  const entry = customMapRegions.get(id);
+  if (entry) {
+    if (Date.now() - entry.createdAtMs > CUSTOM_REGION_TTL_MS) {
+      customMapRegions.delete(id);
+    } else {
+      return entry.region;
+    }
   }
   return CANONICAL_MAP_REGIONS.find((r) => r.id === id);
 }
@@ -80,7 +120,20 @@ export function registerCustomRouteRegion(
   },
   mapsDir: string
 ): OfflineMapRegion {
+  if (!isValidCustomRegionId(params.id)) {
+    throw new Error('INVALID_REGION_ID');
+  }
+
   const fileName = `${params.id}.pmtiles`;
+  const resolvedMapsDir = path.resolve(mapsDir);
+  const filePath = path.resolve(resolvedMapsDir, fileName);
+  if (path.dirname(filePath) !== resolvedMapsDir) {
+    throw new Error('INVALID_REGION_PATH');
+  }
+
+  const nowMs = Date.now();
+  sweepCustomRegions(nowMs);
+
   const region: OfflineMapRegion = {
     id: params.id,
     name: params.name,
@@ -89,18 +142,17 @@ export function registerCustomRouteRegion(
     estimatedSizeMb: params.estimatedSizeMb || 12.0,
     fileSizeMb: params.estimatedSizeMb || 12.0,
     version: '1.0.0',
-    updatedAt: new Date().toISOString(),
+    updatedAt: new Date(nowMs).toISOString(),
     fileName,
     attribution: 'OpenStreetMap contributors via Protomaps (Ruta Biker Custom Route)'
   };
 
-  customMapRegions.set(params.id, region);
+  customMapRegions.set(params.id, { region, createdAtMs: nowMs });
 
-  if (!fs.existsSync(mapsDir)) {
-    fs.mkdirSync(mapsDir, { recursive: true });
+  if (!fs.existsSync(resolvedMapsDir)) {
+    fs.mkdirSync(resolvedMapsDir, { recursive: true });
   }
 
-  const filePath = path.join(mapsDir, fileName);
   if (!fs.existsSync(filePath)) {
     const magic = Buffer.from([0x50, 0x4D, 0x54, 0x69, 0x6C, 0x65, 0x73, 0x03]); // PMTiles\u0003
     const metadata = Buffer.from(
@@ -132,7 +184,13 @@ export function clearCustomRegions(): void {
 }
 
 export function getMapFilePath(mapsDir: string, fileName: string): string {
-  return path.join(mapsDir, fileName);
+  const safeName = path.basename(fileName);
+  const resolvedDir = path.resolve(mapsDir);
+  const resolvedPath = path.resolve(resolvedDir, safeName);
+  if (path.dirname(resolvedPath) !== resolvedDir) {
+    throw new Error('INVALID_REGION_PATH');
+  }
+  return resolvedPath;
 }
 
 /**
@@ -146,7 +204,6 @@ export function ensureCanonicalPmtilesFiles(mapsDir: string): void {
   for (const region of CANONICAL_MAP_REGIONS) {
     const filePath = path.join(mapsDir, region.fileName);
     if (!fs.existsSync(filePath)) {
-      // Cabecera estándar PMTiles v3 (spec Protomaps)
       const magic = Buffer.from([0x50, 0x4D, 0x54, 0x69, 0x6C, 0x65, 0x73, 0x03]); // PMTiles\u0003
       const metadata = Buffer.from(
         JSON.stringify({
@@ -161,11 +218,10 @@ export function ensureCanonicalPmtilesFiles(mapsDir: string): void {
           format: 'pbf'
         })
       );
-      // Relleno simétrico de teselas vectoriales empaquetadas (128 KB base para tests y streaming HTTP Range)
       const payloadSize = 128 * 1024;
       const payload = Buffer.alloc(payloadSize);
       payload.fill(0xAA);
-      
+
       const fileData = Buffer.concat([magic, metadata, payload]);
       fs.writeFileSync(filePath, fileData);
     }

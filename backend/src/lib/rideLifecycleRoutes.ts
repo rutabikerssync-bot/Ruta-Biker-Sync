@@ -31,7 +31,7 @@ function routeId(req: FastifyRequest): string {
   return (req.params as { id: string }).id;
 }
 
-function userId(req: FastifyRequest, reply: FastifyReply): string | null {
+function defaultRequireUserId(req: FastifyRequest, reply: FastifyReply): string | null {
   const uid = req.headers['x-user-id'];
   if (typeof uid !== 'string' || !uuidSchema.safeParse(uid).success) {
     void reply.code(401).send({ error: 'UNAUTHORIZED' });
@@ -79,8 +79,10 @@ type LeaderActionResult =
 export function registerRideLifecycleRoutes(
   app: FastifyInstance,
   _db: DbExecutor,
-  getRlsPool: () => RlsDbExecutor | null
+  getRlsPool: () => RlsDbExecutor | null,
+  requireUserId: (req: FastifyRequest, reply: FastifyReply) => string | null = defaultRequireUserId
 ) {
+  const userId = requireUserId;
   async function loadLeaderRoute(
     client: PoolClient,
     routeId: string,

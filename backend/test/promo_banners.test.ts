@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 
 const TEST_ADMIN_KEY = 'test-admin-promo-banners-2026';
 
@@ -13,7 +13,7 @@ describe('Fase 1 Banners Promocionales — /v1/announcements/active y /v1/admin/
   beforeAll(async () => {
     const pool = createPgPool();
     await pool.query('SELECT 1');
-    await pool.query(readInitMigrationSql());
+    await runMigrations(pool);
     await pool.query('DELETE FROM promo_banners');
     db = pool;
     isDbOnline = true;

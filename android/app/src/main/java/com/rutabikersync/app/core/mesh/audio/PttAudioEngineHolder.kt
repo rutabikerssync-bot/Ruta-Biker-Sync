@@ -2,6 +2,7 @@ package com.rutabikersync.app.core.mesh.audio
 
 import android.util.Log
 import com.rutabikersync.app.core.mesh.MeshRelayEngine
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,7 +57,8 @@ object PttAudioEngineHolder {
         activeRelayEngine: MeshRelayEngine?,
         audioFocusController: AudioFocusController,
         pttKey: ByteArray?,
-        onVoicePacketSent: ((VoicePacket) -> Unit)? = null
+        onVoicePacketSent: ((VoicePacket) -> Unit)? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     ): PttAudioEngine? {
         val current = engine
         if (current != null && pttKey != null &&
@@ -82,6 +84,7 @@ object PttAudioEngineHolder {
             localShortId = localShortId,
             clubPttKey = keyCopy,
             audioFocusController = audioFocusController,
+            ioDispatcher = ioDispatcher,
             onSendVoicePacket = { packet ->
                 // Usar SIEMPRE el relay vigente, no el que existía al instalar: una rodada
                 // nueva puede sustituirlo y el motor sobrevive al cambio de suscripción.

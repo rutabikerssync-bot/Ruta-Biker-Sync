@@ -76,10 +76,14 @@ fun ConvoyMarkerOverlay(
             }
         }
 
+        // Precalcular segmentos de la ruta UNA SOLA VEZ por cambio de polilínea (cero Haversine a 60 FPS).
+        val preparedRoute = remember(activeWaypoints) {
+            ConvoyRouteProjection.prepare(activeWaypoints)
+        }
         // Convoy sobre la vía: se proyectan los peers reales sobre la polilínea activa.
         // Sin ruta, ConvoyRouteProjection devuelve vacío y se usa la posición exacta.
-        val convoyPlacements = remember(displayMarkers, activeWaypoints) {
-            ConvoyRouteProjection.layout(displayMarkers, activeWaypoints, selfShortId)
+        val convoyPlacements = remember(displayMarkers, preparedRoute, selfShortId) {
+            ConvoyRouteProjection.layout(displayMarkers, preparedRoute, selfShortId)
         }
         val orderedConvoyMarkers = remember(displayMarkers, convoyPlacements, selfShortId) {
             displayMarkers.sortedWith(

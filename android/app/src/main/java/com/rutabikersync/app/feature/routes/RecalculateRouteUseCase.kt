@@ -53,10 +53,19 @@ class RecalculateRouteUseCase(
             target.name
         ) ?: return RecalculateRouteOutcome.NO_ROUTE
 
-        RideScheduleRepository.updateSelectedRoute(recalculated)
-        RouteDeviationDetector.setActiveRoutePolyline(
-            RouteOrientation.effectiveWaypoints(recalculated.waypoints, returnPhase)
-        )
+        // En fase de retorno, fetchRoadRoute(origin -> ride.origin) ya devuelve los waypoints
+        // en sentido de circulación de retorno (currentLocation -> ride.origin).
+        // Como RideScheduleRepository almacena rutas en orden canónico de ida y todos los
+        // lectores aplican RouteOrientation.effectiveWaypoints(waypoints, isReturnPhase),
+        // persistimos la forma canónica invertida y pasamos al detector la polilínea en
+        // orden real de circulación SIN doble inversión.
+        val canonicalRoute = if (returnPhase) {
+            recalculated.copy(waypoints = recalculated.waypoints.reversed())
+        } else {
+            recalculated
+        }
+        RideScheduleRepository.updateSelectedRoute(canonicalRoute)
+        RouteDeviationDetector.setActiveRoutePolyline(recalculated.waypoints)
 
         // Reevaluar contra la nueva polilínea para que el banner desaparezca si el
         // piloto ya quedó dentro del corredor recalculado.

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import {
   encodeKeysetCursor,
   listLimitOf,
@@ -122,7 +122,7 @@ describe('P4 — límites acotados y keyset (listas -> página de 50/200)', () =
       );
       await pool.query('SELECT 1');
       db = pool;
-      await db.query(readInitMigrationSql());
+      await runMigrations(db);
       await db.query(`
         TRUNCATE TABLE
           club_route_rsvps, club_routes, refresh_tokens, rate_limit_events,

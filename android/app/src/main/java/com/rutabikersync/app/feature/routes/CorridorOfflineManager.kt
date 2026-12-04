@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -135,7 +136,7 @@ object CorridorOfflineManager {
     val downloadProgressMap: StateFlow<Map<String, CorridorDownloadProgress>> = _downloadProgressMap.asStateFlow()
 
     private val activeDownloadJobs = mutableMapOf<String, Job>()
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * Calcula el espacio total en bytes actualmente ocupado por mapas offline en el dispositivo.

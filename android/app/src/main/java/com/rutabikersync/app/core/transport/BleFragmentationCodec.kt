@@ -31,6 +31,7 @@ object BleFragmentationCodec {
     const val MAX_MANUFACTURER_PAYLOAD_BYTES: Int = 24
     const val MAX_CHUNK_DATA_BYTES: Int = MAX_MANUFACTURER_PAYLOAD_BYTES - HEADER_BYTES // 16
     const val SESSION_TIMEOUT_MS: Long = 10_000L
+    const val MAX_SESSIONS: Int = 128
 
     data class Fragment(
         val sessionId: Int,
@@ -58,26 +59,45 @@ object BleFragmentationCodec {
         }
     }
 
-    /** Construye los frames listos para `addManufacturerData(0x5242, frame)`. */
+    /** Tabla precalculada CRC-16/CCITT-FALSE (polinomio 0x1021) para evitar bucle bit a bit. */
+    private val CRC16_TABLE: IntArray = IntArray(256) { index ->
+        var crc = index shl 8
+        repeat(8) {
+            crc = if ((crc and 0x8000) != 0) ((crc shl 1) xor 0x1021) and 0xFFFF else (crc shl 1) and 0xFFFF
+        }
+        crc
+    }
+
+    /** Construye los frames listos para `addManufacturerData(0x5242, frame)` sin boxing de Bytes. */
     fun fragment(payload: ByteArray, sessionId: Int): List<ByteArray> {
         require(payload.isNotEmpty()) { "Payload vacío" }
         require(sessionId in 0..0xFFFF) { "sessionId fuera de rango uint16" }
-        val chunks = payload.asList().chunked(MAX_CHUNK_DATA_BYTES)
-        require(chunks.size <= 0xFF) { "Demasiados fragmentos (${chunks.size} > 255)" }
+        val totalChunks = (payload.size + MAX_CHUNK_DATA_BYTES - 1) / MAX_CHUNK_DATA_BYTES
+        require(totalChunks <= 0xFF) { "Demasiados fragmentos ($totalChunks > 255)" }
         val crc = crc16(payload)
-        return chunks.mapIndexed { index, chunk ->
-            val frame = ByteArray(HEADER_BYTES + chunk.size)
+        val sidHi = (sessionId ushr 8).toByte()
+        val sidLo = sessionId.toByte()
+        val totalByte = totalChunks.toByte()
+        val crcHi = (crc ushr 8).toByte()
+        val crcLo = crc.toByte()
+        val frames = ArrayList<ByteArray>(totalChunks)
+        var offset = 0
+        for (index in 0 until totalChunks) {
+            val chunkLen = minOf(MAX_CHUNK_DATA_BYTES, payload.size - offset)
+            val frame = ByteArray(HEADER_BYTES + chunkLen)
             frame[0] = MAGIC_0
             frame[1] = MAGIC_1
-            frame[2] = (sessionId ushr 8).toByte()
-            frame[3] = sessionId.toByte()
+            frame[2] = sidHi
+            frame[3] = sidLo
             frame[4] = index.toByte()
-            frame[5] = chunks.size.toByte()
-            frame[6] = (crc ushr 8).toByte()
-            frame[7] = crc.toByte()
-            chunk.forEachIndexed { i, b -> frame[HEADER_BYTES + i] = b }
-            frame
+            frame[5] = totalByte
+            frame[6] = crcHi
+            frame[7] = crcLo
+            System.arraycopy(payload, offset, frame, HEADER_BYTES, chunkLen)
+            frames.add(frame)
+            offset += chunkLen
         }
+        return frames
     }
 
     /** Parsea un frame; devuelve null si no tiene el magic o está malformado. */
@@ -100,36 +120,43 @@ object BleFragmentationCodec {
      * - `null` si es un fragmento pero la sesión aún está incompleta.
      * - el payload completo si todos los fragmentos llegaron y el CRC coincide.
      */
-    class Reassembler {
+    class Reassembler(
+        private val maxSessions: Int = MAX_SESSIONS
+    ) {
         private data class Session(
             val total: Int,
             val crc16: Int,
             val chunks: MutableMap<Int, ByteArray> = ConcurrentHashMap(),
-            var lastUpdatedMs: Long = System.currentTimeMillis()
+            @Volatile var lastUpdatedMs: Long = System.currentTimeMillis()
         )
 
         private val sessions = ConcurrentHashMap<Int, Session>()
 
         val stats = ReassemblyStats()
 
+        val activeSessionCount: Int get() = sessions.size
+
         fun feed(bytes: ByteArray, nowMs: Long = System.currentTimeMillis()): ByteArray? {
             val fragment = parse(bytes) ?: return bytes
-            val expired = sessions.entries.filter { nowMs - it.value.lastUpdatedMs > SESSION_TIMEOUT_MS }
-                .map { it.key }
-            expired.forEach { sessions.remove(it) }
-            stats.expiredSessions.addAndGet(expired.size.toLong())
+            pruneExpiredSessions(nowMs)
 
-            val session = sessions.computeIfAbsent(fragment.sessionId) {
-                Session(fragment.totalChunks, fragment.crc16)
+            val session = sessions[fragment.sessionId] ?: run {
+                evictOldestIfAtCapacity()
+                sessions.computeIfAbsent(fragment.sessionId) {
+                    Session(fragment.totalChunks, fragment.crc16, lastUpdatedMs = nowMs)
+                }
             }
             session.lastUpdatedMs = nowMs
             if (fragment.totalChunks != session.total || fragment.crc16 != session.crc16) {
                 stats.sessionMismatches.incrementAndGet()
-                sessions.remove(fragment.sessionId)
+                sessions.remove(fragment.sessionId, session)
                 return null
             }
             session.chunks[fragment.chunkIndex] = fragment.data
             if (session.chunks.size < session.total) return null
+
+            // Atomic claim prevents duplicate emission when two threads deliver final chunks concurrently.
+            if (!sessions.remove(fragment.sessionId, session)) return null
 
             val payload = ByteArray(session.total * MAX_CHUNK_DATA_BYTES)
             var offset = 0
@@ -139,7 +166,6 @@ object BleFragmentationCodec {
                 offset += chunk.size
             }
             val result = payload.copyOf(offset)
-            sessions.remove(fragment.sessionId)
             if (crc16(result) != session.crc16) {
                 stats.crcFailures.incrementAndGet()
                 return null
@@ -147,18 +173,41 @@ object BleFragmentationCodec {
             return result
         }
 
+        private fun pruneExpiredSessions(nowMs: Long) {
+            var expiredCount = 0L
+            val iterator = sessions.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (nowMs - entry.value.lastUpdatedMs > SESSION_TIMEOUT_MS) {
+                    if (sessions.remove(entry.key, entry.value)) {
+                        expiredCount++
+                    }
+                }
+            }
+            if (expiredCount > 0L) {
+                stats.expiredSessions.addAndGet(expiredCount)
+            }
+        }
+
+        private fun evictOldestIfAtCapacity() {
+            while (sessions.size >= maxSessions) {
+                val oldest = sessions.entries.minByOrNull { it.value.lastUpdatedMs } ?: break
+                if (!sessions.remove(oldest.key, oldest.value)) {
+                    break
+                }
+            }
+        }
+
         fun clear() = sessions.clear()
     }
 
-    /** CRC-16/CCITT-FALSE (polinomio 0x1021, init 0xFFFF). */
+    /** CRC-16/CCITT-FALSE (polinomio 0x1021, init 0xFFFF) mediante tabla de 256 entradas. */
     fun crc16(bytes: ByteArray): Int {
         var crc = 0xFFFF
         for (b in bytes) {
-            crc = crc xor ((b.toInt() and 0xFF) shl 8)
-            repeat(8) {
-                crc = if ((crc and 0x8000) != 0) ((crc shl 1) xor 0x1021) and 0xFFFF else (crc shl 1) and 0xFFFF
-            }
+            val tblIdx = ((crc ushr 8) xor (b.toInt() and 0xFF)) and 0xFF
+            crc = ((crc shl 8) xor CRC16_TABLE[tblIdx]) and 0xFFFF
         }
-        return crc and 0xFFFF
+        return crc
     }
 }

@@ -1,6 +1,8 @@
 package com.rutabikersync.app.core.clubroutes
 
 import android.content.Context
+import androidx.room.withTransaction
+import com.rutabikersync.app.core.gamification.AppDatabase
 import com.rutabikersync.app.core.network.ClubApiClient
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -45,7 +47,8 @@ class ClubRoutesRepository(
     private val routeDao: ClubRouteDao,
     private val outboxDao: RsvpOutboxDao,
     private val context: Context? = null,
-    private val lifecycleDao: RideLifecycleOutboxDao? = null
+    private val lifecycleDao: RideLifecycleOutboxDao? = null,
+    private val database: AppDatabase? = null
 ) {
 
     private val _pendingCount = MutableStateFlow(0)
@@ -124,14 +127,16 @@ class ClubRoutesRepository(
                 publicSlug = o["public_slug"]?.asText()
             )
         }
-        // El backend es la fuente de verdad: si una ruta se publicó, se canceló
-        // o se borró, la caché debe dejar de ofrecerla como "próxima rodada".
-        if (fresh.isEmpty()) {
-            routeDao.deleteAllRoutesForGroup(groupId)
+        // El backend es la fuente de verdad: reemplazar la caché del club atómicamente
+        // dentro de una transacción Room evita estados intermedios vacíos ante lecturas concurrentes.
+        val db = database ?: context?.let { runCatching { AppDatabase.getInstance(it) }.getOrNull() }
+        if (db != null) {
+            db.withTransaction {
+                routeDao.replaceGroupRoutes(groupId, fresh)
+            }
         } else {
-            routeDao.deleteStaleRoutes(groupId, fresh.map { it.id })
+            routeDao.replaceGroupRoutes(groupId, fresh)
         }
-        routeDao.upsertRoutes(fresh)
         return routeDao.getRoutes(groupId)
     }
 
@@ -290,6 +295,16 @@ class ClubRoutesRepository(
     /** RSVP y resumen ya persistidos: se pintan sin esperar red. */
     suspend fun cachedRsvps(routeId: String): RsvpView =
         RsvpView(routeDao.getRsvps(routeId), routeDao.getSummary(routeId))
+
+    /** Lectura por lote de RSVP y resúmenes en caché para evitar tormenta N+1 en Room. */
+    suspend fun cachedRsvpsBatch(routeIds: List<String>): Map<String, RsvpView> {
+        if (routeIds.isEmpty()) return emptyMap()
+        val rsvpsByRoute = routeDao.getRsvpsForRoutes(routeIds).groupBy { it.routeId }
+        val summariesByRoute = routeDao.getSummariesForRoutes(routeIds).associateBy { it.routeId }
+        return routeIds.associateWith { id ->
+            RsvpView(rsvpsByRoute[id].orEmpty(), summariesByRoute[id])
+        }
+    }
 
     /**
      * Roster ya persistido. Devuelve null si nunca se sincronizó esa ruta:

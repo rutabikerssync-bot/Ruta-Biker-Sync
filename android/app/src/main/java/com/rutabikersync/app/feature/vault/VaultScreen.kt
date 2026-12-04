@@ -262,7 +262,7 @@ fun VaultScreen(
                             Text(
                                 text = stringResource(R.string.vault_local_aes),
                                 color = if (isBright) Color(0xFF059669) else Color(0xFF34D399),
-                                fontSize = 9.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -276,25 +276,26 @@ fun VaultScreen(
                             Text(
                                 text = "\uD83D\uDD12 Huella",
                                 color = if (isBright) Color(0xFFD97706) else Color(0xFFFBBF24),
-                                fontSize = 9.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
                             text = "R10.1 Personal",
                             color = HeritageTheme.colors.textSecondary,
-                            fontSize = 10.sp,
+                            fontSize = 12.sp,
                             maxLines = 1
                         )
                     }
                 }
                 IconButton(
-                    onClick = { showSecuritySettingsDialog = true }
+                    onClick = { showSecuritySettingsDialog = true },
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Security,
                         contentDescription = "Ajustes de Seguridad E2EE",
-                        tint = if (HeritageTheme.isBrightRider) HeritageCopper else Color(0xFFD4AF37),
+                        tint = if (HeritageTheme.isBrightRider) HeritageCopper else Color(0xFFC5A059),
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -318,24 +319,26 @@ fun VaultScreen(
                             viewModel.backupMasterKey(mnemonicWords)
                             showBackupDialog = true
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFD4AF37),
+                            containerColor = Color(0xFFC5A059),
                             contentColor = Color(0xFF0F172A)
                         ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Key,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                             tint = Color(0xFF0F172A)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Respaldar Bóveda (12 Palabras)",
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Black
                         )
                     }

@@ -42,16 +42,16 @@ export interface PromoBannerRecord {
   updatedAt: string;
 }
 
-function mapBannerRow(row: any): PromoBannerRecord {
+function mapBannerRow(row: Record<string, unknown>): PromoBannerRecord {
   return {
-    id: row.id,
-    title: row.title,
-    subtitle: row.subtitle ?? '',
-    badgeText: row.badge_text ?? '',
-    imageUrl: row.image_url ?? '',
-    accentColorHex: row.accent_color_hex ?? '#E5B869',
-    ctaLabel: row.cta_label ?? 'Ver más',
-    ctaTarget: row.cta_target ?? '',
+    id: String(row.id),
+    title: String(row.title),
+    subtitle: String(row.subtitle ?? ''),
+    badgeText: String(row.badge_text ?? ''),
+    imageUrl: String(row.image_url ?? ''),
+    accentColorHex: String(row.accent_color_hex ?? '#E5B869'),
+    ctaLabel: String(row.cta_label ?? 'Ver más'),
+    ctaTarget: String(row.cta_target ?? ''),
     frequency: row.frequency === 'once_per_campaign' ? 'once_per_campaign' : 'once_per_day',
     priority: Number(row.priority ?? 0),
     active: Boolean(row.active),

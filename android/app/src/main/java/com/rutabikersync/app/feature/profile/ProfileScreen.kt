@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -91,6 +92,18 @@ import com.rutabikersync.app.ui.components.HeritageMetricCard
 import kotlinx.coroutines.launch
 
 /**
+ * Modelo tipado para la previsualización en alta resolución de una insignia o parche.
+ * Reemplaza los Triple anidados sin semántica.
+ */
+private data class BadgePreviewUiModel(
+    val title: String,
+    val description: String,
+    val tierLabel: String,
+    val iconRes: Int,
+    val accentColor: Color
+)
+
+/**
  * Pantalla Principal de Perfil Oficial Heritage Rediseñada (D98).
  * El botón superior de engranaje abre los Ajustes de Cuenta y Sistema (Login/Sesión,
  * Cerrar Sesión, Notificaciones, Visibilidad en mapa público y Buzón de Sugerencias).
@@ -147,21 +160,16 @@ fun ProfileScreen(
             }
         }
     }
-    var profile by remember {
-        mutableStateOf(
-            repository.getUserProfile() ?: UserProfile(
-                uid = "pilot-local",
-                email = "piloto@rutabikersync.com",
-                aliasBiker = "Capitán Oscar",
-                motorcycleBrand = "BMW",
-                motorcycleModel = "R1250GS",
-                motorcycleDisplacement = 1254,
-                motorcycleYear = 2024,
-                motorcycleColor = "Negro",
-                pinColorHex = "#E5B869"
-            )
-        )
-    }
+    var storedProfile by remember { mutableStateOf(repository.getUserProfile()) }
+    val hasStoredProfile = storedProfile != null
+    val profile = storedProfile ?: UserProfile(
+        uid = repository.getGoogleUid().orEmpty(),
+        email = repository.getGoogleEmail().orEmpty(),
+        aliasBiker = "",
+        motorcycleBrand = "",
+        motorcycleModel = "",
+        pinColorHex = "#E5B869"
+    )
 
     // Diálogos de Ajustes del Sistema y Sesión
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -177,17 +185,29 @@ fun ProfileScreen(
         mutableStateOf(profile.profileVisibility == Visibility.PUBLIC)
     }
 
-    // Diálogo modal para previsualizar insignias en alta resolución
+    // Diálogo modal tipado para previsualizar insignias en alta resolución
     var selectedBadgePreview by remember {
-        mutableStateOf<Triple<String, String, Triple<String, Int, Color>>?>(null)
+        mutableStateOf<BadgePreviewUiModel?>(null)
     }
 
     // Recargar perfil si volvemos de la edición
     LaunchedEffect(showEditScreen) {
         if (!showEditScreen) {
             repository.getUserProfile()?.let {
-                profile = it
+                storedProfile = it
                 isPublicOnMap = it.profileVisibility == Visibility.PUBLIC
+            }
+        }
+    }
+
+    BackHandler(enabled = showRideHistory || showGamificationProfile || showEditScreen || showSupportScreen) {
+        when {
+            showRideHistory -> showRideHistory = false
+            showGamificationProfile -> showGamificationProfile = false
+            showEditScreen -> showEditScreen = false
+            showSupportScreen -> {
+                showSupportScreen = false
+                isSuggestionMode = false
             }
         }
     }
@@ -211,7 +231,7 @@ fun ProfileScreen(
         val totalBadgesCount = gamificationProfile.badges.size
 
         GamificationProfileScreen(
-            pilotName = profile.aliasBiker.replace("Capit?n", "Capitán").ifBlank { "Capitán Oscar" },
+            pilotName = profile.aliasBiker.ifBlank { "Piloto" },
             clubName = activeClubName,
             currentXp = gamificationProfile.xp,
             currentRank = gamificationProfile.rank,
@@ -263,7 +283,7 @@ fun ProfileScreen(
             currentProfile = profile,
             onNavigateBack = { showEditScreen = false },
             onProfileSaved = { updated ->
-                profile = updated
+                storedProfile = updated
                 isPublicOnMap = updated.profileVisibility == Visibility.PUBLIC
                 showEditScreen = false
             }
@@ -285,25 +305,16 @@ fun ProfileScreen(
     val pinColor = runCatching { Color(android.graphics.Color.parseColor(profile.pinColorHex)) }
         .getOrDefault(Color(0xFFE5B869))
 
-    // Decodificación de la foto de perfil en Base64
-    val avatarBitmap = remember(profile.photoBase64) {
-        if (!profile.photoBase64.isNullOrBlank()) {
-            runCatching {
-                val bytes = Base64.decode(profile.photoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else null
-    }
+    // Decodificación asíncrona y cacheada de las fotos de perfil y moto (fuera del hilo Main)
+    val avatarBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = profile.photoBase64,
+        maxDimPx = 256
+    )
 
-    // Decodificación de la foto de la moto en Base64
-    val motoBitmap = remember(profile.motorcyclePhotoBase64) {
-        if (!profile.motorcyclePhotoBase64.isNullOrBlank()) {
-            runCatching {
-                val bytes = Base64.decode(profile.motorcyclePhotoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else null
-    }
+    val motoBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = profile.motorcyclePhotoBase64,
+        maxDimPx = 512
+    )
 
     Column(
         modifier = Modifier
@@ -357,7 +368,7 @@ fun ProfileScreen(
                             )
                         } else {
                             Text(
-                                text = profile.aliasBiker.replace("Capit?n", "Capitán").take(2).uppercase().ifBlank { "CO" },
+                                text = profile.aliasBiker.take(2).uppercase().ifBlank { "RB" },
                                 color = pinColor,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 22.sp
@@ -367,22 +378,35 @@ fun ProfileScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val motoLabel = listOf(profile.motorcycleBrand, profile.motorcycleModel)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                        .ifBlank { "Configura tu moto" }
                     Text(
-                        text = profile.aliasBiker.replace("Capit?n", "Capitán").ifBlank { "Capitán Oscar" },
+                        text = profile.aliasBiker.ifBlank { "Completa tu perfil de piloto" },
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 19.sp
                     )
                     Text(
-                        text = if (profile.motorcycleBrand.isNotBlank()) {
-                            "${profile.motorcycleBrand} ${profile.motorcycleModel}"
-                        } else {
-                            profile.motorcycleModel.ifBlank { "BMW R1250GS" }
-                        },
-                        color = Color(0xFF94A3B8),
-                        fontSize = 12.sp,
+                        text = motoLabel,
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
+                    if (!hasStoredProfile) {
+                        TextButton(
+                            onClick = { showEditScreen = true },
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            Text(
+                                text = "Completar perfil →",
+                                color = Color(0xFFE5B869),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -660,10 +684,12 @@ fun ProfileScreen(
                 badgeRes = R.drawable.ic_achieve_aventurero,
                 borderColor = Color(0xFFE5B869),
                 modifier = Modifier.clickable {
-                    selectedBadgePreview = Triple(
-                        "Aventurero",
-                        "Superar los 5.000 km de carretera acumulados en convoy.",
-                        Triple("ORO", R.drawable.ic_achieve_aventurero, Color(0xFFE5B869))
+                    selectedBadgePreview = BadgePreviewUiModel(
+                        title = "Aventurero",
+                        description = "Superar los 5.000 km de carretera acumulados en convoy.",
+                        tierLabel = "ORO",
+                        iconRes = R.drawable.ic_achieve_aventurero,
+                        accentColor = Color(0xFFE5B869)
                     )
                 }
             )
@@ -673,10 +699,12 @@ fun ProfileScreen(
                 badgeRes = R.drawable.ic_achieve_primera_rodada,
                 borderColor = Color(0xFFF59E0B),
                 modifier = Modifier.clickable {
-                    selectedBadgePreview = Triple(
-                        "Primera Rodada",
-                        "Completar la primera rodada oficial en convoy con el club.",
-                        Triple("BRONCE", R.drawable.ic_achieve_primera_rodada, Color(0xFFF59E0B))
+                    selectedBadgePreview = BadgePreviewUiModel(
+                        title = "Primera Rodada",
+                        description = "Completar la primera rodada oficial en convoy con el club.",
+                        tierLabel = "BRONCE",
+                        iconRes = R.drawable.ic_achieve_primera_rodada,
+                        accentColor = Color(0xFFF59E0B)
                     )
                 }
             )
@@ -686,10 +714,12 @@ fun ProfileScreen(
                 badgeRes = R.drawable.ic_achieve_rodada_nocturna,
                 borderColor = Color(0xFF38BDF8),
                 modifier = Modifier.clickable {
-                    selectedBadgePreview = Triple(
-                        "Rodada Nocturna",
-                        "Completar rodadas nocturnas oficiales bajo las estrellas.",
-                        Triple("PLATA", R.drawable.ic_achieve_rodada_nocturna, Color(0xFF38BDF8))
+                    selectedBadgePreview = BadgePreviewUiModel(
+                        title = "Rodada Nocturna",
+                        description = "Completar rodadas nocturnas oficiales bajo las estrellas.",
+                        tierLabel = "PLATA",
+                        iconRes = R.drawable.ic_achieve_rodada_nocturna,
+                        accentColor = Color(0xFF38BDF8)
                     )
                 }
             )
@@ -699,10 +729,12 @@ fun ProfileScreen(
                 badgeRes = R.drawable.ic_achieve_sin_cobertura,
                 borderColor = Color(0xFF34D399),
                 modifier = Modifier.clickable {
-                    selectedBadgePreview = Triple(
-                        "Sin Cobertura",
-                        "Rodar más de 30 minutos sin internet manteniendo la malla viva.",
-                        Triple("PLATA", R.drawable.ic_achieve_sin_cobertura, Color(0xFF34D399))
+                    selectedBadgePreview = BadgePreviewUiModel(
+                        title = "Sin Cobertura",
+                        description = "Rodar más de 30 minutos sin internet manteniendo la malla viva.",
+                        tierLabel = "PLATA",
+                        iconRes = R.drawable.ic_achieve_sin_cobertura,
+                        accentColor = Color(0xFF34D399)
                     )
                 }
             )
@@ -712,10 +744,12 @@ fun ProfileScreen(
                 badgeRes = R.drawable.ic_achieve_500km,
                 borderColor = Color(0xFFE5B869),
                 modifier = Modifier.clickable {
-                    selectedBadgePreview = Triple(
-                        "Viajero (500 km)",
-                        "Acumular 500 km registrados en la malla del convoy.",
-                        Triple("PLATA", R.drawable.ic_achieve_500km, Color(0xFFE5B869))
+                    selectedBadgePreview = BadgePreviewUiModel(
+                        title = "Viajero (500 km)",
+                        description = "Acumular 500 km registrados en la malla del convoy.",
+                        tierLabel = "PLATA",
+                        iconRes = R.drawable.ic_achieve_500km,
+                        accentColor = Color(0xFFE5B869)
                     )
                 }
             )
@@ -725,16 +759,18 @@ fun ProfileScreen(
                 badgeRes = R.drawable.ic_achieve_primer_sos,
                 borderColor = Color(0xFFEF4444),
                 modifier = Modifier.clickable {
-                    selectedBadgePreview = Triple(
-                        "Primer SOS",
-                        "Emitir o confirmar recepción de un auxilio vial en ruta.",
-                        Triple("LEGENDARIO", R.drawable.ic_achieve_primer_sos, Color(0xFFEF4444))
+                    selectedBadgePreview = BadgePreviewUiModel(
+                        title = "Primer SOS",
+                        description = "Emitir o confirmar recepción de un auxilio vial en ruta.",
+                        tierLabel = "LEGENDARIO",
+                        iconRes = R.drawable.ic_achieve_primer_sos,
+                        accentColor = Color(0xFFEF4444)
                     )
                 }
             )
         }
 
-        // 5. Sección: Insignias Recibidas
+        // 5. Sección: Insignias Recibidas (datos reales, sin clubes ficticios)
         Text(
             text = "Insignias Recibidas",
             color = Color.White,
@@ -742,57 +778,51 @@ fun ProfileScreen(
             fontSize = 15.sp
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            HeritageClubPatchBadge(
-                clubName = "Hermandad Asfalto",
-                badgeText = "Club MC",
-                patchColor = Color(0xFFE5B869),
-                badgeRes = R.drawable.ic_rank_fundador,
+        if (gamificationProfile.crossClubHonorBadges.isEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF141820),
+                border = BorderStroke(1.dp, Color(0xFF282E3E))
+            ) {
+                Text(
+                    text = "Aún no has recibido insignias de hermandad. Participa en rodadas oficiales de club para desbloquear parches.",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        } else {
+            Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        selectedBadgePreview = Triple(
-                            "Hermandad Asfalto",
-                            "Parche bordado de honor de membresía de hermandad biker fundadora.",
-                            Triple("CLUB MC", R.drawable.ic_rank_fundador, Color(0xFFE5B869))
-                        )
-                    }
-            )
-            HeritageClubPatchBadge(
-                clubName = "Riders Unidos",
-                badgeText = "(Invitado)",
-                patchColor = Color(0xFFEF4444),
-                badgeRes = R.drawable.ic_rank_honor,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        selectedBadgePreview = Triple(
-                            "Riders Unidos",
-                            "Insignia de cortesía inter-club recibida en rodada de fraternidad.",
-                            Triple("INVITADO", R.drawable.ic_rank_honor, Color(0xFFEF4444))
-                        )
-                    }
-            )
-            HeritageClubPatchBadge(
-                clubName = "Valle Virgen",
-                badgeText = "(Completada)",
-                patchColor = Color(0xFF38BDF8),
-                badgeRes = R.drawable.ic_rank_full_member,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        selectedBadgePreview = Triple(
-                            "Valle Virgen",
-                            "Parche conmemorativo por culminar la travesía completa de Valle Virgen.",
-                            Triple("EXPEDICIÓN", R.drawable.ic_rank_full_member, Color(0xFF38BDF8))
-                        )
-                    }
-            )
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                gamificationProfile.crossClubHonorBadges.forEach { honor ->
+                    val clubLabel = honor.issuerName?.takeIf { it.isNotBlank() } ?: honor.name
+                    HeritageClubPatchBadge(
+                        clubName = clubLabel,
+                        badgeText = honor.name,
+                        patchColor = Color(0xFFE5B869),
+                        badgeRes = honor.iconRes,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                selectedBadgePreview = BadgePreviewUiModel(
+                                    title = honor.name,
+                                    description = honor.description.ifBlank {
+                                        "Insignia otorgada por $clubLabel."
+                                    },
+                                    tierLabel = "HONOR",
+                                    iconRes = honor.iconRes,
+                                    accentColor = Color(0xFFE5B869)
+                                )
+                            }
+                    )
+                }
+            }
         }
 
         // 6. Botón Inferior: Centro de Soporte Técnico y FAQ
@@ -986,7 +1016,7 @@ fun ProfileScreen(
                                         )
                                     } else {
                                         Text(
-                                            text = profile.aliasBiker.take(2).uppercase().ifBlank { "CO" },
+                                            text = profile.aliasBiker.take(2).uppercase().ifBlank { "RB" },
                                             color = pinColor,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.sp
@@ -996,14 +1026,14 @@ fun ProfileScreen(
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = profile.aliasBiker.ifBlank { "Capitán Oscar" },
+                                        text = profile.aliasBiker.ifBlank { "Piloto sin alias" },
                                         color = Color.White,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = profile.email.ifBlank { "piloto@rutabikersync.com" },
-                                        color = Color(0xFF94A3B8),
+                                        text = profile.email.ifBlank { "Sin correo vinculado" },
+                                        color = Color(0xFFCBD5E1),
                                         fontSize = 12.sp
                                     )
                                 }
@@ -1064,7 +1094,7 @@ fun ProfileScreen(
                                     isPublicOnMap = checked
                                     val newVis = if (checked) Visibility.PUBLIC else Visibility.CLUB_ONLY
                                     val updated = profile.copy(profileVisibility = newVis)
-                                    profile = updated
+                                    storedProfile = updated
                                     repository.saveUserProfile(updated)
                                     Toast.makeText(
                                         context,
@@ -1311,11 +1341,11 @@ fun ProfileScreen(
 
     // Modal de Detalle de Insignia en Alta Definición (130 dp)
     selectedBadgePreview?.let { preview ->
-        val title = preview.first
-        val description = preview.second
-        val tier = preview.third.first
-        val resId = preview.third.second
-        val color = preview.third.third
+        val title = preview.title
+        val description = preview.description
+        val tier = preview.tierLabel
+        val resId = preview.iconRes
+        val color = preview.accentColor
 
         AlertDialog(
             onDismissRequest = { selectedBadgePreview = null },

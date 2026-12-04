@@ -1,46 +1,42 @@
 package com.rutabikersync.app.feature.groups
 
 import androidx.lifecycle.viewModelScope
+import com.rutabikersync.app.core.network.ClubApiClient
+import com.rutabikersync.app.core.network.TokenCipherStore
+import com.rutabikersync.app.testing.MainDispatcherRule
 import com.rutabikersync.app.ui.components.skeleton.SkeletonTimingRules
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class Phase1RulesTest {
 
-    // Dispatcher nuevo por test: así las corrutinas que sobrevivan a un test
-    // quedan ligadas a su dispatcher antiguo y no contaminan el siguiente.
-    private var testDispatcher = UnconfinedTestDispatcher()
-    private val createdViewModels = mutableListOf<Phase1ViewModel>()
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
 
-    @Before
-    fun setUp() {
-        testDispatcher = UnconfinedTestDispatcher()
-        Dispatchers.setMain(testDispatcher)
+    private class InMemoryTokenStore : TokenCipherStore {
+        override val isUsingHardwareAndroidKeystore: Boolean = false
+        override val requiresRelogin: Boolean = false
+        private var token: String? = null
+        override fun saveRefreshToken(refreshToken: String) { token = refreshToken }
+        override fun loadRefreshToken(): String? = token
+        override fun clear() { token = null }
     }
+
+    private val createdViewModels = mutableListOf<Phase1ViewModel>()
 
     @After
     fun tearDown() {
-        // Los ViewModel de estos tests lanzan corrutinas en viewModelScope (Dispatchers.Main)
-        // que siguen vivas tras el aserto: cancelarlas evita excepciones huérfanas que
-        // kotlinx-coroutines-test reporta como UncaughtExceptionsBeforeTest en el test siguiente.
         createdViewModels.forEach { it.viewModelScope.cancel() }
         createdViewModels.clear()
-        // Las corrutinas lanzadas por los ViewModel pueden sobrevivir al aserto.
-        // Cancelar el dispatcher antes de soltar Main evita que otro test herede
-        // excepciones no controladas o el error "Main is used concurrently".
-        testDispatcher.cancel()
-        Dispatchers.resetMain()
     }
 
     private fun Phase1ViewModel.trackForCleanup(): Phase1ViewModel = also { createdViewModels.add(it) }
@@ -382,7 +378,7 @@ class Phase1RulesTest {
     fun `R2_2 prevents cross membership when user already belongs to a club`() {
         val repo = ClubRepository().apply { loadDemoDataForTesting() }
         val user = repo.currentUser.value
-        val vm = Phase1ViewModel(repository = repo).trackForCleanup()
+        val vm = Phase1ViewModel(repository = repo, syncDispatcher = mainDispatcherRule.testDispatcher, ioDispatcher = mainDispatcherRule.testDispatcher).trackForCleanup()
 
         // 1. Intentar unirse a un segundo club (Lobos del Asfalto) mediante QR de miembro
         val qrPayloadSecondClub = GroupInviteQrHelper.encodePayload(
@@ -454,7 +450,7 @@ class Phase1RulesTest {
     @Test
     fun `Hito 2 hermandad invitation enforces synchronous precheck and blocks dual membership immediately`() {
         val repo = ClubRepository().apply { loadDemoDataForTesting() }
-        val vm = Phase1ViewModel(repository = repo).trackForCleanup()
+        val vm = Phase1ViewModel(repository = repo, syncDispatcher = mainDispatcherRule.testDispatcher, ioDispatcher = mainDispatcherRule.testDispatcher).trackForCleanup()
         val user = repo.currentUser.value
         val myClub = repo.groups.value.first { g -> g.members.any { it.userId == user.id } }
 
@@ -488,10 +484,20 @@ class Phase1RulesTest {
 
     @Test
     fun `Hito 2 optimistic expulsion rolls back when backend rejects or is unreachable`() {
-        val repo = ClubRepository().apply { loadDemoDataForTesting() }
-        repo.apiClient.baseUrl = "http://invalid.test"
-        repo.updateDevOverrides { it.copy(useFakeBackend = false) } // Simula backend real conectado
-        val vm = Phase1ViewModel(repository = repo).trackForCleanup()
+        val pendingRemoteResponse = CompletableDeferred<Result<ClubApiClient.ApiResponse>>()
+        val fakeApiClient = ClubApiClient(
+            baseUrl = "http://127.0.0.1:1",
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = mainDispatcherRule.testDispatcher,
+            requestExecutorOverride = { _, _, _ -> pendingRemoteResponse.await() }
+        )
+        val repo = ClubRepository(apiClient = fakeApiClient).apply { loadDemoDataForTesting() }
+        repo.updateDevOverrides { it.copy(useFakeBackend = false) }
+        val vm = Phase1ViewModel(
+            repository = repo,
+            syncDispatcher = mainDispatcherRule.testDispatcher,
+            ioDispatcher = mainDispatcherRule.testDispatcher
+        ).trackForCleanup()
         val group = repo.groups.value.first { it.id == "grp-halcones-mx" }
         val memberId = "u-member-1"
 
@@ -500,27 +506,30 @@ class Phase1RulesTest {
         val groupImmediate = repo.groups.value.first { it.id == group.id }
         assertFalse("El miembro debe desaparecer inmediatamente (0 ms) a nivel local", groupImmediate.members.any { it.userId == memberId })
 
-        // 2. Esperar a que el backend rechace (401/403/error de red) y se active el rollback
-        var restored = false
-        for (i in 0 until 500) {
-            Thread.sleep(50)
-            val g = repo.groups.value.first { it.id == group.id }
-            if (g.members.any { it.userId == memberId } && vm.statusBanner.value?.contains("revertida") == true) {
-                restored = true
-                break
-            }
-        }
-        assertTrue("El miembro debe ser restaurado por el mecanismo de rollback", restored)
+        // 2. El backend rechaza / falla la conexión -> rollback determinista sin polling ni DNS
+        pendingRemoteResponse.complete(Result.failure(IOException("Backend unreachable")))
+        val groupAfterRollback = repo.groups.value.first { it.id == group.id }
+        assertTrue("El miembro debe ser restaurado por el mecanismo de rollback", groupAfterRollback.members.any { it.userId == memberId })
         val banner = vm.statusBanner.value
         assertTrue("Debe notificar que la acción fue revertida: $banner", banner?.contains("revertida") == true)
     }
 
     @Test
     fun `Hito 2 optimistic club creation rolls back when backend rejects`() {
-        val repo = ClubRepository().apply { loadDemoDataForTesting() }
-        repo.apiClient.baseUrl = "http://invalid.test"
+        val pendingRemoteResponse = CompletableDeferred<Result<ClubApiClient.ApiResponse>>()
+        val fakeApiClient = ClubApiClient(
+            baseUrl = "http://127.0.0.1:1",
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = mainDispatcherRule.testDispatcher,
+            requestExecutorOverride = { _, _, _ -> pendingRemoteResponse.await() }
+        )
+        val repo = ClubRepository(apiClient = fakeApiClient).apply { loadDemoDataForTesting() }
         repo.updateDevOverrides { it.copy(useFakeBackend = false) }
-        val vm = Phase1ViewModel(repository = repo).trackForCleanup()
+        val vm = Phase1ViewModel(
+            repository = repo,
+            syncDispatcher = mainDispatcherRule.testDispatcher,
+            ioDispatcher = mainDispatcherRule.testDispatcher
+        ).trackForCleanup()
 
         val initialGroupsCount = repo.groups.value.size
 
@@ -532,17 +541,12 @@ class Phase1RulesTest {
         )
         assertTrue("El club debe aparecer inmediatamente a nivel local (0 ms)", repo.groups.value.any { it.name == "Rollback Club" })
 
-        // 2. Esperar a que el backend rechace y se ejecute el rollback
-        var rolledBack = false
-        for (i in 0 until 100) {
-            Thread.sleep(50)
-            if (repo.groups.value.none { it.name == "Rollback Club" }) {
-                rolledBack = true
-                break
-            }
-        }
-        println("DEBUG ROLLBACK: groups=${repo.groups.value.map { it.name }}, banner=${vm.statusBanner.value}")
-        assertTrue("El club debe ser removido por el rollback. Banner actual: ${vm.statusBanner.value}", rolledBack)
+        // 2. El backend rechaza -> rollback determinista sin Thread.sleep
+        pendingRemoteResponse.complete(Result.failure(IOException("Backend rejected")))
+        assertTrue(
+            "El club debe ser removido por el rollback. Banner actual: ${vm.statusBanner.value}",
+            repo.groups.value.none { it.name == "Rollback Club" }
+        )
         assertEquals(initialGroupsCount, repo.groups.value.size)
     }
 }

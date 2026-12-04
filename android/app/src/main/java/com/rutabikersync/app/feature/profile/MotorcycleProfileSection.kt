@@ -142,7 +142,7 @@ fun MotorcycleProfileSection(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    MotoDataField("Marca / Modelo", "${profile.motorcycleBrand} ${profile.motorcycleModel}".trim().ifBlank { "BMW R1250GS" })
+                    MotoDataField("Marca / Modelo", "${profile.motorcycleBrand} ${profile.motorcycleModel}".trim().ifBlank { "Sin especificar" })
                     MotoDataField("Cilindrada", if (profile.motorcycleDisplacement > 0) "${profile.motorcycleDisplacement} cc" else "—")
                     MotoDataField("Año", if (profile.motorcycleYear > 0) "${profile.motorcycleYear}" else "—")
                 }

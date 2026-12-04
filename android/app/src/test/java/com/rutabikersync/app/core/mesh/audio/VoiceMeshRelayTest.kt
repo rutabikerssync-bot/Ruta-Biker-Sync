@@ -5,13 +5,16 @@ import com.rutabikersync.app.core.mesh.MeshRelayEngine
 import com.rutabikersync.app.core.transport.BleFragmentationCodec
 import com.rutabikersync.app.core.transport.Transport
 import com.rutabikersync.app.core.transport.VoiceStreamTransport
-import kotlinx.coroutines.delay
+import com.rutabikersync.app.testing.SingletonResetRule
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -19,7 +22,11 @@ import org.junit.Test
  * fragmentación de 24 B del chat táctico. El cifrado ChaCha20-Poly1305 se genera en
  * PttAudioEngine y viaja dentro de VoicePacket: aquí solo se comprueba transporte/RX.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class VoiceMeshRelayTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     private class CapturingTransport : Transport {
         override val name: String = "TEST_BLE_VOICE"
@@ -78,20 +85,19 @@ class VoiceMeshRelayTest {
     }
 
     @Test
-    fun `emitVoicePacket fragmenta con 24B y prioridad VOICE`() = runBlocking {
+    fun `emitVoicePacket fragmenta con 24B y prioridad VOICE`() = runTest {
         val transport = CapturingTransport()
         val tx = MeshRelayEngine(
             localShortId = 100u,
             transport = transport,
-            relayScope = this
-        ,
-        requireAuthorization = false
+            relayScope = this,
+            requireAuthorization = false
         )
         val packet = voicePacket(frameIndex = 0)
         assertTrue(packet.toBinary().size > BleFragmentationCodec.MAX_MANUFACTURER_PAYLOAD_BYTES)
 
         assertTrue(tx.emitVoicePacket(packet))
-        delay(50)
+        advanceUntilIdle()
         assertEquals(1, transport.sent.size)
         assertEquals(Transport.Priority.VOICE, transport.sent.first().second)
         assertEquals(1, tx.voicePacketsEmitted.get())
@@ -106,7 +112,7 @@ class VoiceMeshRelayTest {
     }
 
     @Test
-    fun `peer recibe VoicePacket reensamblado aunque comparta sequenceNum`() = runBlocking {
+    fun `peer recibe VoicePacket reensamblado aunque comparta sequenceNum`() = runTest {
         val transport = CapturingTransport()
         val tx = MeshRelayEngine(localShortId = 100u, transport = transport, relayScope = this, requireAuthorization = false)
         val rx = MeshRelayEngine(localShortId = 200u, requireAuthorization = false)
@@ -117,7 +123,7 @@ class VoiceMeshRelayTest {
         // Dos frames de la misma ráfaga: mismo sequenceNum, distinto frameIndex.
         tx.emitVoicePacket(voicePacket(frameIndex = 0))
         tx.emitVoicePacket(voicePacket(frameIndex = 1, last = true))
-        delay(50)
+        advanceUntilIdle()
 
         val reassembler = BleFragmentationCodec.Reassembler()
         transport.sent.forEach { (wire, _) ->
@@ -136,16 +142,16 @@ class VoiceMeshRelayTest {
 
         unsubscribe()
         tx.emitVoicePacket(voicePacket(frameIndex = 2))
-        delay(50)
+        advanceUntilIdle()
         assertEquals(2, received.size)
     }
 
     @Test
-    fun `no se entregan paquetes de voz propios ni de otra red`() = runBlocking {
+    fun `no se entregan paquetes de voz propios ni de otra red`() = runTest {
         val transport = CapturingTransport()
         val tx = MeshRelayEngine(localShortId = 100u, transport = transport, relayScope = this, requireAuthorization = false)
         tx.emitVoicePacket(voicePacket(frameIndex = 0))
-        delay(50)
+        advanceUntilIdle()
         val wire = transport.sent.first().first
 
         var loopbackDelivered = false
@@ -162,20 +168,20 @@ class VoiceMeshRelayTest {
     }
 
     @Test
-    fun `emitVoicePacket prefiere GATT y vuelve a advertising si GATT no esta listo`() = runBlocking {
+    fun `emitVoicePacket prefiere GATT y vuelve a advertising si GATT no esta listo`() = runTest {
         val adv = CapturingTransport()
         val gatt = FakeGattVoiceTransport()
         val tx = MeshRelayEngine(localShortId = 100u, transport = adv, relayScope = this, requireAuthorization = false)
         tx.setVoiceStreamTransport(gatt)
 
         assertTrue(tx.emitVoicePacket(voicePacket(frameIndex = 0)))
-        delay(50)
+        advanceUntilIdle()
         assertEquals(1, gatt.sent.size)
         assertEquals(0, adv.sent.size)
 
         gatt.isVoiceReady = false
         assertTrue(tx.emitVoicePacket(voicePacket(frameIndex = 1)))
-        delay(50)
+        advanceUntilIdle()
         assertEquals(1, gatt.sent.size)
         assertEquals(1, adv.sent.size)
     }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { withUserDb } from '../src/db/withUserDb.js';
 
 function resolveTestDatabaseUrl(): string | undefined {
@@ -37,7 +37,7 @@ describe('Manifiesto de grupo desde club_routes (GET /v1/rides/:id/manifest)', (
   beforeAll(async () => {
     pool = createPgPool(resolveTestDatabaseUrl());
     await pool.query('SELECT 1');
-    await pool.query(readInitMigrationSql());
+    await runMigrations(pool);
     db = pool;
     app = await buildApp({ db });
     await app.ready();

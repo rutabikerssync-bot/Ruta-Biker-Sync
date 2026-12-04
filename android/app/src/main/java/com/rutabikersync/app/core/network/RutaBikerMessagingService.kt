@@ -21,6 +21,7 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -46,6 +47,8 @@ class RutaBikerMessagingService : FirebaseMessagingService() {
 
         private const val PREFS_FCM = "rbs_fcm_prefs"
         private const val KEY_CACHED_TOKEN = "cached_fcm_token"
+
+        private val sharedFcmSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /**
          * Inicializa los 4 canales canónicos de notificación en Android O+ (API 26+)
@@ -140,7 +143,7 @@ class RutaBikerMessagingService : FirebaseMessagingService() {
                         saveCachedToken(context, token)
                         Log.i(TAG, "Token FCM obtenido exitosamente")
                         if (client.accessToken != null || client.currentUserId != null) {
-                            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                            sharedFcmSyncScope.launch {
                                 try {
                                     val res = client.registerFcmToken(token, "android")
                                     if (res.isSuccess) {
@@ -166,6 +169,11 @@ class RutaBikerMessagingService : FirebaseMessagingService() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels(applicationContext)
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     override fun onNewToken(token: String) {

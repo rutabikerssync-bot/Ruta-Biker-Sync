@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 
 describe('Fase 1 Mi Club — Cargos Personalizados y Decisiones Secretas', () => {
   let db: DbExecutor;
@@ -19,7 +19,7 @@ describe('Fase 1 Mi Club — Cargos Personalizados y Decisiones Secretas', () =>
     try {
       const pool = createPgPool();
       await pool.query('SELECT 1');
-      await pool.query(readInitMigrationSql());
+      await runMigrations(pool);
       db = pool;
       isDbOnline = true;
 

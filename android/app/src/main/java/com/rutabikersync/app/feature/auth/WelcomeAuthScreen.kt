@@ -31,6 +31,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.rutabikersync.app.BuildConfig
 import com.rutabikersync.app.R
 import com.rutabikersync.app.ui.theme.HeritageBorder
 import com.rutabikersync.app.ui.theme.HeritageCardWarm
@@ -102,12 +104,17 @@ fun WelcomeAuthScreen(
         mutableStateOf(authPrefs.getBoolean("is_adult_18_confirmed", false))
     }
     var showAdultGateError by remember { mutableStateOf(false) }
+    var authErrorMessage by remember { mutableStateOf<String?>(null) }
+    var isSigningIn by remember { mutableStateOf(false) }
 
     fun confirmAdultAndProceed(email: String, name: String) {
         if (!isAdultConfirmed) {
             showAdultGateError = true
+            isSigningIn = false
             return
         }
+        authErrorMessage = null
+        isSigningIn = true
         authPrefs.edit().putBoolean("is_adult_18_confirmed", true).apply()
         onGoogleAuthSuccess(email, name)
     }
@@ -116,23 +123,39 @@ fun WelcomeAuthScreen(
     val accountPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        isSigningIn = false
         if (result.resultCode == Activity.RESULT_OK) {
-            val googleResult = GoogleAuthManager.parseAccountPickerResult(result.data)
-            if (googleResult is GoogleSignInResult.Success) {
-                val email = googleResult.email.trim().lowercase()
-                val name = googleResult.displayName
-                confirmAdultAndProceed(email, name)
+            when (val googleResult = GoogleAuthManager.parseAccountPickerResult(result.data)) {
+                is GoogleSignInResult.Success -> {
+                    val email = googleResult.email.trim().lowercase()
+                    val name = googleResult.displayName
+                    confirmAdultAndProceed(email, name)
+                }
+                is GoogleSignInResult.Error -> {
+                    authErrorMessage = googleResult.message
+                }
+                GoogleSignInResult.NoAccounts -> {
+                    authErrorMessage = "No hay ninguna cuenta de Google configurada en este dispositivo. Agrega una cuenta en Ajustes o verifica tu correo."
+                }
+                GoogleSignInResult.Cancelled -> {
+                    authErrorMessage = null
+                }
             }
         }
     }
 
     fun launchGooglePicker() {
+        if (!isAdultConfirmed) {
+            showAdultGateError = true
+            return
+        }
+        authErrorMessage = null
+        isSigningIn = true
         try {
             accountPickerLauncher.launch(GoogleAuthManager.createAccountPickerIntent())
         } catch (_: Exception) {
-            val fallbackEmail = rememberedGoogleEmail ?: "usuario@gmail.com"
-            val fallbackName = rememberedDisplayName ?: "Piloto"
-            confirmAdultAndProceed(fallbackEmail, fallbackName)
+            isSigningIn = false
+            authErrorMessage = "No se pudo abrir el selector de cuentas de Google en este dispositivo. Verifica los servicios de Google o reintenta."
         }
     }
 
@@ -281,14 +304,24 @@ fun WelcomeAuthScreen(
                 if (showAdultGateError && !isAdultConfirmed) {
                     Text(
                         text = "Debes confirmar que eres mayor de 18 años para continuar.",
-                        color = Color(0xFFEF4444),
-                        fontSize = 11.sp,
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
 
+                authErrorMessage?.let { errorMsg ->
+                    AuthErrorRetryCard(
+                        message = errorMsg,
+                        onRetry = { launchGooglePicker() },
+                        onDismiss = { authErrorMessage = null }
+                    )
+                }
+
                 AuthActionPillCard(
-                    title = if (hasRememberedAccount) {
+                    title = if (isSigningIn) {
+                        "Iniciando sesión..."
+                    } else if (hasRememberedAccount) {
                         "Continuar con Google"
                     } else {
                         stringResource(R.string.auth_btn_google_continue)
@@ -306,15 +339,24 @@ fun WelcomeAuthScreen(
                                 .background(Color.White),
                             contentAlignment = Alignment.Center
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_google_logo),
-                                contentDescription = "Google",
-                                modifier = Modifier.size(24.dp)
-                            )
+                            if (isSigningIn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = Color(0xFFC5A059)
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_google_logo),
+                                    contentDescription = "Google",
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
                     },
                     borderColor = Color(0xFFE5B869),
                     onClick = {
+                        if (isSigningIn) return@AuthActionPillCard
                         if (!isAdultConfirmed) {
                             showAdultGateError = true
                             return@AuthActionPillCard
@@ -329,6 +371,34 @@ fun WelcomeAuthScreen(
                     },
                     modifier = Modifier.testTag("btn_google_auth")
                 )
+
+                if (BuildConfig.UX_TEST_MODE) {
+                    Surface(
+                        onClick = {
+                            isAdultConfirmed = true
+                            showAdultGateError = false
+                            confirmAdultAndProceed(
+                                QaDebugLoginParser.DEFAULT_QA_EMAIL,
+                                QaDebugLoginParser.DEFAULT_QA_ALIAS
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF1E293B),
+                        border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_qa_ux_test_login")
+                    ) {
+                        Text(
+                            text = "QA: Entrar como Piloto de Prueba",
+                            color = Color(0xFFBAE6FD),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                        )
+                    }
+                }
 
                 if (hasRememberedAccount) {
                     Text(
@@ -419,46 +489,48 @@ fun WelcomeAuthScreen(
                                 Text("Verificar y Continuar", color = Color(0xFF0F1117), fontWeight = FontWeight.Bold)
                             }
 
-                            // Accesos rápidos para cuentas de prueba autorizadas
-                            Text(
-                                text = "Cuentas de prueba oficiales:",
-                                color = Color(0xFF64748B),
-                                fontSize = 11.sp
-                            )
+                            if (BuildConfig.DEBUG) {
+                                // Accesos rápidos solo en builds de depuración
+                                Text(
+                                    text = "Cuentas de prueba (DEBUG):",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp
+                                )
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Surface(
-                                    onClick = {
-                                        manualEmailInput = "ozmartinezpaz@gmail.com"
-                                        onGoogleAuthSuccess("ozmartinezpaz@gmail.com", "Rider Ozmar")
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFF1E293B),
-                                    border = BorderStroke(1.dp, Color(0xFF38BDF8))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column(modifier = Modifier.padding(8.dp)) {
-                                        Text("Xiaomi Note 13", color = Color(0xFF38BDF8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        Text("ozmartinezpaz...", color = Color.White, fontSize = 10.sp)
+                                    Surface(
+                                        onClick = {
+                                            manualEmailInput = "ozmartinezpaz@gmail.com"
+                                            confirmAdultAndProceed("ozmartinezpaz@gmail.com", "Rider Ozmar")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF1E293B),
+                                        border = BorderStroke(1.dp, Color(0xFF38BDF8))
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Text("Xiaomi Note 13", color = Color(0xFF7DD3FC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Text("ozmartinezpaz...", color = Color.White, fontSize = 12.sp)
+                                        }
                                     }
-                                }
 
-                                Surface(
-                                    onClick = {
-                                        manualEmailInput = "omartinezpaz@gmail.com"
-                                        onGoogleAuthSuccess("omartinezpaz@gmail.com", "Capitán Oscar")
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFF1E293B),
-                                    border = BorderStroke(1.dp, Color(0xFFE5B869))
-                                ) {
-                                    Column(modifier = Modifier.padding(8.dp)) {
-                                        Text("TECNO (Líder)", color = Color(0xFFE5B869), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        Text("omartinezpaz...", color = Color.White, fontSize = 10.sp)
+                                    Surface(
+                                        onClick = {
+                                            manualEmailInput = "omartinezpaz@gmail.com"
+                                            confirmAdultAndProceed("omartinezpaz@gmail.com", "Capitán Oscar")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF1E293B),
+                                        border = BorderStroke(1.dp, Color(0xFFE5B869))
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Text("TECNO (Líder)", color = Color(0xFFE5B869), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Text("omartinezpaz...", color = Color.White, fontSize = 12.sp)
+                                        }
                                     }
                                 }
                             }
@@ -519,6 +591,67 @@ fun WelcomeAuthScreen(
         // DIÁLOGO: CONOCE NUESTRA COMUNIDAD
         if (showCommunityInfoDialog) {
             CommunityInfoDialog(onDismiss = { showCommunityInfoDialog = false })
+        }
+    }
+}
+
+/**
+ * Tarjeta de error accionable cuando falla el selector de cuentas de Google.
+ * Nunca omite la autenticación ni fabrica un correo de respaldo.
+ */
+@Composable
+private fun AuthErrorRetryCard(
+    message: String,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("card_auth_error"),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF2B1215),
+        border = BorderStroke(1.2.dp, Color(0xFFF87171))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "No se pudo completar el acceso",
+                color = Color(0xFFFECACA),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Text(
+                text = message,
+                color = Color(0xFFFEE2E2),
+                fontSize = 13.sp,
+                lineHeight = 18.sp
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5B869)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text("Reintentar", color = Color(0xFF0F1117), fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3F1D21)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Cerrar", color = Color(0xFFFECACA), fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }

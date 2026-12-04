@@ -1,5 +1,6 @@
 package com.rutabikersync.app.core.audio
 
+import com.rutabikersync.app.testing.SingletonResetRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -10,10 +11,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConvoySignalAudioPlayerTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     sealed class ToneEvent {
         data class ToneOn(val toneType: Int, val durationMs: Long) : ToneEvent()

@@ -161,106 +161,114 @@ export async function logAdminAction(
   );
 }
 
-/**
- * Calcula el resumen analítico general de la plataforma
- */
-export async function getAdminAnalyticsOverview(db: DbExecutor): Promise<AdminAnalyticsOverview> {
-  // 1. Usuarios y Rangos
-  const usersRes = await db.query(
-    `SELECT
-       COUNT(*) AS total,
-       COUNT(*) FILTER (WHERE status = 'active') AS active,
-       COUNT(*) FILTER (WHERE status = 'suspended') AS suspended
-     FROM users`
-  );
+const ADMIN_ANALYTICS_CACHE_TTL_MS = 15_000;
+
+interface AnalyticsCacheEntry {
+  value?: AdminAnalyticsOverview;
+  expiresAt: number;
+  inFlight?: Promise<AdminAnalyticsOverview>;
+}
+
+const analyticsCacheByDb = new WeakMap<DbExecutor, AnalyticsCacheEntry>();
+
+export function invalidateAdminAnalyticsCache(db?: DbExecutor): void {
+  if (db) {
+    analyticsCacheByDb.delete(db);
+  }
+}
+
+async function computeAdminAnalyticsOverview(db: DbExecutor): Promise<AdminAnalyticsOverview> {
+  const [usersRes, ranksAndKmRes, groupsRes, countriesRes, ridesRes, sosAuditRes, meshRes, subsRes] =
+    await Promise.all([
+      db.query(
+        `SELECT
+           COUNT(*) AS total,
+           COUNT(*) FILTER (WHERE status = 'active') AS active,
+           COUNT(*) FILTER (WHERE status = 'suspended') AS suspended
+         FROM users`
+      ),
+      db.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE xp < 100) AS novato,
+           COUNT(*) FILTER (WHERE xp >= 100 AND xp < 500) AS rider,
+           COUNT(*) FILTER (WHERE xp >= 500 AND xp < 2000) AS veterano,
+           COUNT(*) FILTER (WHERE xp >= 2000 AND xp < 5000) AS elite,
+           COUNT(*) FILTER (WHERE xp >= 5000) AS leyenda,
+           COALESCE(SUM(total_km), 0) AS total_km
+         FROM rank_progress`
+      ),
+      db.query(
+        `SELECT
+           COUNT(*) AS total,
+           COUNT(*) FILTER (WHERE status = 'active') AS active,
+           COUNT(*) FILTER (WHERE status = 'suspended') AS suspended,
+           COUNT(*) FILTER (WHERE tier = 'RC' OR tier IS NULL) AS tier_rc,
+           COUNT(*) FILTER (WHERE tier = 'MG') AS tier_mg,
+           COUNT(*) FILTER (WHERE tier = 'GANG') AS tier_gang,
+           COUNT(*) FILTER (WHERE tier = 'MC') AS tier_mc
+         FROM groups`
+      ),
+      db.query(`SELECT country_code, COUNT(*) as count FROM groups GROUP BY country_code`),
+      db.query(
+        `SELECT
+           COUNT(*) AS total,
+           COUNT(*) FILTER (WHERE state = 'closed' OR state = 'validated') AS completed,
+           COUNT(*) FILTER (WHERE state = 'active') AS active,
+           COUNT(*) FILTER (WHERE state = 'planned') AS planned
+         FROM rides`
+      ),
+      db.query(
+        `SELECT
+           COUNT(*) AS total_accesses,
+           COUNT(*) FILTER (WHERE reason = 'sos') AS sos_reason,
+           COUNT(*) FILTER (WHERE reason = 'leader_declared') AS leader_reason
+         FROM emergency_access_log`
+      ),
+      db.query(
+        `SELECT
+           COUNT(*) AS metrics_count,
+           COALESCE(SUM(participants), 0) AS participants_sum
+         FROM ride_mesh_metrics`
+      ),
+      db.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE kind = 'leader' AND state = 'active') AS active_leaders,
+           COUNT(*) FILTER (WHERE kind = 'member_slot' AND state = 'active') AS active_members,
+           COUNT(*) FILTER (WHERE state = 'grace') AS in_grace
+         FROM subscriptions`
+      )
+    ]);
+
   const totalUsers = parseInt(usersRes.rows[0]?.total ?? '0', 10);
   const activeUsers = parseInt(usersRes.rows[0]?.active ?? '0', 10);
   const suspendedUsers = parseInt(usersRes.rows[0]?.suspended ?? '0', 10);
 
-  const ranksRes = await db.query(
-    `SELECT
-       COUNT(*) FILTER (WHERE xp < 100) AS novato,
-       COUNT(*) FILTER (WHERE xp >= 100 AND xp < 500) AS rider,
-       COUNT(*) FILTER (WHERE xp >= 500 AND xp < 2000) AS veterano,
-       COUNT(*) FILTER (WHERE xp >= 2000 AND xp < 5000) AS elite,
-       COUNT(*) FILTER (WHERE xp >= 5000) AS leyenda
-     FROM rank_progress`
-  );
-  const rankRow = ranksRes.rows[0] ?? {};
+  const rankRow = ranksAndKmRes.rows[0] ?? {};
+  const totalKm = parseFloat(rankRow.total_km ?? '0');
 
-  // 2. Clubes y Tiers
-  const groupsRes = await db.query(
-    `SELECT
-       COUNT(*) AS total,
-       COUNT(*) FILTER (WHERE status = 'active') AS active,
-       COUNT(*) FILTER (WHERE status = 'suspended') AS suspended,
-       COUNT(*) FILTER (WHERE tier = 'RC' OR tier IS NULL) AS tier_rc,
-       COUNT(*) FILTER (WHERE tier = 'MG') AS tier_mg,
-       COUNT(*) FILTER (WHERE tier = 'GANG') AS tier_gang,
-       COUNT(*) FILTER (WHERE tier = 'MC') AS tier_mc
-     FROM groups`
-  );
   const gRow = groupsRes.rows[0] ?? {};
-
-  const countriesRes = await db.query(
-    `SELECT country_code, COUNT(*) as count FROM groups GROUP BY country_code`
-  );
   const byCountry: Record<string, number> = {};
   for (const r of countriesRes.rows) {
-    byCountry[r.country_code] = parseInt(r.count, 10);
+    if (r.country_code) {
+      byCountry[String(r.country_code)] = parseInt(String(r.count ?? '0'), 10);
+    }
   }
 
-  // 3. Rodadas
-  const ridesRes = await db.query(
-    `SELECT
-       COUNT(*) AS total,
-       COUNT(*) FILTER (WHERE state = 'closed' OR state = 'validated') AS completed,
-       COUNT(*) FILTER (WHERE state = 'active') AS active,
-       COUNT(*) FILTER (WHERE state = 'planned') AS planned
-     FROM rides`
-  );
   const rRow = ridesRes.rows[0] ?? {};
   const totalRides = parseInt(rRow.total ?? '0', 10);
   const completedRides = parseInt(rRow.completed ?? '0', 10);
   const activeRides = parseInt(rRow.active ?? '0', 10);
   const plannedRides = parseInt(rRow.planned ?? '0', 10);
-
-  const kmRes = await db.query(`SELECT COALESCE(SUM(total_km), 0) AS total_km FROM rank_progress`);
-  const totalKm = parseFloat(kmRes.rows[0]?.total_km ?? '0');
   const completionRatePct = totalRides > 0 ? Math.round((completedRides / totalRides) * 100) : 0;
 
-  // 4. Seguridad Vial y SOS
-  const sosAuditRes = await db.query(
-    `SELECT
-       COUNT(*) AS total_accesses,
-       COUNT(*) FILTER (WHERE reason = 'sos') AS sos_reason,
-       COUNT(*) FILTER (WHERE reason = 'leader_declared') AS leader_reason
-     FROM emergency_access_log`
-  );
   const sosAlerts = parseInt(sosAuditRes.rows[0]?.sos_reason ?? '0', 10);
-  // Solo se reportan valores observados: no hay columna de cancelación en 20s ni de tiempo de respuesta.
   const cancelledAlerts = 0;
   const confirmedAlerts = sosAlerts;
   const falseAlarmRatePct = 0;
 
-  // 5. Mesh Offline
-  const meshRes = await db.query(
-    `SELECT
-       COUNT(*) AS metrics_count,
-       COALESCE(SUM(participants), 0) AS participants_sum
-     FROM ride_mesh_metrics`
-  );
   const metricsCount = parseInt(meshRes.rows[0]?.metrics_count ?? '0', 10);
   const offlineRatioPct = totalRides > 0 ? Math.min(100, Math.round((metricsCount / totalRides) * 100)) : 0;
 
-  // 6. Suscripciones y Finanzas
-  const subsRes = await db.query(
-    `SELECT
-       COUNT(*) FILTER (WHERE kind = 'leader' AND state = 'active') AS active_leaders,
-       COUNT(*) FILTER (WHERE kind = 'member_slot' AND state = 'active') AS active_members,
-       COUNT(*) FILTER (WHERE state = 'grace') AS in_grace
-     FROM subscriptions`
-  );
   const sRow = subsRes.rows[0] ?? {};
   const activeLeaders = parseInt(sRow.active_leaders ?? '0', 10);
   const activeMemberSlots = parseInt(sRow.active_members ?? '0', 10);
@@ -319,6 +327,43 @@ export async function getAdminAnalyticsOverview(db: DbExecutor): Promise<AdminAn
       inGracePeriod
     }
   };
+}
+
+/**
+ * Calcula el resumen analítico general de la plataforma con ejecución en paralelo
+ * y caché single-flight de 15 segundos por instancia de BD.
+ */
+export async function getAdminAnalyticsOverview(
+  db: DbExecutor,
+  options: { bypassCache?: boolean } = {}
+): Promise<AdminAnalyticsOverview> {
+  if (options.bypassCache) {
+    return computeAdminAnalyticsOverview(db);
+  }
+  const now = Date.now();
+  const existing = analyticsCacheByDb.get(db);
+  if (existing?.value && now < existing.expiresAt) {
+    return existing.value;
+  }
+  if (existing?.inFlight) {
+    return existing.inFlight;
+  }
+
+  const inFlight = computeAdminAnalyticsOverview(db)
+    .then((value) => {
+      analyticsCacheByDb.set(db, {
+        value,
+        expiresAt: Date.now() + ADMIN_ANALYTICS_CACHE_TTL_MS
+      });
+      return value;
+    })
+    .catch((err) => {
+      analyticsCacheByDb.delete(db);
+      throw err;
+    });
+
+  analyticsCacheByDb.set(db, { expiresAt: 0, inFlight });
+  return inFlight;
 }
 
 /**

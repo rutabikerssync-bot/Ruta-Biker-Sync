@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { issueSessionToken } from '../src/lib/auth.js';
 import { FcmService } from '../src/lib/fcm.js';
 
@@ -14,8 +14,7 @@ async function createTestDb(): Promise<{ db: DbExecutor; pool: any }> {
   const connectionString = resolveTestDatabaseUrl();
   const pool = createPgPool(connectionString);
   await pool.query('SELECT 1');
-  const sql = readInitMigrationSql();
-  await pool.query(sql);
+    await runMigrations(pool);
   return { db: pool, pool };
 }
 

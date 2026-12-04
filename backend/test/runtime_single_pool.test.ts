@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { pool, readInitMigrationSql } from '../src/db/pool.js';
+import { pool, runMigrations } from '../src/db/pool.js';
 import { withUserDb } from '../src/db/withUserDb.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -18,7 +18,7 @@ function listTsFiles(dir: string): string[] {
 
 describe('P2 — un único pool en runtime', () => {
   beforeAll(async () => {
-    await pool.query(readInitMigrationSql());
+    await runMigrations(pool);
     await pool.query(`
       TRUNCATE TABLE
         club_route_rsvps, club_routes,
@@ -54,9 +54,10 @@ describe('P2 — un único pool en runtime', () => {
 
   it('el único pool cabe en max_connections del servidor', async () => {
     const res = await pool.query<{ max_connections: string }>('SHOW max_connections');
+    const expectedMax = Number(process.env.PG_POOL_MAX ?? 20);
 
-    expect(pool.options.max).toBe(50);
-    expect(Number(res.rows[0].max_connections)).toBeGreaterThanOrEqual(pool.options.max ?? 50);
+    expect(pool.options.max).toBe(expectedMax);
+    expect(Number(res.rows[0].max_connections)).toBeGreaterThanOrEqual(pool.options.max ?? expectedMax);
   }, 15000);
 
   it('el pool único mantiene RLS por transacción sin fuga de identidad', async () => {

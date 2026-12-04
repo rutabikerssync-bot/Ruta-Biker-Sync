@@ -106,7 +106,15 @@
 
     <!-- Pantalla 2: Rodadas -->
     <string name="rides_title">RODADAS</string>
-    <string name="rides_weather_default">Clima: 28°C · Despejado</string>
+    <string name="rides_history_btn">Bitácora de Rodadas</string>
+    <string name="rides_status_convoy_active">Convoy activo · %1$d pilotos en malla</string>
+    <string name="rides_status_ride_active">Rodada en curso · Malla BLE activa</string>
+    <string name="rides_status_club_ready">Club: %1$s · Malla BLE lista</string>
+    <string name="rides_status_mesh_ready">Malla BLE off-grid lista para rodar</string>
+    <string name="rides_free_ride_title">Ruta Libre</string>
+    <string name="rides_free_ride_badge">Modo Libre</string>
+    <string name="rides_free_ride_desc">Modo Libre (sin registro de club, sin gamificación)</string>
+    <string name="rides_btn_plan_free_ride">🗺️ Planificar</string>
     <string name="rides_next_ride">Próxima Rodada</string>
     <string name="rides_no_scheduled">No hay rodadas programadas</string>
     <string name="rides_no_scheduled_desc">Crea una rodada con tu club o inicia una rodada libre.</string>

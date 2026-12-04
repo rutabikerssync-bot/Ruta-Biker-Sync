@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -185,8 +186,8 @@ fun MapCameraControlsColumn(
 }
 
 /**
- * 1. Chip de Estado Superior (Glassmorphism / MD3 Clean)
- * Chips flotantes con RoundedCornerShape(20.dp) y fondo semi-transparente Color.Black.copy(alpha = 0.65f).
+ * 1. Chip de Estado Superior de alto contraste solar para cabina de motocicleta.
+ * Superficie oscura 90% opaca, tipografía tabular ("tnum") >= 16 sp y objetivo táctil >= 48 dp.
  */
 @Composable
 fun HudStatusChip(
@@ -196,13 +197,24 @@ fun HudStatusChip(
     iconTint: Color = HeritageCopper,
     onClick: (() -> Unit)? = null
 ) {
+    val haptics = LocalHapticFeedback.current
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(HeritageCardWarm.copy(alpha = 0.78f))
-            .border(1.dp, HeritageBorder, RoundedCornerShape(20.dp))
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .heightIn(min = CockpitHudStyle.MIN_TOUCH_TARGET_DP.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(CockpitHudStyle.HighContrastDarkSurface)
+            .border(1.2.dp, Color(0xFFC5A059), RoundedCornerShape(24.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -210,14 +222,17 @@ fun HudStatusChip(
             imageVector = icon,
             contentDescription = null,
             tint = iconTint,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(18.dp)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = text,
-            color = HeritageLeatherBrown,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold
+            color = Color.White,
+            fontSize = CockpitHudStyle.PRIMARY_TELEMETRY_SP.sp,
+            fontWeight = FontWeight.ExtraBold,
+            style = androidx.compose.ui.text.TextStyle(
+                fontFeatureSettings = CockpitHudStyle.TABULAR_NUMERALS_FEATURE
+            )
         )
     }
 }
@@ -278,34 +293,34 @@ fun OffRouteBanner(
                 androidx.compose.material3.Button(
                     onClick = onRecalculate,
                     enabled = !isRecalculating,
-                    modifier = Modifier.defaultMinSize(minWidth = 112.dp),
+                    modifier = Modifier.defaultMinSize(minWidth = 120.dp, minHeight = 48.dp),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = HeritageCopper,
-                        contentColor = HeritageCard
+                        contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = if (isRecalculating) "Calculando…" else "Recalcular ruta",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
+                        fontSize = 12.sp
                     )
                 }
                 androidx.compose.material3.OutlinedButton(
                     onClick = onStop,
-                    modifier = Modifier.defaultMinSize(minWidth = 112.dp),
-                    border = BorderStroke(1.dp, HeritageCopper),
+                    modifier = Modifier.defaultMinSize(minWidth = 120.dp, minHeight = 48.dp),
+                    border = BorderStroke(1.2.dp, HeritageCopper),
                     colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
                         contentColor = HeritageCopper
                     ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = "Voy a parar",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
+                        fontSize = 12.sp
                     )
                 }
             }
@@ -623,8 +638,8 @@ fun SosHoldButton(
         Text(
             text = if (isHolding) "Mantener…" else "Emergencia",
             color = if (isHolding) Color(0xFFEF4444) else HeritageLeatherMuted,
-            fontSize = 10.sp,
-            fontWeight = if (isHolding) FontWeight.Bold else FontWeight.Normal
+            fontSize = 12.sp,
+            fontWeight = if (isHolding) FontWeight.Bold else FontWeight.SemiBold
         )
     }
 }

@@ -84,11 +84,8 @@ class AntiCheatValidator(
             return false
         }
         return try {
-            val publicKey = parseEd25519PublicKey(leaderPublicKeyBytes)
-            val verifier = Signature.getInstance("Ed25519")
-            verifier.initVerify(publicKey)
-            verifier.update(signableBytes)
-            verifier.verify(signature)
+            val publicKey = Ed25519SosCrypto.importPublicKeySpkiDer(leaderPublicKeyBytes)
+            Ed25519SosCrypto.verifyEd25519(signableBytes, signature, publicKey)
         } catch (_: Exception) {
             false
         }

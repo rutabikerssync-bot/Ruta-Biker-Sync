@@ -54,6 +54,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private var isVolumePttActive = false
+    private val qaDebugLoginTrigger = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -100,12 +101,21 @@ class MainActivity : FragmentActivity() {
         setContent {
             val authViewModel: AuthViewModel = viewModel(factory = AuthViewModel.provideFactory(application))
             val authState by authViewModel.authState.collectAsState()
+            val qaLoginSeq by qaDebugLoginTrigger.collectAsState()
 
             var isDarkMode by remember {
                 mutableStateOf(prefs.getBoolean("dark_mode", true))
             }
             var showSplash by remember {
-                mutableStateOf(!startRidePreview && !startTacticalChat && !startMeshMonitor && !startRideHistory && !startValenciaRoute)
+                mutableStateOf(!startRidePreview && !startTacticalChat && !startMeshMonitor && !startRideHistory && !startValenciaRoute && qaLoginSeq == 0)
+            }
+            if (BuildConfig.DEBUG) {
+                LaunchedEffect(qaLoginSeq) {
+                    if (qaLoginSeq > 0) {
+                        authViewModel.checkSession()
+                        showSplash = false
+                    }
+                }
             }
             var mustForceUpdate by remember { mutableStateOf(false) }
             var forcedUpdateUrl by remember {
@@ -387,7 +397,14 @@ class MainActivity : FragmentActivity() {
                 }
             }
         } else if (uri.scheme == "rbs" && uri.host == "debug") {
-            if (uri.path == "/emit-multihop") {
+            handleDebugDeepLink(uri)
+        }
+    }
+
+    private fun handleDebugDeepLink(uri: android.net.Uri) {
+        if (!BuildConfig.DEBUG) return
+        when (uri.path) {
+            "/emit-multihop" -> {
                 val ttl = uri.getQueryParameter("ttl")?.toIntOrNull() ?: 5
                 Log.i(TAG, "Deep Link rbs://debug/emit-multihop procesado (ttl=$ttl)")
                 val intentService = Intent(this, BleMeshService::class.java).apply {
@@ -399,6 +416,22 @@ class MainActivity : FragmentActivity() {
                 } catch (_: Exception) {
                     startService(intentService)
                 }
+            }
+            "/qa-login" -> {
+                val request = com.rutabikersync.app.feature.auth.QaDebugLoginParser.parse(
+                    aliasParam = uri.getQueryParameter("alias"),
+                    emailParam = uri.getQueryParameter("email"),
+                    roleParam = uri.getQueryParameter("role")
+                )
+                val repo = com.rutabikersync.app.feature.auth.ProfileRepository(applicationContext)
+                com.rutabikersync.app.feature.auth.QaDebugLoginParser.applyToRepository(repo, request)
+                applicationContext.getSharedPreferences("rbs_auth_prefs", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("is_adult_18_confirmed", true)
+                    .apply()
+                com.rutabikersync.app.feature.groups.ClubRepository.getInstance().syncWithLocalProfile(applicationContext)
+                qaDebugLoginTrigger.value = qaDebugLoginTrigger.value + 1
+                Log.i(TAG, "Deep Link rbs://debug/qa-login procesado (role=${request.role})")
             }
         }
     }

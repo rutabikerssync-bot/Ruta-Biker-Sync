@@ -7,7 +7,10 @@ import com.rutabikersync.app.feature.update.AppUpdateResponse
 import com.rutabikersync.app.feature.update.AppUpdateUrls
 import com.rutabikersync.app.feature.update.AppVersionInfo
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -30,7 +33,9 @@ import java.net.URL
  */
 class ClubApiClient(
     baseUrl: String = BuildConfig.BASE_URL,
-    val tokenStore: TokenCipherStore = KeystoreEncryptedTokenStore()
+    val tokenStore: TokenCipherStore = KeystoreEncryptedTokenStore(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val requestExecutorOverride: (suspend (method: String, path: String, body: JsonObject?) -> Result<ApiResponse>)? = null
 ) {
     var baseUrl: String = baseUrl
         set(value) {
@@ -75,12 +80,12 @@ class ClubApiClient(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun checkHealth(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun checkHealth(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/health", null)
     }
 
     /** Roster enriquecido del mapa en vivo (nombre, avatar y rol reales). */
-    suspend fun fetchRideRoster(rideId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun fetchRideRoster(rideId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/rides/$rideId/participants", null)
     }
 
@@ -89,11 +94,11 @@ class ClubApiClient(
      * estable (`rideSecretKeyHex`) y las claves públicas Ed25519 del emisor.
      * Nunca se almacena en disco: se valida en memoria y se descarta al cerrar la rodada.
      */
-    suspend fun fetchRideManifest(rideId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun fetchRideManifest(rideId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/rides/$rideId/manifest", null)
     }
 
-    suspend fun fetchCommunityManifest(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun fetchCommunityManifest(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/community/manifest", null)
     }
 
@@ -102,7 +107,7 @@ class ClubApiClient(
      * `Ed25519SosCrypto`. El backend la devuelve dentro del manifiesto firmado
      * para que los demás pilotos puedan verificar nuestros SOS/ACK.
      */
-    suspend fun publishSosPublicKey(publicKeyBase64: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun publishSosPublicKey(publicKeyBase64: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest(
             "PATCH",
             "/v1/users/me/sos-public-key",
@@ -111,12 +116,12 @@ class ClubApiClient(
     }
 
     /** Fase 3 Garage: obtiene el respaldo remoto del Garage del usuario. */
-    suspend fun fetchBikeGarage(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun fetchBikeGarage(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/users/me/garage", null)
     }
 
     /** Fase 3 Garage: guarda el estado completo del Garage en PostgreSQL. */
-    suspend fun saveBikeGarage(garageState: JsonObject): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun saveBikeGarage(garageState: JsonObject): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest(
             "PUT",
             "/v1/users/me/garage",
@@ -124,12 +129,12 @@ class ClubApiClient(
         )
     }
 
-    suspend fun fetchUserGamification(userId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun fetchUserGamification(userId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/users/$userId/gamification", null)
     }
 
     /** Fase 3 Banners: obtiene los anuncios/modales promocionales vigentes. */
-    suspend fun fetchActivePromoBanners(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun fetchActivePromoBanners(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/announcements/active", null)
     }
 
@@ -168,21 +173,28 @@ class ClubApiClient(
         } catch (_: Throwable) {}
     }
 
-    suspend fun attemptSilentReauth(): Boolean {
+    private val reauthMutex = Mutex()
+
+    suspend fun attemptSilentReauth(failedAccessToken: String? = null): Boolean = reauthMutex.withLock {
+        // Single-flight: si otra corrutina ya rotó el token mientras esperábamos el lock, reutilizarlo.
+        val currentToken = accessToken
+        if (!currentToken.isNullOrBlank() && failedAccessToken != null && currentToken != failedAccessToken) {
+            return@withLock true
+        }
         // 1. Intentar refresh si existe refreshToken (D40)
         val rt = refreshToken
         if (!rt.isNullOrBlank()) {
             val refRes = refreshSession(rt)
             if (refRes.getOrNull()?.isSuccess == true && !accessToken.isNullOrBlank()) {
-                return true
+                return@withLock true
             }
         }
         // 2. Intentar silent login si hay usuario autenticado en preferencias privadas
-        val ctx = appContext ?: return false
-        return try {
+        val ctx = appContext ?: return@withLock false
+        try {
             val prefs = ctx.getSharedPreferences("rbs_auth_prefs", android.content.Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("is_authenticated", false)) return false
-            val email = prefs.getString("user_email", null) ?: return false
+            if (!prefs.getBoolean("is_authenticated", false)) return@withLock false
+            val email = prefs.getString("user_email", null) ?: return@withLock false
             val displayName = prefs.getString("user_display_name", null) ?: email.substringBefore("@")
             val isLeader = prefs.getString("account_type", "") == "LEADER"
             val loginRes = login(
@@ -227,7 +239,7 @@ class ClubApiClient(
         acceptedTermsAndConvivencia: Boolean,
         activateLeaderDemo: Boolean,
         isAdultConfirmed: Boolean = true
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             put("email", email)
             if (!password.isNullOrBlank()) put("password", password)
@@ -259,7 +271,7 @@ class ClubApiClient(
     }
 
     suspend fun refreshSession(token: String? = refreshToken): Result<ApiResponse> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val payload = buildJsonObject {
                 put("refreshToken", token.orEmpty())
             }
@@ -278,7 +290,7 @@ class ClubApiClient(
         }
 
     suspend fun logout(token: String? = refreshToken): Result<ApiResponse> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val payload = buildJsonObject {
                 put("refreshToken", token.orEmpty())
             }
@@ -290,11 +302,11 @@ class ClubApiClient(
             res
         }
 
-    suspend fun getMyProfile(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getMyProfile(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/users/me", null)
     }
 
-    suspend fun checkAppVersion(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun checkAppVersion(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/app/version", null)
     }
 
@@ -302,7 +314,7 @@ class ClubApiClient(
      * Configuración remota tipada. Un 404/5xx (backend sin configuración publicada)
      * se interpreta como configuración vacía: nunca lanza ni bloquea el arranque.
      */
-    suspend fun fetchAppConfig(): Result<AppConfigResponse> = withContext(Dispatchers.IO) {
+    suspend fun fetchAppConfig(): Result<AppConfigResponse> = withContext(ioDispatcher) {
         val response = executeRequest("GET", "/v1/app/config", null).getOrNull()
         val body = response?.body
         if (response?.isSuccess == true && body != null) {
@@ -313,7 +325,7 @@ class ClubApiClient(
     }
 
     /** Estado de actualización tipado. Sin release publicada devuelve `available=false` y `sha256=""`. */
-    suspend fun fetchAppUpdate(): Result<AppUpdateResponse> = withContext(Dispatchers.IO) {
+    suspend fun fetchAppUpdate(): Result<AppUpdateResponse> = withContext(ioDispatcher) {
         val response = executeRequest("GET", "/v1/app/update", null).getOrNull()
         val body = response?.body
         if (response?.isSuccess == true && body != null) {
@@ -324,7 +336,7 @@ class ClubApiClient(
     }
 
     /** Una sola lectura de `/v1/app/version` con los campos históricos y los nuevos. */
-    suspend fun fetchAppVersionInfo(): Result<AppVersionInfo> = withContext(Dispatchers.IO) {
+    suspend fun fetchAppVersionInfo(): Result<AppVersionInfo> = withContext(ioDispatcher) {
         // Reutiliza checkAppVersion(): no duplica la lectura del mismo endpoint.
         val response = checkAppVersion().getOrNull()
         val body = response?.body
@@ -342,7 +354,7 @@ class ClubApiClient(
     fun resolveAppUpdateUrl(apkUrl: String): String? = AppUpdateUrls.resolve(baseUrl, apkUrl)
 
     suspend fun updateEnrichedProfile(profile: com.rutabikersync.app.feature.auth.UserProfile): Result<ApiResponse> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val payload = buildJsonObject {
                 put("aliasBiker", profile.aliasBiker)
                 put("pinColorHex", profile.pinColorHex)
@@ -360,14 +372,14 @@ class ClubApiClient(
             executeRequest("PUT", "/v1/users/profile", payload)
         }
 
-    suspend fun uploadProfilePhoto(photoBase64: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun uploadProfilePhoto(photoBase64: String): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             put("photoBase64", photoBase64)
         }
         executeRequest("POST", "/v1/users/photo", payload)
     }
 
-    suspend fun uploadMotorcyclePhoto(photoBase64: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun uploadMotorcyclePhoto(photoBase64: String): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             put("photoBase64", photoBase64)
         }
@@ -378,7 +390,7 @@ class ClubApiClient(
         subject: String,
         message: String,
         screenshotBase64: String? = null
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             put("subject", subject)
             put("message", message)
@@ -394,7 +406,7 @@ class ClubApiClient(
         bikeModel: String?,
         mapColor: String?,
         avatarWebpBase64: String? = null
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             if (displayName != null) put("displayName", displayName)
             if (bikeModel != null) put("bikeModel", bikeModel)
@@ -404,7 +416,7 @@ class ClubApiClient(
         executeRequest("PATCH", "/v1/users/me", payload)
     }
 
-    suspend fun getMyGroups(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getMyGroups(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/groups", null)
     }
 
@@ -415,7 +427,7 @@ class ClubApiClient(
     suspend fun getGroupDetail(
         groupId: String,
         sinceVersion: Int? = null
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val suffix = sinceVersion?.let { "?since=$it" }.orEmpty()
         executeRequest("GET", "/v1/groups/$groupId$suffix", null)
     }
@@ -425,7 +437,7 @@ class ClubApiClient(
     // desde ClubRoutesRepository, que aplica la estrategia cache-first.
     // -----------------------------------------------------------------------
 
-    suspend fun getClubRoutes(groupId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getClubRoutes(groupId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/groups/$groupId/routes", null)
     }
 
@@ -439,7 +451,7 @@ class ClubApiClient(
         meetingPointName: String? = null,
         destinationName: String? = null,
         estimatedDistanceKm: Double? = null
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             put("title", title)
             put("startsAt", startsAt)
@@ -484,7 +496,7 @@ class ClubApiClient(
         startsAt: String? = null,
         description: String? = null,
         updateDescription: Boolean = false
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             if (title != null) put("title", title)
             if (startsAt != null) put("startsAt", startsAt)
@@ -495,31 +507,31 @@ class ClubApiClient(
         executeRequest("PATCH", "/v1/routes/$routeId", payload)
     }
 
-    suspend fun getRsvps(routeId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getRsvps(routeId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/routes/$routeId/rsvps", null)
     }
 
-    suspend fun getRideRoster(routeId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getRideRoster(routeId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/routes/$routeId/roster", null)
     }
 
-    suspend fun postRouteArrival(routeId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun postRouteArrival(routeId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("POST", "/v1/routes/$routeId/arrive", buildJsonObject {})
     }
 
-    suspend fun startClubRoute(routeId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun startClubRoute(routeId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("POST", "/v1/routes/$routeId/start", buildJsonObject {})
     }
 
-    suspend fun arriveDestination(routeId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun arriveDestination(routeId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("POST", "/v1/routes/$routeId/arrive-destination", buildJsonObject {})
     }
 
-    suspend fun startReturnRoute(routeId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun startReturnRoute(routeId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("POST", "/v1/routes/$routeId/return", buildJsonObject {})
     }
 
-    suspend fun completeRoute(routeId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun completeRoute(routeId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("POST", "/v1/routes/$routeId/complete", buildJsonObject {})
     }
 
@@ -528,7 +540,7 @@ class ClubApiClient(
      * en reintentos. Ambos cuentan como éxito para el outbox.
      */
     suspend fun postRsvp(routeId: String, status: String): Result<ApiResponse> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val payload = buildJsonObject { put("status", status) }
             executeRequest("POST", "/v1/routes/$routeId/rsvp", payload)
         }
@@ -537,7 +549,7 @@ class ClubApiClient(
         countryCode: String,
         name: String,
         logoPhashHex: String
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             put("countryCode", countryCode)
             put("name", name)
@@ -546,31 +558,31 @@ class ClubApiClient(
         executeRequest("POST", "/v1/groups", payload)
     }
 
-    suspend fun getGroupMembers(groupId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getGroupMembers(groupId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/groups/$groupId/members", null)
     }
 
     suspend fun addGroupLeader(groupId: String, userId: String): Result<ApiResponse> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val payload = buildJsonObject { put("userId", userId) }
             executeRequest("POST", "/v1/groups/$groupId/leaders", payload)
         }
 
     suspend fun removeGroupLeader(groupId: String, leaderUserId: String): Result<ApiResponse> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             executeRequest("DELETE", "/v1/groups/$groupId/leaders/$leaderUserId", null)
         }
 
     suspend fun expelMember(groupId: String, memberUserId: String): Result<ApiResponse> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             executeRequest("DELETE", "/v1/groups/$groupId/members/$memberUserId", null)
         }
 
-    suspend fun getMyInvitations(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getMyInvitations(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/invitations/me", null)
     }
 
-    suspend fun getGroupInvitations(groupId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getGroupInvitations(groupId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/groups/$groupId/invitations", null)
     }
 
@@ -579,7 +591,7 @@ class ClubApiClient(
         memberUserId: String,
         statusKind: String?,
         clubRole: String?
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             if (statusKind != null) put("statusKind", statusKind)
             if (clubRole != null) {
@@ -606,7 +618,7 @@ class ClubApiClient(
         facebookUrl: String? = null,
         instagramUrl: String? = null,
         whatsappGroupUrl: String? = null
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         // Espejo D2: las columnas de la 0016 siguen siendo la fuente de verdad;
         // el JSON viaja junto a ellas para alimentar club_profile.
         val profile = buildJsonObject {
@@ -649,7 +661,7 @@ class ClubApiClient(
         statusKind: String,
         invitationType: String = "hermandad",
         customId: String? = null
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             if (invitedUserId != null && invitedUserId.isNotBlank()) {
                 put("invitedUserId", invitedUserId)
@@ -669,7 +681,7 @@ class ClubApiClient(
         location: Boolean,
         emergencyPackage: Boolean,
         notifications: Boolean
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             put(
                 "consents",
@@ -685,11 +697,11 @@ class ClubApiClient(
     }
 
     suspend fun declineInvitation(invitationId: String): Result<ApiResponse> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             executeRequest("POST", "/v1/invitations/$invitationId/decline", buildJsonObject {})
         }
 
-    suspend fun getConsents(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getConsents(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/users/me/consents", null)
     }
 
@@ -698,7 +710,7 @@ class ClubApiClient(
         granted: Boolean,
         groupId: String? = null,
         policyVersion: String = "1.0"
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val payload = buildJsonObject {
             put("kind", kind)
             put("granted", granted)
@@ -708,7 +720,7 @@ class ClubApiClient(
         executeRequest("POST", "/v1/users/me/consents", payload)
     }
 
-    suspend fun exportUserData(): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun exportUserData(): Result<String> = withContext(ioDispatcher) {
         try {
             val url = URL("${baseUrl.trimEnd('/')}/v1/users/me/export")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -732,7 +744,7 @@ class ClubApiClient(
         }
     }
 
-    suspend fun deleteUserAccount(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun deleteUserAccount(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("DELETE", "/v1/users/me", null)
     }
 
@@ -742,7 +754,7 @@ class ClubApiClient(
         rideId: String?,
         reason: String,
         note: String?
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("reportedUserId", reportedUserId)
             rideId?.let { put("rideId", it) }
@@ -752,7 +764,7 @@ class ClubApiClient(
         executeRequest("POST", "/v1/groups/$groupId/reports", body)
     }
 
-    suspend fun getModerationReports(groupId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getModerationReports(groupId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/groups/$groupId/reports", null)
     }
 
@@ -761,7 +773,7 @@ class ClubApiClient(
         reportId: String,
         resolution: String?,
         state: String
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             resolution?.let { put("resolution", it) }
             put("state", state)
@@ -769,7 +781,7 @@ class ClubApiClient(
         executeRequest("POST", "/v1/groups/$groupId/reports/$reportId/resolve", body)
     }
 
-    suspend fun getLeaderVotes(groupId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getLeaderVotes(groupId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/groups/$groupId/votes", null)
     }
 
@@ -777,7 +789,7 @@ class ClubApiClient(
         groupId: String,
         proposal: String,
         targetId: String?
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("proposal", proposal)
             targetId?.let { put("targetId", it) }
@@ -788,7 +800,7 @@ class ClubApiClient(
     suspend fun castLeaderVoteBallot(
         voteId: String,
         approve: Boolean
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("approve", approve)
         }
@@ -799,7 +811,7 @@ class ClubApiClient(
     // Mi Club · Cargos Personalizados y Decisiones Secretas
     // -------------------------------------------------------------------------
 
-    suspend fun getCustomRoles(groupId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getCustomRoles(groupId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/groups/$groupId/custom-roles", null)
     }
 
@@ -809,7 +821,7 @@ class ClubApiClient(
         badgeIcon: String = "shield",
         canCreateRide: Boolean = false,
         canModerate: Boolean = false
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("title", title)
             put("badgeIcon", badgeIcon)
@@ -819,7 +831,7 @@ class ClubApiClient(
         executeRequest("POST", "/v1/groups/$groupId/custom-roles", body)
     }
 
-    suspend fun deleteCustomRole(groupId: String, roleId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun deleteCustomRole(groupId: String, roleId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("DELETE", "/v1/groups/$groupId/custom-roles/$roleId", null)
     }
 
@@ -827,7 +839,7 @@ class ClubApiClient(
         groupId: String,
         userId: String,
         customRoleId: String?
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             if (customRoleId == null) {
                 put("customRoleId", JsonNull)
@@ -838,7 +850,7 @@ class ClubApiClient(
         executeRequest("PATCH", "/v1/groups/$groupId/members/$userId/custom-role", body)
     }
 
-    suspend fun getDecisions(groupId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getDecisions(groupId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/groups/$groupId/decisions", null)
     }
 
@@ -851,7 +863,7 @@ class ClubApiClient(
         allowedAudiences: List<String>,
         minQuorumPercent: Int,
         durationHours: Int
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("title", title)
             put("description", description)
@@ -873,14 +885,14 @@ class ClubApiClient(
     suspend fun castSecretDecisionVote(
         decisionId: String,
         optionIndex: Int
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("optionIndex", optionIndex)
         }
         executeRequest("POST", "/v1/decisions/$decisionId/cast", body)
     }
 
-    suspend fun closeDecision(decisionId: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun closeDecision(decisionId: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("POST", "/v1/decisions/$decisionId/close", buildJsonObject {})
     }
 
@@ -895,7 +907,7 @@ class ClubApiClient(
         authTag: String,
         userSalt: String,
         title: String? = null
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("docType", docType)
             put("ciphertext", ciphertext)
@@ -907,19 +919,19 @@ class ClubApiClient(
         executeRequest("POST", "/v1/vault/documents", body)
     }
 
-    suspend fun listVaultDocuments(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun listVaultDocuments(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/vault/documents", null)
     }
 
-    suspend fun getVaultDocument(id: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getVaultDocument(id: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/vault/documents/$id", null)
     }
 
-    suspend fun deleteVaultDocument(id: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun deleteVaultDocument(id: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("DELETE", "/v1/vault/documents/$id", null)
     }
 
-    suspend fun requestRecoveryToken(): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun requestRecoveryToken(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("POST", "/v1/vault/recovery/token", kotlinx.serialization.json.buildJsonObject {})
     }
 
@@ -930,7 +942,7 @@ class ClubApiClient(
         authTag: String,
         pbkdf2Salt: String,
         pbkdf2Iterations: Int = 100_000
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("encryptedMasterKey", encryptedMasterKey)
             put("iv", iv)
@@ -941,7 +953,7 @@ class ClubApiClient(
         executeRequest("POST", "/v1/vault/recovery", body, mapOf("x-recovery-token" to recoveryToken))
     }
 
-    suspend fun getRecoveryKey(recoveryToken: String): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    suspend fun getRecoveryKey(recoveryToken: String): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/vault/recovery", null, mapOf("x-recovery-token" to recoveryToken))
     }
 
@@ -952,7 +964,7 @@ class ClubApiClient(
         iv: String,
         authTag: String,
         durationHours: Int = 12
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("rideId", rideId)
             put("groupId", groupId)
@@ -967,14 +979,14 @@ class ClubApiClient(
     suspend fun getEmergencyMedicalSheet(
         targetUserId: String,
         rideId: String
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/vault/medical/$targetUserId?rideId=$rideId", null)
     }
 
     suspend fun registerFcmToken(
         token: String,
         platform: String = "android"
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("token", token)
             put("platform", platform)
@@ -987,7 +999,7 @@ class ClubApiClient(
         lng: Double,
         heading: Double = 0.0,
         speedKmh: Double = 0.0
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("latitude", lat)
             put("longitude", lng)
@@ -1001,7 +1013,7 @@ class ClubApiClient(
         lat: Double? = null,
         lng: Double? = null,
         radiusKm: Double = 5.0
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val query = if (lat != null && lng != null) "?lat=$lat&lng=$lng&radiusKm=$radiusKm" else "?radiusKm=$radiusKm"
         executeRequest("GET", "/v1/sos/nearby$query", null)
     }
@@ -1014,7 +1026,7 @@ class ClubApiClient(
         notes: String? = null,
         source: String = "app",
         meshPacketId: String? = null
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         val body = buildJsonObject {
             put("latitude", lat)
             put("longitude", lng)
@@ -1029,7 +1041,7 @@ class ClubApiClient(
 
     suspend fun revokeSharedMedicalSheet(
         rideId: String
-    ): Result<ApiResponse> = withContext(Dispatchers.IO) {
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("DELETE", "/v1/vault/medical/share?rideId=$rideId", null)
     }
 
@@ -1040,16 +1052,22 @@ class ClubApiClient(
         extraHeaders: Map<String, String> = emptyMap(),
         isRetry: Boolean = false
     ): Result<ApiResponse> {
-        return try {
+        requestExecutorOverride?.let { override ->
+            return override(method, path, body)
+        }
+        var conn: HttpURLConnection? = null
+        var shouldRetryAfterReauth = false
+        val tokenUsedForRequest = accessToken
+        val firstAttemptResult: Result<ApiResponse> = try {
             ensureAuthenticatedUser()
             val safeBaseUrl = normalizeAndValidateBaseUrl(baseUrl)
             val url = URL("$safeBaseUrl$path")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = 5_000
                 readTimeout = 5_000
                 setRequestProperty("Accept", "application/json")
-                accessToken?.let { setRequestProperty("Authorization", "Bearer $it") }
+                tokenUsedForRequest?.let { setRequestProperty("Authorization", "Bearer $it") }
                 currentUserId?.let { setRequestProperty("x-user-id", it) }
                 extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                 if (body != null) {
@@ -1066,26 +1084,33 @@ class ClubApiClient(
 
             val code = conn.responseCode
 
-            // Reintento transparente ante 401 UNAUTHORIZED (D35, D40)
+            // Reintento transparente ante 401 UNAUTHORIZED (D35, D40): drenar/cerrar conexión antes de reintentar
             if (code == 401 && !isRetry && path != "/v1/auth/login" && path != "/v1/auth/refresh") {
-                val reauthed = attemptSilentReauth()
-                if (reauthed) {
-                    return executeRequest(method, path, body, extraHeaders, isRetry = true)
-                }
-            }
-            val retryAfterHeader = conn.getHeaderField("Retry-After")?.toLongOrNull()
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
-            val parsedJson = if (text.isNotBlank()) {
-                runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                runCatching { conn.errorStream?.use { it.readBytes() } }
+                shouldRetryAfterReauth = true
+                Result.success(ApiResponse(code, null, null))
             } else {
-                null
+                val retryAfterHeader = conn.getHeaderField("Retry-After")?.toLongOrNull()
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
+                val parsedJson = if (text.isNotBlank()) {
+                    runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                } else {
+                    null
+                }
+                val retryAfter = retryAfterHeader
+                    ?: parsedJson?.get("retryAfter")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                Result.success(ApiResponse(code, parsedJson, retryAfter))
             }
-            val retryAfter = retryAfterHeader
-                ?: parsedJson?.get("retryAfter")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-            Result.success(ApiResponse(code, parsedJson, retryAfter))
         } catch (e: Throwable) {
             Result.failure(e)
+        } finally {
+            conn?.disconnect()
         }
+
+        if (shouldRetryAfterReauth && attemptSilentReauth(failedAccessToken = tokenUsedForRequest)) {
+            return executeRequest(method, path, body, extraHeaders, isRetry = true)
+        }
+        return firstAttemptResult
     }
 }

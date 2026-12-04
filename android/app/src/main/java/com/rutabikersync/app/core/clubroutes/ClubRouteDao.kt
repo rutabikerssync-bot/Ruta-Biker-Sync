@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 
 /** DAO de la caché de rutas y asistencia. */
 @Dao
@@ -29,6 +30,16 @@ interface ClubRouteDao {
     @Query("DELETE FROM club_routes_cache WHERE groupId = :groupId")
     suspend fun deleteAllRoutesForGroup(groupId: String)
 
+    @Transaction
+    suspend fun replaceGroupRoutes(groupId: String, fresh: List<ClubRouteEntity>) {
+        if (fresh.isEmpty()) {
+            deleteAllRoutesForGroup(groupId)
+        } else {
+            deleteStaleRoutes(groupId, fresh.map { it.id })
+            upsertRoutes(fresh)
+        }
+    }
+
     @Query("DELETE FROM club_route_rsvps_cache WHERE routeId = :routeId")
     suspend fun deleteRsvpsForRoute(routeId: String)
 
@@ -38,11 +49,17 @@ interface ClubRouteDao {
     @Query("SELECT * FROM club_route_rsvps_cache WHERE routeId = :routeId ORDER BY respondedAt, userId")
     suspend fun getRsvps(routeId: String): List<RsvpEntity>
 
+    @Query("SELECT * FROM club_route_rsvps_cache WHERE routeId IN (:routeIds) ORDER BY respondedAt, userId")
+    suspend fun getRsvpsForRoutes(routeIds: List<String>): List<RsvpEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSummary(summary: RsvpSummaryEntity)
 
     @Query("SELECT * FROM club_route_rsvp_summaries WHERE routeId = :routeId")
     suspend fun getSummary(routeId: String): RsvpSummaryEntity?
+
+    @Query("SELECT * FROM club_route_rsvp_summaries WHERE routeId IN (:routeIds)")
+    suspend fun getSummariesForRoutes(routeIds: List<String>): List<RsvpSummaryEntity>
 
     @Query("SELECT COUNT(*) FROM club_routes_cache")
     suspend fun cachedRouteCount(): Int
@@ -104,11 +121,19 @@ class InMemoryClubRouteDao : ClubRouteDao {
     override suspend fun getRsvps(routeId: String): List<RsvpEntity> =
         rsvps.values.filter { it.routeId == routeId }.sortedBy { it.respondedAt }
 
+    override suspend fun getRsvpsForRoutes(routeIds: List<String>): List<RsvpEntity> {
+        val ids = routeIds.toSet()
+        return rsvps.values.filter { it.routeId in ids }.sortedBy { it.respondedAt }
+    }
+
     override suspend fun upsertSummary(summary: RsvpSummaryEntity) {
         summaries[summary.routeId] = summary
     }
 
     override suspend fun getSummary(routeId: String): RsvpSummaryEntity? = summaries[routeId]
+
+    override suspend fun getSummariesForRoutes(routeIds: List<String>): List<RsvpSummaryEntity> =
+        routeIds.mapNotNull { summaries[it] }
 
     override suspend fun cachedRouteCount(): Int = routes.size
 

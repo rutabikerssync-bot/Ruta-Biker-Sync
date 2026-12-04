@@ -3,13 +3,18 @@ package com.rutabikersync.app.core.moderation
 import com.rutabikersync.app.core.mesh.text.DeliveryStatus
 import com.rutabikersync.app.core.mesh.text.TacticalChatMessage
 import com.rutabikersync.app.core.mesh.text.TacticalChatStore
+import com.rutabikersync.app.testing.SingletonResetRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 class UgcModerationAndAgeGateTest {
+
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
 
     @Before
     fun setUp() {

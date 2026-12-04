@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.rutabikersync.app.core.mesh.text.DeliveryStatus
 import com.rutabikersync.app.core.mesh.text.TacticalChatMessage
 import com.rutabikersync.app.core.mesh.text.TacticalChatStore
@@ -76,23 +77,19 @@ fun TacticalChatScreen(
     val haptic = LocalHapticFeedback.current
     val messages by TacticalChatStore.messages.collectAsState()
     val listState = rememberLazyListState()
+    val scrollScope = rememberCoroutineScope()
 
     var textInput by rememberSaveable { mutableStateOf("") }
     var isUnicastMode by remember { mutableStateOf(false) }
     var selectedTargetShortId by remember { mutableStateOf<UShort>(TextMessagePacket.BROADCAST_TARGET) }
+    var unseenMessageCount by remember { mutableIntStateOf(0) }
+    var lastSeenTotalCount by remember { mutableIntStateOf(messages.size) }
 
     val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
-    val presets = remember {
-        listOf(
-            "⛽ Gasolinera a 2 km",
-            "🛑 Parada técnica (5 min)",
-            "⚠️ Peligro / Baches",
-            "🏍️ Reagrupar convoy",
-            "👮 Retén adelante",
-            "🌧️ Lluvia adelante"
-        )
+    val lastVisibleIndex by remember {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     }
 
     LaunchedEffect(initialFocusKeyboard) {
@@ -103,16 +100,36 @@ fun TacticalChatScreen(
         }
     }
 
+    LaunchedEffect(lastVisibleIndex, messages.size) {
+        if (TacticalSmartScrollPolicy.isNearBottom(lastVisibleIndex, messages.size)) {
+            unseenMessageCount = 0
+            lastSeenTotalCount = messages.size
+        }
+    }
+
     LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
+        if (messages.isEmpty()) {
+            unseenMessageCount = 0
+            lastSeenTotalCount = 0
+            return@LaunchedEffect
+        }
+        val latest = messages.last()
+        val shouldAutoScroll = latest.isOutgoing ||
+            TacticalSmartScrollPolicy.isNearBottom(lastVisibleIndex, messages.size - 1)
+        if (shouldAutoScroll) {
             listState.animateScrollToItem(messages.size - 1)
+            unseenMessageCount = 0
+            lastSeenTotalCount = messages.size
+        } else if (messages.size > lastSeenTotalCount) {
+            unseenMessageCount += (messages.size - lastSeenTotalCount)
+            lastSeenTotalCount = messages.size
         }
     }
 
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
     LaunchedEffect(imeBottom) {
-        if (imeBottom > 0 && messages.isNotEmpty()) {
+        if (imeBottom > 0 && messages.isNotEmpty() && TacticalSmartScrollPolicy.isNearBottom(lastVisibleIndex, messages.size)) {
             listState.animateScrollToItem(messages.size - 1)
         }
     }
@@ -358,10 +375,33 @@ fun TacticalChatScreen(
                             )
                         }
                     }
+
+                    val showNewMessagesChip = TacticalSmartScrollPolicy.shouldShowNewMessagesChip(
+                        lastVisibleItemIndex = lastVisibleIndex,
+                        totalItemsCount = messages.size,
+                        unseenCount = unseenMessageCount
+                    )
+                    if (showNewMessagesChip) {
+                        NewMessagesFloatingChip(
+                            unseenCount = unseenMessageCount,
+                            onJumpToLatest = {
+                                unseenMessageCount = 0
+                                lastSeenTotalCount = messages.size
+                                scrollScope.launch {
+                                    if (messages.isNotEmpty()) {
+                                        listState.animateScrollToItem(messages.size - 1)
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp)
+                        )
+                    }
                 }
             }
 
-            // 3. Panel Inferior: Acciones Rápidas (Presets) + Caja de Entrada + Botón Enviar (Pegado directamente al teclado)
+            // 3. Panel Inferior: Acciones Rápidas (Modo Guantes >= 48 dp) + Caja de Entrada + Botón Enviar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -369,54 +409,29 @@ fun TacticalChatScreen(
                     .border(width = 1.dp, color = DarkBorderSubtle)
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
-                // Presets para Guantes
                 Text(
-                    text = "ACCIONES RÁPIDAS (MODO GUANTES):",
-                    fontSize = 10.sp,
+                    text = "RESPUESTAS RÁPIDAS (MODO GUANTES):",
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextMuted,
+                    color = Color(0xFFCBD5E1),
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    presets.forEach { preset ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = DarkCardElevated,
-                            border = BorderStroke(1.dp, DarkBorderProminent),
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    val target = if (isUnicastMode) selectedTargetShortId else TextMessagePacket.BROADCAST_TARGET
-                                    val newMsg = TacticalChatMessage(
-                                        senderShortId = localShortId,
-                                        senderName = "Tú",
-                                        targetShortId = target,
-                                        text = preset,
-                                        isOutgoing = true,
-                                        deliveryStatus = DeliveryStatus.SENT
-                                    )
-                                    TacticalChatStore.addMessage(newMsg)
-                                    onSendMessage(target, preset)
-                                }
-                        ) {
-                            Text(
-                                text = preset,
-                                color = TextWhite,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
-                        }
+                TacticalQuickReplyRow(
+                    onSelectChip = { chip ->
+                        val target = if (isUnicastMode) selectedTargetShortId else TextMessagePacket.BROADCAST_TARGET
+                        val newMsg = TacticalChatMessage(
+                            senderShortId = localShortId,
+                            senderName = "Tú",
+                            targetShortId = target,
+                            text = chip.payloadText,
+                            isOutgoing = true,
+                            deliveryStatus = DeliveryStatus.SENT
+                        )
+                        TacticalChatStore.addMessage(newMsg)
+                        onSendMessage(target, chip.payloadText)
                     }
-                }
+                )
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -534,15 +549,10 @@ fun TacticalMessageBubble(
         peerFullName?.takeIf { it.isNotBlank() } ?: msg.senderName
     }
 
-    val avatarBitmap = remember(peerAvatar) {
-        val raw = peerAvatar?.takeIf { it.isNotBlank() } ?: return@remember null
-        try {
-            val bytes = Base64.decode(raw, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } catch (_: Throwable) {
-            null
-        }
-    }
+    val avatarBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = peerAvatar,
+        maxDimPx = 128
+    )
 
     val initials = remember(resolvedName) {
         val parts = resolvedName.trim().split("\\s+".toRegex()).filter { it.isNotBlank() }

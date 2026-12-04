@@ -421,8 +421,8 @@ fun LiveMapScreen(
 
     // Recepción de SOS por Malla BLE (Hito 4 · Etapa 4)
     val bleMeshService: BleMeshService? = remember { BleMeshService.getActiveInstance() }
-    val incomingSosMeshEvent by (bleMeshService?.incomingSosMeshEvent
-        ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    val emptySosMeshFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<BleMeshService.IncomingSosMeshEvent?>(null) }
+    val incomingSosMeshEvent by (bleMeshService?.incomingSosMeshEvent ?: emptySosMeshFlow).collectAsState()
     var showMeshSosDialog by remember { mutableStateOf<BleMeshService.IncomingSosMeshEvent?>(null) }
 
     LaunchedEffect(incomingSosMeshEvent) {
@@ -531,8 +531,8 @@ fun LiveMapScreen(
         }
     }
 
-    val incomingSosAckEvent by (bleMeshService?.incomingSosAckEvent
-        ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    val emptySosAckFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<BleMeshService.IncomingSosAckEvent?>(null) }
+    val incomingSosAckEvent by (bleMeshService?.incomingSosAckEvent ?: emptySosAckFlow).collectAsState()
 
     LaunchedEffect(incomingSosAckEvent) {
         incomingSosAckEvent?.let { ack ->
@@ -696,26 +696,15 @@ fun LiveMapScreen(
             val selfMarker = state.markers.firstOrNull { it.isSelf }
             val isLeader = (selfMarker?.rideRole == com.rutabikersync.app.feature.livemap.RiderRideRole.LEADER) ||
                 (uxLeaderId == selfMarker?.shortId)
-            if (isLeader) {
-                bleMeshService?.medicalSheetStore?.setRescueContext(true, BleMeshService.DEFAULT_DEMO_RESCUE_KEY)
+            val demoRescueKey = if (BuildConfig.ALLOW_DEFAULT_TEST_RIDE_KEY) {
+                BleMeshService.DEFAULT_DEMO_RESCUE_KEY
             } else {
+                null
+            }
+            if (isLeader && demoRescueKey != null) {
+                bleMeshService?.medicalSheetStore?.setRescueContext(true, demoRescueKey)
+            } else if (!isLeader) {
                 bleMeshService?.medicalSheetStore?.setRescueContext(false, null)
-                val clinicalData = com.rutabikersync.app.core.mesh.sos.MedicalRescueData(
-                    bloodType = "O+",
-                    allergies = "Penicilina",
-                    medication = "Ninguna",
-                    conditions = "Ninguna",
-                    insurancePolicy = "GMX-98231-M",
-                    iceName = "Laura Esposa",
-                    icePhone = "+525512345678"
-                )
-                bleMeshService?.emitLocalMedicalSheetViaMesh(
-                    rescueKey = BleMeshService.DEFAULT_DEMO_RESCUE_KEY,
-                    rideId = java.util.UUID.randomUUID(),
-                    clinicalData = clinicalData,
-                    ownerShortId = selfMarker?.shortId ?: 2u,
-                    seqNum = 1u
-                )
             }
         }
     }
@@ -1090,82 +1079,29 @@ fun LiveMapScreen(
             )
         }
 
-        Box(
+        CockpitOfflineCorridorPill(
+            corridorName = nearestOfflineCorridor?.name,
+            onClick = { showOfflineMapsScreen = true },
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
                 .padding(top = if (BuildConfig.UX_TEST_MODE) 84.dp else 56.dp, start = 16.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF16181F).copy(alpha = 0.78f))
-                .border(
-                    1.2.dp,
-                    if (nearestOfflineCorridor != null) EmeraldMesh else Color(0xFF353945),
-                    RoundedCornerShape(20.dp)
-                )
-                .clickable { showOfflineMapsScreen = true }
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (nearestOfflineCorridor != null) EmeraldMesh else Color(0xFF9CA3AF))
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (nearestOfflineCorridor != null) "OFFLINE: ${nearestOfflineCorridor.name}" else "MAPAS OFFLINE",
-                        color = if (nearestOfflineCorridor != null) EmeraldMesh else Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+        )
 
-        // 3. Brújula circular norte + Re-centrar alineados en columna arriba a la derecha
+        // 3. Brújula circular norte (56 dp modo guantes) + Re-centrar alineados en columna arriba a la derecha
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = if (BuildConfig.UX_TEST_MODE) 84.dp else 56.dp, end = 16.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF16181F).copy(alpha = 0.78f))
-                    .border(1.2.dp, Color(0xFF353945), CircleShape)
-                    .clickable { liveMapViewModel.controller.toggleNorthLock() },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Navigation,
-                        contentDescription = if (state.isNorthLocked) {
-                            "Norte fijo · tocar para rumbo arriba"
-                        } else {
-                            "Rumbo arriba · tocar para fijar norte"
-                        },
-                        // La aguja gira con el rumbo para señalar el norte real en pantalla.
-                        tint = if (state.isNorthLocked) Color(0xFFD92D35) else HeritageCopper,
-                        modifier = Modifier
-                            .size(15.dp)
-                            .rotate(if (state.isNorthLocked) 0f else -state.navigationBearingDegrees)
-                    )
-                    Text(
-                        text = "N",
-                        color = Color.White,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 11.sp,
-                        lineHeight = 11.sp
-                    )
-                }
-            }
+            CockpitCompassButton(
+                isNorthLocked = state.isNorthLocked,
+                navigationBearingDegrees = state.navigationBearingDegrees,
+                onToggleNorthLock = { liveMapViewModel.controller.toggleNorthLock() }
+            )
 
             val activeRouteWaypoints = RideScheduleRepository.currentRide.value?.selectedRoute?.waypoints.orEmpty()
             NavigationCameraControls(
@@ -2564,9 +2500,10 @@ fun LiveMapScreen(
             ) {
                 activeRelayEngine
             }
-            val meshPeersMap by (relayEngine?.peers
-                ?: kotlinx.coroutines.flow.MutableStateFlow(emptyMap<UShort, com.rutabikersync.app.core.mesh.MeshRelayEngine.PeerTrack>()))
-                .collectAsState()
+            val emptyPeersFlow = remember {
+                kotlinx.coroutines.flow.MutableStateFlow(emptyMap<UShort, com.rutabikersync.app.core.mesh.MeshRelayEngine.PeerTrack>())
+            }
+            val meshPeersMap by (relayEngine?.peers ?: emptyPeersFlow).collectAsState()
             val meshPeers = com.rutabikersync.app.feature.mesh.mapPeerTracksToMeshPeerLiveStates(
                 peers = meshPeersMap,
                 nowEpochMs = System.currentTimeMillis()
@@ -2809,7 +2746,9 @@ private fun MapLibreCorridorSurface(
 
                             val validWaypoints = activeRoute?.waypoints.orEmpty().filter {
                                 MeshTelemetry.isValidPosition(it.latitude, it.longitude) &&
-                                    it.latitude in 0.5..13.0 && it.longitude in -74.0..-59.0
+                                    it.latitude in -90.0..90.0 &&
+                                    it.longitude in -180.0..180.0 &&
+                                    !(it.latitude == 0.0 && it.longitude == 0.0)
                             }
 
                             if (validWaypoints.size >= 2) {

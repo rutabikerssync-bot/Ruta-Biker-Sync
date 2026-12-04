@@ -23,26 +23,59 @@ object VoiceCrypto {
 
     private val secureRandom = SecureRandom()
 
-    private fun initCipher(mode: Int, key: ByteArray, nonce: ByteArray): Cipher {
+    private data class ResolvedCipherSpec(
+        val transformation: String,
+        val keyAlgorithm: String
+    )
+
+    private val resolvedSpec: ResolvedCipherSpec by lazy {
         val candidates = listOf(
-            "ChaCha20/Poly1305/NoPadding" to "ChaCha20",
-            "ChaCha20-Poly1305/None/NoPadding" to "ChaCha20-Poly1305",
-            "ChaCha20-Poly1305" to "ChaCha20-Poly1305",
-            "ChaCha20/Poly1305/NoPadding" to "ChaCha20-Poly1305"
+            ResolvedCipherSpec("ChaCha20/Poly1305/NoPadding", "ChaCha20"),
+            ResolvedCipherSpec("ChaCha20-Poly1305/None/NoPadding", "ChaCha20-Poly1305"),
+            ResolvedCipherSpec("ChaCha20-Poly1305", "ChaCha20-Poly1305"),
+            ResolvedCipherSpec("ChaCha20/Poly1305/NoPadding", "ChaCha20-Poly1305")
         )
+        val probeKey = ByteArray(KEY_SIZE_BYTES)
+        val probeNonce = ByteArray(NONCE_SIZE_BYTES)
         var lastException: Exception? = null
-        for ((trans, algo) in candidates) {
+        for (spec in candidates) {
             try {
-                val cipher = Cipher.getInstance(trans)
-                val keySpec = SecretKeySpec(key, algo)
-                val ivSpec = IvParameterSpec(nonce)
-                cipher.init(mode, keySpec, ivSpec)
-                return cipher
+                val cipher = Cipher.getInstance(spec.transformation)
+                cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(probeKey, spec.keyAlgorithm), IvParameterSpec(probeNonce))
+                return@lazy spec
             } catch (e: Exception) {
                 lastException = e
             }
         }
         throw lastException ?: java.security.NoSuchAlgorithmException("No provider found for ChaCha20-Poly1305")
+    }
+
+    // Separate ThreadLocal Cipher instances for ENCRYPT and DECRYPT so SunJCE's
+    // ChaCha20-Poly1305 nonce-reuse guard never trips on encrypt-then-decrypt on the same thread.
+    private val encryptCipher: ThreadLocal<Cipher> = ThreadLocal.withInitial {
+        Cipher.getInstance(resolvedSpec.transformation)
+    }
+    private val decryptCipher: ThreadLocal<Cipher> = ThreadLocal.withInitial {
+        Cipher.getInstance(resolvedSpec.transformation)
+    }
+
+    private fun initCipher(mode: Int, key: ByteArray, nonce: ByteArray): Cipher {
+        val spec = resolvedSpec
+        val keySpec = SecretKeySpec(key, spec.keyAlgorithm)
+        val ivSpec = IvParameterSpec(nonce)
+        val tl = if (mode == Cipher.ENCRYPT_MODE) encryptCipher else decryptCipher
+        val cipher = tl.get()!!
+        return try {
+            cipher.init(mode, keySpec, ivSpec)
+            cipher
+        } catch (_: java.security.InvalidKeyException) {
+            // SunJCE forbids re-initializing the same Cipher instance with an identical (key, nonce)
+            // pair back-to-back (e.g., deterministic retry tests); allocate a fresh instance without re-probing.
+            Cipher.getInstance(spec.transformation).apply {
+                init(mode, keySpec, ivSpec)
+                tl.set(this)
+            }
+        }
     }
 
     fun generateNonce(): ByteArray {

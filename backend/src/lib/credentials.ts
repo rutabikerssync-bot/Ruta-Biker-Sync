@@ -57,10 +57,45 @@ export class CredentialKeyring {
   private activeKid: string;
   private readonly keys = new Map<string, Ed25519KeyPairEntry>();
 
-  constructor(initialKid: string = process.env.CREDENTIAL_SIGNING_KEY_ID ?? 'ed25519-k1') {
-    const pair = CredentialKeyring.generatePair(initialKid);
+  constructor(
+    initialKid: string = process.env.CREDENTIAL_SIGNING_KEY_ID ?? 'ed25519-k1',
+    options?: { privateKey?: string; env?: NodeJS.ProcessEnv }
+  ) {
+    const env = options?.env ?? process.env;
+    const rawPrivateKey = (options?.privateKey ?? env.CREDENTIAL_SIGNING_PRIVATE_KEY)?.trim();
+    const pair = rawPrivateKey
+      ? CredentialKeyring.fromPrivateKeyMaterial(initialKid, rawPrivateKey)
+      : CredentialKeyring.generatePair(initialKid);
     this.keys.set(initialKid, pair);
     this.activeKid = initialKid;
+  }
+
+  /**
+   * Carga una clave privada Ed25519 estable desde PEM PKCS#8 (con `\n` literales o saltos
+   * reales) o DER PKCS#8 codificado en Base64, derivando automáticamente su clave pública SPKI.
+   */
+  static fromPrivateKeyMaterial(kid: string, rawPrivateKey: string): Ed25519KeyPairEntry {
+    const normalizedPem = rawPrivateKey.replace(/\\n/g, '\n').trim();
+    const privateKey = normalizedPem.includes('-----BEGIN')
+      ? createPrivateKey({ key: normalizedPem, format: 'pem' })
+      : createPrivateKey({
+          key: Buffer.from(normalizedPem, 'base64'),
+          format: 'der',
+          type: 'pkcs8'
+        });
+
+    if (privateKey.asymmetricKeyType !== 'ed25519') {
+      throw new Error(`CREDENTIAL_SIGNING_PRIVATE_KEY debe ser Ed25519 (recibido: ${privateKey.asymmetricKeyType ?? 'desconocido'})`);
+    }
+
+    const publicKey = createPublicKey(privateKey);
+    const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
+    return {
+      kid,
+      privateKey,
+      publicKey,
+      publicKeySpkiBase64: Buffer.from(spkiDer).toString('base64')
+    };
   }
 
   static generatePair(kid: string): Ed25519KeyPairEntry {

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createPgPool, readInitMigrationSql, type DbExecutor } from '../src/db/pool.js';
+import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 
 const TEST_ADMIN_KEY = 'test-admin-key-app-support-reports';
 
@@ -27,7 +27,7 @@ function resolveTestDatabaseUrl(): string | undefined {
 async function createTestDb(): Promise<DbExecutor> {
   const pool = createPgPool(resolveTestDatabaseUrl());
   await pool.query('SELECT 1');
-  await pool.query(readInitMigrationSql());
+  await runMigrations(pool);
   await pool.query(`
     TRUNCATE TABLE
       support_reports,

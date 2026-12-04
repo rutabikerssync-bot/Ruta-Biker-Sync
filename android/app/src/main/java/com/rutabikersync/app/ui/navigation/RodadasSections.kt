@@ -22,8 +22,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,11 +58,11 @@ private fun SectionBadge(text: String) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black)
-            .border(1.dp, Color(0xFF3E4455), RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.85f))
+            .border(1.dp, Color(0xFFC5A059), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
-        Text(text = text, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(text = text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -69,7 +72,8 @@ private fun SectionBadge(text: String) {
  */
 @Composable
 fun RutaLibreCard(onPlan: () -> Unit, onStart: () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth().heightIn(min = 230.dp)) {
+    val haptic = LocalHapticFeedback.current
+    Box(modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp)) {
         Image(
             painter = painterResource(id = R.drawable.card_rodada_solitaria),
             contentDescription = null,
@@ -77,56 +81,83 @@ fun RutaLibreCard(onPlan: () -> Unit, onStart: () -> Unit) {
             alignment = Alignment.TopCenter,
             contentScale = ContentScale.Crop
         )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.55f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.72f)
+                        )
+                    )
+                )
+        )
         Row(
             modifier = Modifier.fillMaxWidth().align(Alignment.TopStart).padding(14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
             Text(
-                text = "Ruta Libre",
+                text = stringResource(id = R.string.rides_free_ride_title),
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
+                fontSize = 16.sp,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            SectionBadge(text = "Modo Libre")
+            SectionBadge(text = stringResource(id = R.string.rides_free_ride_badge))
         }
         Column(modifier = Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(14.dp)) {
             Text(
-                text = "Modo Libre (sin registro de club, sin gamificación)",
-                color = Color.White,
-                fontSize = 11.sp
+                text = stringResource(id = R.string.rides_free_ride_desc),
+                color = Color(0xFFE2E8F0),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
             )
         }
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         OutlinedButton(
             onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 UxTestTracker.logEvent("RODADAS_HOME", "TAP_PLAN_ROUTE", "btn_crear_ruta_solitaria")
                 onPlan()
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp),
             colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
                 contentColor = Color.White
             ),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF38BDF8))
+            border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFF38BDF8))
         ) {
-            Text("🗺️ Ruta Libre", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(
+                text = stringResource(id = R.string.rides_btn_plan_free_ride),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
 
         Button(
             onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 UxTestTracker.logEvent("RODADAS_HOME", "TAP_START_RIDE", "btn_iniciar_ruta_libre")
                 onStart()
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color(0xFFDF6E32),
                 contentColor = Color.White
@@ -134,7 +165,7 @@ fun RutaLibreCard(onPlan: () -> Unit, onStart: () -> Unit) {
         ) {
             Text(
                 text = stringResource(id = R.string.rides_btn_start_free_ride),
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1
             )

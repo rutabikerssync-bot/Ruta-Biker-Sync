@@ -15,6 +15,9 @@ import java.time.Instant
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -41,7 +46,8 @@ class Phase1ViewModel(
     val repository: ClubRepository = ClubRepository.getInstance(),
     val invitationRepository: InvitationRepository = repository.invitationRepository,
     private val syncDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val groupsSyncIntervalMs: Long = DEFAULT_GROUPS_SYNC_INTERVAL_MS
+    private val groupsSyncIntervalMs: Long = DEFAULT_GROUPS_SYNC_INTERVAL_MS,
+    private val ioDispatcher: CoroutineDispatcher = syncDispatcher
 ) : ViewModel() {
 
     companion object {
@@ -122,17 +128,32 @@ class Phase1ViewModel(
         _nextClubRoute.value = ClubRsvpUi.nextRoute(routes)
     }
 
-    /** `fromCache=true` pinta Room/DataStore; `false` aplica la respuesta ya sincronizada. */
+    /** `fromCache=true` lee Room en 1 solo lote; `false` sincroniza en paralelo acotado (Semaphore(4)). */
     private suspend fun paintRsvpViews(routes: List<ClubRouteEntity>, fromCache: Boolean) {
+        if (routes.isEmpty()) {
+            _clubRsvpByRoute.value = emptyMap()
+            _rsvpSummaryByRoute.value = emptyMap()
+            return
+        }
         val userId = repository.currentUser.value.id
-        val statuses = mutableMapOf<String, String>()
-        val totals = mutableMapOf<String, Int?>()
-        routes.forEach { route ->
-            val view = if (fromCache) {
-                repository.clubRoutes.cachedRsvps(route.id)
-            } else {
-                repository.clubRoutes.loadRsvps(route.id)
+        val viewsByRouteId = if (fromCache) {
+            repository.clubRoutes.cachedRsvpsBatch(routes.map { it.id })
+        } else {
+            val semaphore = Semaphore(permits = 4)
+            coroutineScope {
+                routes.map { route ->
+                    async(ioDispatcher) {
+                        semaphore.withPermit {
+                            route.id to repository.clubRoutes.loadRsvps(route.id)
+                        }
+                    }
+                }.awaitAll().toMap()
             }
+        }
+        val statuses = LinkedHashMap<String, String>(routes.size)
+        val totals = LinkedHashMap<String, Int?>(routes.size)
+        for (route in routes) {
+            val view = viewsByRouteId[route.id] ?: continue
             view.rsvps.firstOrNull { it.userId == userId }?.status?.let { statuses[route.id] = it }
             view.summary?.total?.let { totals[route.id] = it }
         }
@@ -153,7 +174,7 @@ class Phase1ViewModel(
             } catch (_: Exception) {
                 // Sin Context inicializado (tests JVM): se conserva lo ya pintado.
             }
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch(ioDispatcher) {
                 try {
                     val fresh = repository.clubRoutes.loadRoutes(groupId)
                     paintRoutes(fresh)
@@ -480,7 +501,7 @@ class Phase1ViewModel(
             _statusBanner.value = "🟢 Fastify online (status: ok) · PostgreSQL 16"
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             try {
                 val res = repository.apiClient.checkHealth()
                 res.onSuccess { apiRes ->
@@ -1164,7 +1185,7 @@ class Phase1ViewModel(
     }
 
     fun updateClubLogoFromUri(context: android.content.Context, groupId: String, uri: android.net.Uri) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             try {
                 val inputStream = context.contentResolver.openInputStream(uri)
                 val bitmap = android.graphics.BitmapFactory.decodeStream(inputStream)

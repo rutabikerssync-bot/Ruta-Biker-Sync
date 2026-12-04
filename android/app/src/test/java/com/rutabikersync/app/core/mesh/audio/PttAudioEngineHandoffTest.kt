@@ -1,12 +1,19 @@
 package com.rutabikersync.app.core.mesh.audio
 
 import com.rutabikersync.app.core.mesh.MeshHeader
+import com.rutabikersync.app.testing.SingletonResetRule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -16,6 +23,7 @@ import org.junit.Test
  * - Verificación de handoff de paquetes de peers y llamada a [AudioFocusController.requestPttFocus].
  * - Liberación limpia de recursos y AudioFocus al invocar [PttAudioEngine.release].
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PttAudioEngineHandoffTest {
 
     private class FakeAudioFocusController : AudioFocusController {
@@ -32,8 +40,12 @@ class PttAudioEngineHandoffTest {
         }
     }
 
+    @get:Rule
+    val singletonResetRule = SingletonResetRule()
+
     private lateinit var fakeFocus: FakeAudioFocusController
     private lateinit var scope: CoroutineScope
+    private lateinit var testIoDispatcher: TestDispatcher
     private val key = ByteArray(32) { (it + 0xA5).toByte() }
     private val clubId: UInt = 0x52415301u
     private val localId: UShort = 1u
@@ -41,7 +53,14 @@ class PttAudioEngineHandoffTest {
     @Before
     fun setUp() {
         fakeFocus = FakeAudioFocusController()
+        testIoDispatcher = StandardTestDispatcher()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        testIoDispatcher.cancel()
     }
 
     @Test
@@ -52,6 +71,7 @@ class PttAudioEngineHandoffTest {
             localShortId = localId,
             clubPttKey = key,
             audioFocusController = fakeFocus,
+            ioDispatcher = testIoDispatcher,
             onSendVoicePacket = {}
         )
 
@@ -92,6 +112,7 @@ class PttAudioEngineHandoffTest {
             localShortId = localId,
             clubPttKey = key,
             audioFocusController = fakeFocus,
+            ioDispatcher = testIoDispatcher,
             onSendVoicePacket = {}
         )
 
