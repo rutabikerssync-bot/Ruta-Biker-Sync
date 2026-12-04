@@ -421,8 +421,8 @@ fun LiveMapScreen(
 
     // Recepción de SOS por Malla BLE (Hito 4 · Etapa 4)
     val bleMeshService: BleMeshService? = remember { BleMeshService.getActiveInstance() }
-    val incomingSosMeshEvent by (bleMeshService?.incomingSosMeshEvent
-        ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    val emptySosMeshFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<BleMeshService.IncomingSosMeshEvent?>(null) }
+    val incomingSosMeshEvent by (bleMeshService?.incomingSosMeshEvent ?: emptySosMeshFlow).collectAsState()
     var showMeshSosDialog by remember { mutableStateOf<BleMeshService.IncomingSosMeshEvent?>(null) }
 
     LaunchedEffect(incomingSosMeshEvent) {
@@ -531,8 +531,8 @@ fun LiveMapScreen(
         }
     }
 
-    val incomingSosAckEvent by (bleMeshService?.incomingSosAckEvent
-        ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    val emptySosAckFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<BleMeshService.IncomingSosAckEvent?>(null) }
+    val incomingSosAckEvent by (bleMeshService?.incomingSosAckEvent ?: emptySosAckFlow).collectAsState()
 
     LaunchedEffect(incomingSosAckEvent) {
         incomingSosAckEvent?.let { ack ->
@@ -696,26 +696,15 @@ fun LiveMapScreen(
             val selfMarker = state.markers.firstOrNull { it.isSelf }
             val isLeader = (selfMarker?.rideRole == com.rutabikersync.app.feature.livemap.RiderRideRole.LEADER) ||
                 (uxLeaderId == selfMarker?.shortId)
-            if (isLeader) {
-                bleMeshService?.medicalSheetStore?.setRescueContext(true, BleMeshService.DEFAULT_DEMO_RESCUE_KEY)
+            val demoRescueKey = if (BuildConfig.ALLOW_DEFAULT_TEST_RIDE_KEY) {
+                BleMeshService.DEFAULT_DEMO_RESCUE_KEY
             } else {
+                null
+            }
+            if (isLeader && demoRescueKey != null) {
+                bleMeshService?.medicalSheetStore?.setRescueContext(true, demoRescueKey)
+            } else if (!isLeader) {
                 bleMeshService?.medicalSheetStore?.setRescueContext(false, null)
-                val clinicalData = com.rutabikersync.app.core.mesh.sos.MedicalRescueData(
-                    bloodType = "O+",
-                    allergies = "Penicilina",
-                    medication = "Ninguna",
-                    conditions = "Ninguna",
-                    insurancePolicy = "GMX-98231-M",
-                    iceName = "Laura Esposa",
-                    icePhone = "+525512345678"
-                )
-                bleMeshService?.emitLocalMedicalSheetViaMesh(
-                    rescueKey = BleMeshService.DEFAULT_DEMO_RESCUE_KEY,
-                    rideId = java.util.UUID.randomUUID(),
-                    clinicalData = clinicalData,
-                    ownerShortId = selfMarker?.shortId ?: 2u,
-                    seqNum = 1u
-                )
             }
         }
     }
@@ -2564,9 +2553,10 @@ fun LiveMapScreen(
             ) {
                 activeRelayEngine
             }
-            val meshPeersMap by (relayEngine?.peers
-                ?: kotlinx.coroutines.flow.MutableStateFlow(emptyMap<UShort, com.rutabikersync.app.core.mesh.MeshRelayEngine.PeerTrack>()))
-                .collectAsState()
+            val emptyPeersFlow = remember {
+                kotlinx.coroutines.flow.MutableStateFlow(emptyMap<UShort, com.rutabikersync.app.core.mesh.MeshRelayEngine.PeerTrack>())
+            }
+            val meshPeersMap by (relayEngine?.peers ?: emptyPeersFlow).collectAsState()
             val meshPeers = com.rutabikersync.app.feature.mesh.mapPeerTracksToMeshPeerLiveStates(
                 peers = meshPeersMap,
                 nowEpochMs = System.currentTimeMillis()
@@ -2809,7 +2799,9 @@ private fun MapLibreCorridorSurface(
 
                             val validWaypoints = activeRoute?.waypoints.orEmpty().filter {
                                 MeshTelemetry.isValidPosition(it.latitude, it.longitude) &&
-                                    it.latitude in 0.5..13.0 && it.longitude in -74.0..-59.0
+                                    it.latitude in -90.0..90.0 &&
+                                    it.longitude in -180.0..180.0 &&
+                                    !(it.latitude == 0.0 && it.longitude == 0.0)
                             }
 
                             if (validWaypoints.size >= 2) {

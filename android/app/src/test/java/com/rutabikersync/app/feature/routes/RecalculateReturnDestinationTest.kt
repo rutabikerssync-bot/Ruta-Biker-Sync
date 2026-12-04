@@ -84,10 +84,52 @@ class RecalculateReturnDestinationTest {
         assertEquals(RecalculateRouteOutcome.SUCCESS, outcome)
         assertEquals(LatLngPoint(origin.latitude, origin.longitude), captured)
         val selected = RideScheduleRepository.currentRide.value?.selectedRoute
+        // En retorno la ruta recalculada (currentLocation -> origin) ya viene orientada para
+        // volver; al leerla con RouteOrientation.effectiveWaypoints(..., true) NO debe
+        // invertirse de nuevo.
         assertEquals(
-            recalculatedWaypoints.reversed(),
+            recalculatedWaypoints,
             RouteOrientation.effectiveWaypoints(selected!!.waypoints, true)
         )
+    }
+
+    @Test
+    fun `en retorno la polilinea recalculada desde posicion actual al origen no sufre doble inversion`() = runTest {
+        publishRide()
+        val currentLoc = LatLngPoint(10.35500, -67.04500)
+        val returnPath = listOf(
+            currentLoc,
+            LatLngPoint(10.34750, -67.03750),
+            origin.asLatLng()
+        )
+        val useCase = RecalculateRouteUseCase(
+            isOnline = { true },
+            fetchRoadRoute = { from, to, _ ->
+                assertEquals(currentLoc, from)
+                assertEquals(origin.asLatLng(), to)
+                RouteAlternative(
+                    id = "recalculated-return",
+                    name = "Retorno recalculado",
+                    subtitle = "",
+                    distanceKm = 2.0,
+                    estimatedMinutes = 5,
+                    roadCondition = "Asfalto",
+                    difficulty = "Media",
+                    waypoints = returnPath
+                )
+            },
+            isReturnPhase = { true }
+        )
+
+        val outcome = useCase(currentLocation = currentLoc, destination = destination)
+        assertEquals(RecalculateRouteOutcome.SUCCESS, outcome)
+
+        val selected = RideScheduleRepository.currentRide.value?.selectedRoute!!
+        val effectiveReturn = RouteOrientation.effectiveWaypoints(selected.waypoints, isReturnPhase = true)
+        assertEquals("El primer waypoint efectivo debe ser la posición actual", currentLoc, effectiveReturn.first())
+        assertEquals("El último waypoint efectivo debe ser el origen de retorno", origin.asLatLng(), effectiveReturn.last())
+        assertEquals(returnPath, effectiveReturn)
+        assertEquals(0, RouteDeviationDetector.deviationState.value.distanceToRouteMeters)
     }
 
     @Test

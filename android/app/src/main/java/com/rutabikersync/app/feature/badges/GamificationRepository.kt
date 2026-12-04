@@ -38,31 +38,14 @@ class GamificationRepository(private val context: Context) {
     private fun seedDefaultInitialData() {
         prefs.edit()
             .putBoolean(KEY_INITIALIZED, true)
-            .putBoolean(KEY_IS_DEMO_SEED, true)
-            .putFloat(KEY_TOTAL_KM, 1250f)
-            .putInt(KEY_XP, 320) // Nivel Rider
-            .putInt(KEY_VALID_RIDES, 12)
-            .putInt(KEY_STREAK_MONTHS, 4)
-            .putString(KEY_LAST_RIDE_MONTH, currentMonthString())
-            .putStringSet(
-                KEY_UNLOCKED_BADGES, setOf(
-                    "primeros_pasos",
-                    "rodador",
-                    "caminante",
-                    "viajero",
-                    "explorador",
-                    "primera_rodada",
-                    "rodada_nocturna",
-                    "sin_cobertura",
-                    "racha_3"
-                )
-            )
-            .putStringSet(
-                KEY_HONOR_BADGES, setOf(
-                    "honor_hermandad|Hermandad del Asfalto|Águilas del Valle MC|1698624000000",
-                    "honor_invitado_oro|Rider Invitado Distinguido|Centauros del Norte RC|1696032000000"
-                )
-            )
+            .putBoolean(KEY_IS_DEMO_SEED, false)
+            .putFloat(KEY_TOTAL_KM, 0f)
+            .putInt(KEY_XP, 0)
+            .putInt(KEY_VALID_RIDES, 0)
+            .putInt(KEY_STREAK_MONTHS, 0)
+            .putString(KEY_LAST_RIDE_MONTH, "")
+            .putStringSet(KEY_UNLOCKED_BADGES, emptySet())
+            .putStringSet(KEY_HONOR_BADGES, emptySet())
             .apply()
     }
 

@@ -31,6 +31,7 @@ object BleFragmentationCodec {
     const val MAX_MANUFACTURER_PAYLOAD_BYTES: Int = 24
     const val MAX_CHUNK_DATA_BYTES: Int = MAX_MANUFACTURER_PAYLOAD_BYTES - HEADER_BYTES // 16
     const val SESSION_TIMEOUT_MS: Long = 10_000L
+    const val MAX_SESSIONS: Int = 128
 
     data class Fragment(
         val sessionId: Int,
@@ -100,36 +101,43 @@ object BleFragmentationCodec {
      * - `null` si es un fragmento pero la sesión aún está incompleta.
      * - el payload completo si todos los fragmentos llegaron y el CRC coincide.
      */
-    class Reassembler {
+    class Reassembler(
+        private val maxSessions: Int = MAX_SESSIONS
+    ) {
         private data class Session(
             val total: Int,
             val crc16: Int,
             val chunks: MutableMap<Int, ByteArray> = ConcurrentHashMap(),
-            var lastUpdatedMs: Long = System.currentTimeMillis()
+            @Volatile var lastUpdatedMs: Long = System.currentTimeMillis()
         )
 
         private val sessions = ConcurrentHashMap<Int, Session>()
 
         val stats = ReassemblyStats()
 
+        val activeSessionCount: Int get() = sessions.size
+
         fun feed(bytes: ByteArray, nowMs: Long = System.currentTimeMillis()): ByteArray? {
             val fragment = parse(bytes) ?: return bytes
-            val expired = sessions.entries.filter { nowMs - it.value.lastUpdatedMs > SESSION_TIMEOUT_MS }
-                .map { it.key }
-            expired.forEach { sessions.remove(it) }
-            stats.expiredSessions.addAndGet(expired.size.toLong())
+            pruneExpiredSessions(nowMs)
 
-            val session = sessions.computeIfAbsent(fragment.sessionId) {
-                Session(fragment.totalChunks, fragment.crc16)
+            val session = sessions[fragment.sessionId] ?: run {
+                evictOldestIfAtCapacity()
+                sessions.computeIfAbsent(fragment.sessionId) {
+                    Session(fragment.totalChunks, fragment.crc16, lastUpdatedMs = nowMs)
+                }
             }
             session.lastUpdatedMs = nowMs
             if (fragment.totalChunks != session.total || fragment.crc16 != session.crc16) {
                 stats.sessionMismatches.incrementAndGet()
-                sessions.remove(fragment.sessionId)
+                sessions.remove(fragment.sessionId, session)
                 return null
             }
             session.chunks[fragment.chunkIndex] = fragment.data
             if (session.chunks.size < session.total) return null
+
+            // Atomic claim prevents duplicate emission when two threads deliver final chunks concurrently.
+            if (!sessions.remove(fragment.sessionId, session)) return null
 
             val payload = ByteArray(session.total * MAX_CHUNK_DATA_BYTES)
             var offset = 0
@@ -139,12 +147,36 @@ object BleFragmentationCodec {
                 offset += chunk.size
             }
             val result = payload.copyOf(offset)
-            sessions.remove(fragment.sessionId)
             if (crc16(result) != session.crc16) {
                 stats.crcFailures.incrementAndGet()
                 return null
             }
             return result
+        }
+
+        private fun pruneExpiredSessions(nowMs: Long) {
+            var expiredCount = 0L
+            val iterator = sessions.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (nowMs - entry.value.lastUpdatedMs > SESSION_TIMEOUT_MS) {
+                    if (sessions.remove(entry.key, entry.value)) {
+                        expiredCount++
+                    }
+                }
+            }
+            if (expiredCount > 0L) {
+                stats.expiredSessions.addAndGet(expiredCount)
+            }
+        }
+
+        private fun evictOldestIfAtCapacity() {
+            while (sessions.size >= maxSessions) {
+                val oldest = sessions.entries.minByOrNull { it.value.lastUpdatedMs } ?: break
+                if (!sessions.remove(oldest.key, oldest.value)) {
+                    break
+                }
+            }
         }
 
         fun clear() = sessions.clear()

@@ -1106,8 +1106,10 @@ class MeshRelayEngine(
     }
 
 
-    private var sequenceCounter: Int = 0
-    private var enqueueSequence: Long = 0L
+    private val sequenceCounter = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun nextSequenceNumber(): Int =
+        sequenceCounter.getAndIncrement() and MeshPacket.MAX_SEQUENCE_NUMBER
     private var packetsEmitted: Int = 0
     private var packetsReceivedValid: Int = 0
     private var packetsRelayed: Int = 0
@@ -1330,8 +1332,7 @@ class MeshRelayEngine(
         isExtendedBle: Boolean = false,
         ttl: Int = MeshPacket.DEFAULT_TTL
     ): MeshPacket {
-        val seq = sequenceCounter
-        sequenceCounter = (sequenceCounter + 1) and MeshPacket.MAX_SEQUENCE_NUMBER
+        val seq = nextSequenceNumber()
 
         val packet = MeshPacket.createSigned(
             shortId = localShortId,
@@ -1380,8 +1381,7 @@ class MeshRelayEngine(
         signalKind: ConvoySignalKind,
         ttl: Int = MeshPacket.DEFAULT_TTL
     ): MeshPacket {
-        val seq = sequenceCounter
-        sequenceCounter = (sequenceCounter + 1) and MeshPacket.MAX_SEQUENCE_NUMBER
+        val seq = nextSequenceNumber()
 
         val kindCode = CONVOY_SIGNAL_PREFIX or (signalKind.code.toInt() and 0x0F)
         val encodedLatMicro = ((CONVOY_SIGNAL_BROADCAST_TARGET.toInt() and 0xFFFF) shl 8) or (kindCode and 0xFF)
@@ -1434,8 +1434,7 @@ class MeshRelayEngine(
         event: RideLifecycleEvent,
         ttl: Int = MeshPacket.DEFAULT_TTL
     ): MeshPacket {
-        val seq = sequenceCounter
-        sequenceCounter = (sequenceCounter + 1) and MeshPacket.MAX_SEQUENCE_NUMBER
+        val seq = nextSequenceNumber()
 
         val kindCode = RIDE_LIFECYCLE_PREFIX or (event.code.toInt() and 0x0F)
         val encodedLatMicro = ((RIDE_LIFECYCLE_BROADCAST_TARGET.toInt() and 0xFFFF) shl 8) or (kindCode and 0xFF)
@@ -1490,8 +1489,7 @@ class MeshRelayEngine(
         eventCycle: Int,
         ttl: Int = MeshPacket.DEFAULT_TTL
     ): MeshPacket {
-        val seq = sequenceCounter
-        sequenceCounter = (sequenceCounter + 1) and MeshPacket.MAX_SEQUENCE_NUMBER
+        val seq = nextSequenceNumber()
 
         val encodedLatMicro = ((subjectShortId.toInt() and 0xFFFF) shl 8) or (eventKindCode and 0xFF)
         val encodedLonMicro = eventCycle
@@ -1552,8 +1550,7 @@ class MeshRelayEngine(
             return null
         }
         val transport = this.transport ?: return null
-        val seq = sequenceCounter
-        sequenceCounter = (seq + 1) and MeshPacket.MAX_SEQUENCE_NUMBER
+        val seq = nextSequenceNumber()
         val packet = TextMessageCrypto.encrypt(
             key = key,
             plaintext = text,
@@ -1892,11 +1889,8 @@ class MeshRelayEngine(
 
             val decremented = if (relayEnabled && !lifecycleRejected) packet.decrementTtlForRelay() else null
             if (decremented != null) {
-                relayQueue.add(QueuedRelay(decremented, enqueueSequence++))
-                relayCandidate = relayQueue.poll()?.packet
-                if (relayCandidate != null) {
-                    packetsRelayed++
-                }
+                relayCandidate = decremented
+                packetsRelayed++
             }
             refreshStateFlowsLocked()
         }

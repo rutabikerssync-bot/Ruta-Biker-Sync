@@ -29,7 +29,9 @@ class RideLifecycleOutboxWorker(
 
     override suspend fun doWork(): Result {
         val dao = AppDatabase.getInstance(applicationContext).rideLifecycleOutboxDao()
-        val api = ClubApiClient.getInstance()
+        val api = ClubApiClient.getInstance().apply {
+            initContext(applicationContext)
+        }
 
         val transport = object : RideLifecycleTransport {
             override suspend fun send(

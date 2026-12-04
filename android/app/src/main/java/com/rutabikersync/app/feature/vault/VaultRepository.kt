@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.rutabikersync.app.core.network.ClubApiClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,7 +77,7 @@ class LocalVaultRepository(
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val repositoryScope = CoroutineScope(Dispatchers.IO)
+    private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _documents = MutableStateFlow<List<BikerDocument>>(emptyList())
     override val documentsFlow: StateFlow<List<BikerDocument>> = _documents.asStateFlow()
@@ -89,9 +90,9 @@ class LocalVaultRepository(
 
     init {
         ensureAuthenticatedUser()
-        loadData()
-        if (!apiClient.currentUserId.isNullOrBlank()) {
-            repositoryScope.launch {
+        repositoryScope.launch {
+            loadData()
+            if (!apiClient.currentUserId.isNullOrBlank()) {
                 syncVault()
             }
         }

@@ -24,6 +24,7 @@ import androidx.annotation.RequiresApi
 import com.rutabikersync.app.core.mesh.MeshHeader
 import com.rutabikersync.app.core.mesh.SensitiveFrameEnvelope
 import com.rutabikersync.app.core.protocol.MeshPacket
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -275,6 +276,7 @@ class BleAdvTransport(
     private var scanWatchdogJob: kotlinx.coroutines.Job? = null
     /** Scope inyectable para tests; en producción se crea en start(). */
     @Volatile internal var watchdogScope: kotlinx.coroutines.CoroutineScope? = null
+    @Volatile private var ownsWatchdogScope: Boolean = false
     /** True mientras la sesión quiera escanear; evita reintentos después de stop(). */
     @Volatile private var scanningDesired: Boolean = false
     /** Fallos consecutivos que alimentan el backoff de reconexión del ScanCallback. */
@@ -412,7 +414,10 @@ class BleAdvTransport(
             // Lanzar watchdog en el scope inyectado (tests) o crear uno ad-hoc con IO dispatcher
             val scope = watchdogScope
                 ?: kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
-                    .also { watchdogScope = it }
+                    .also {
+                        watchdogScope = it
+                        ownsWatchdogScope = true
+                    }
             scanWatchdogJob?.cancel()
             scanWatchdogJob = scope.launch {
                 startScanWatchdog()
@@ -490,6 +495,11 @@ class BleAdvTransport(
         scanRetryJob = null
         scanWatchdogJob?.cancel()
         scanWatchdogJob = null
+        if (ownsWatchdogScope) {
+            watchdogScope?.cancel()
+            watchdogScope = null
+            ownsWatchdogScope = false
+        }
         runCatching {
             scanner?.stopScan(scanCallback)
             activeLegacyCallback?.let { advertiser?.stopAdvertising(it) }
@@ -1040,7 +1050,10 @@ class BleAdvTransport(
             val scope = watchdogScope
                 ?: kotlinx.coroutines.CoroutineScope(
                     kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob()
-                ).also { watchdogScope = it }
+                ).also {
+                    watchdogScope = it
+                    ownsWatchdogScope = true
+                }
             scanRetryJob = scope.launch {
                 kotlinx.coroutines.delay(delayMs)
                 if (!scanningDesired || txRxRole == TxRxRole.TX_ONLY) return@launch

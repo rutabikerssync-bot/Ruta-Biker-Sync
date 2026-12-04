@@ -4,21 +4,69 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import java.security.KeyFactory
+import com.google.crypto.tink.subtle.Ed25519Sign
+import com.google.crypto.tink.subtle.Ed25519Verify
+import java.security.GeneralSecurityException
 import java.security.KeyPair
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.PublicKey
-import java.security.Signature
-import java.security.SignatureException
-import java.security.spec.PKCS8EncodedKeySpec
-import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Portable Ed25519 PublicKey wrapper encoding standard 44-byte X.509 SPKI DER
+ * (works identically on Android API 26-36 where JCA lacks Ed25519 and on JVM 17+).
+ */
+internal class TinkEd25519PublicKey(private val raw32: ByteArray) : PublicKey {
+    init {
+        require(raw32.size == Ed25519SosCrypto.RAW_PUBLIC_KEY_SIZE_BYTES) {
+            "Clave pública cruda Ed25519 debe medir exactamente 32 bytes"
+        }
+    }
+
+    val rawBytes: ByteArray get() = raw32.copyOf()
+
+    override fun getAlgorithm(): String = "Ed25519"
+    override fun getFormat(): String = "X.509"
+    override fun getEncoded(): ByteArray = Ed25519SosCrypto.ED25519_SPKI_HEADER + raw32
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PublicKey) return false
+        return encoded.contentEquals(other.encoded)
+    }
+
+    override fun hashCode(): Int = encoded.contentHashCode()
+}
+
+/**
+ * Portable Ed25519 PrivateKey wrapper encoding standard 48-byte PKCS#8 DER.
+ */
+internal class TinkEd25519PrivateKey(private val raw32: ByteArray) : PrivateKey {
+    init {
+        require(raw32.size == Ed25519SosCrypto.RAW_PRIVATE_KEY_SIZE_BYTES) {
+            "Clave privada cruda Ed25519 debe medir exactamente 32 bytes"
+        }
+    }
+
+    val rawBytes: ByteArray get() = raw32.copyOf()
+
+    override fun getAlgorithm(): String = "Ed25519"
+    override fun getFormat(): String = "PKCS#8"
+    override fun getEncoded(): ByteArray = Ed25519SosCrypto.ED25519_PKCS8_HEADER + raw32
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PrivateKey) return false
+        return encoded.contentEquals(other.encoded)
+    }
+
+    override fun hashCode(): Int = encoded.contentHashCode()
+}
 
 /**
  * Gestor criptográfico asimétrico Ed25519 para tramas de emergencia SOS y ACK (Fase 6 · Hito 4).
@@ -54,6 +102,8 @@ class Ed25519SosCrypto(
 
         /** Tamaño de la clave pública Ed25519 cruda (sin cabecera SPKI). */
         const val RAW_PUBLIC_KEY_SIZE_BYTES = 32
+        /** Tamaño de la semilla privada Ed25519 cruda (sin cabecera PKCS#8). */
+        const val RAW_PRIVATE_KEY_SIZE_BYTES = 32
 
         /**
          * Cabecera SPKI DER estándar de 12 bytes para clave pública Ed25519 (OID 1.3.101.112).
@@ -66,20 +116,42 @@ class Ed25519SosCrypto(
         )
 
         /**
+         * Cabecera PKCS#8 DER estándar de 16 bytes (RFC 8410) para clave privada Ed25519.
+         * 30 2e 02 01 00 30 05 06 03 2b 65 70 04 22 04 20 + [32 bytes raw seed]
+         */
+        val ED25519_PKCS8_HEADER = byteArrayOf(
+            0x30.toByte(), 0x2e.toByte(), 0x02.toByte(), 0x01.toByte(),
+            0x00.toByte(), 0x30.toByte(), 0x05.toByte(), 0x06.toByte(),
+            0x03.toByte(), 0x2b.toByte(), 0x65.toByte(), 0x70.toByte(),
+            0x04.toByte(), 0x22.toByte(), 0x04.toByte(), 0x20.toByte()
+        )
+
+        /** Genera un par Ed25519 portable mediante Tink (funciona en Android API 26-36 y JVM). */
+        fun generateEd25519KeyPair(): KeyPair {
+            val kp = Ed25519Sign.KeyPair.newKeyPair()
+            return KeyPair(
+                TinkEd25519PublicKey(kp.publicKey),
+                TinkEd25519PrivateKey(kp.privateKey)
+            )
+        }
+
+        /**
          * Importa una clave pública Ed25519 a partir de sus 32 bytes crudos.
          */
         fun importRawPublicKey(raw32: ByteArray): PublicKey {
-            require(raw32.size == RAW_PUBLIC_KEY_SIZE_BYTES) { "Clave pública cruda Ed25519 debe medir exactamente 32 bytes" }
-            val spki = ED25519_SPKI_HEADER + raw32
-            return KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(spki))
+            require(raw32.size == RAW_PUBLIC_KEY_SIZE_BYTES) {
+                "Clave pública cruda Ed25519 debe medir exactamente 32 bytes"
+            }
+            return TinkEd25519PublicKey(raw32.copyOf())
         }
 
         /**
          * Extrae los 32 bytes crudos de una clave pública Ed25519 codificada en SPKI.
          */
         fun exportRawPublicKey(publicKey: PublicKey): ByteArray {
+            if (publicKey is TinkEd25519PublicKey) return publicKey.rawBytes
             val encoded = publicKey.encoded
-            return if (encoded.size == 44 && startsWithSpkiHeader(encoded)) {
+            return if (encoded.size == 44 && startsWithHeader(encoded, ED25519_SPKI_HEADER)) {
                 encoded.copyOfRange(12, 44)
             } else {
                 encoded
@@ -87,12 +159,42 @@ class Ed25519SosCrypto(
         }
 
         /**
+         * Extrae los 32 bytes crudos de una clave privada Ed25519 (Tink o JCA PKCS#8).
+         */
+        fun exportRawPrivateKey(privateKey: PrivateKey): ByteArray {
+            if (privateKey is TinkEd25519PrivateKey) return privateKey.rawBytes
+            val encoded = privateKey.encoded
+                ?: throw IllegalArgumentException("Clave privada Ed25519 sin codificación PKCS#8")
+            return extractRawPrivateFromPkcs8(encoded)
+        }
+
+        /**
+         * Importa una clave pública Ed25519 codificada en SPKI DER (44 B) o cruda (32 B).
+         */
+        fun importPublicKeySpkiDer(der: ByteArray): PublicKey {
+            val raw = when {
+                der.size == 44 && startsWithHeader(der, ED25519_SPKI_HEADER) -> der.copyOfRange(12, 44)
+                der.size == RAW_PUBLIC_KEY_SIZE_BYTES -> der.copyOf()
+                else -> throw IllegalArgumentException(
+                    "Clave pública Ed25519 SPKI inválida: ${der.size} bytes"
+                )
+            }
+            return TinkEd25519PublicKey(raw)
+        }
+
+        /**
          * Importa una clave pública Ed25519 codificada en Base64 (formato SPKI DER).
          */
         fun importPublicKeySpkiBase64(b64: String): PublicKey {
             val der = Base64.getDecoder().decode(b64)
-            return KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(der))
+            return importPublicKeySpkiDer(der)
         }
+
+        /**
+         * Importa una clave privada Ed25519 desde PKCS#8 DER (48 B) o semilla cruda (32 B).
+         */
+        fun importPrivateKeyPkcs8Der(der: ByteArray): PrivateKey =
+            TinkEd25519PrivateKey(extractRawPrivateFromPkcs8(der))
 
         /**
          * Exporta una clave pública Ed25519 a Base64 (formato SPKI DER).
@@ -100,10 +202,45 @@ class Ed25519SosCrypto(
         fun exportPublicKeySpkiBase64(publicKey: PublicKey): String =
             Base64.getEncoder().encodeToString(publicKey.encoded)
 
-        private fun startsWithSpkiHeader(bytes: ByteArray): Boolean {
-            if (bytes.size < ED25519_SPKI_HEADER.size) return false
-            for (i in ED25519_SPKI_HEADER.indices) {
-                if (bytes[i] != ED25519_SPKI_HEADER[i]) return false
+        /** Firma Ed25519 portable (RFC 8032) sin depender del proveedor JCA del SO. */
+        fun signEd25519(data: ByteArray, privateKey: PrivateKey): ByteArray {
+            val rawPriv = exportRawPrivateKey(privateKey)
+            val sig = Ed25519Sign(rawPriv).sign(data)
+            require(sig.size == SosPacket.SIGNATURE_SIZE_BYTES) {
+                "Firma Ed25519 inválida: se esperaban ${SosPacket.SIGNATURE_SIZE_BYTES} bytes, obtenido: ${sig.size}"
+            }
+            return sig
+        }
+
+        /** Verifica una firma Ed25519 de 64 bytes (RFC 8032) sin depender del proveedor JCA. */
+        fun verifyEd25519(data: ByteArray, signature: ByteArray, publicKey: PublicKey): Boolean {
+            if (signature.size != SosPacket.SIGNATURE_SIZE_BYTES) return false
+            return try {
+                val rawPub = exportRawPublicKey(publicKey)
+                if (rawPub.size != RAW_PUBLIC_KEY_SIZE_BYTES) return false
+                Ed25519Verify(rawPub).verify(signature, data)
+                true
+            } catch (_: GeneralSecurityException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun extractRawPrivateFromPkcs8(der: ByteArray): ByteArray = when {
+            der.size == 48 && startsWithHeader(der, ED25519_PKCS8_HEADER) -> der.copyOfRange(16, 48)
+            der.size == RAW_PRIVATE_KEY_SIZE_BYTES -> der.copyOf()
+            der.size > 32 && der[der.size - 34] == 0x04.toByte() && der[der.size - 33] == 0x20.toByte() ->
+                der.copyOfRange(der.size - 32, der.size)
+            else -> throw IllegalArgumentException(
+                "Clave privada Ed25519 PKCS#8 inválida: ${der.size} bytes"
+            )
+        }
+
+        private fun startsWithHeader(bytes: ByteArray, header: ByteArray): Boolean {
+            if (bytes.size < header.size) return false
+            for (i in header.indices) {
+                if (bytes[i] != header[i]) return false
             }
             return true
         }
@@ -121,8 +258,7 @@ class Ed25519SosCrypto(
 
         if (context == null) {
             // Entorno JVM / Unit Tests
-            val kpg = KeyPairGenerator.getInstance("Ed25519")
-            val pair = kpg.generateKeyPair()
+            val pair = generateEd25519KeyPair()
             volatileKeyPair = pair
             return pair
         }
@@ -144,8 +280,7 @@ class Ed25519SosCrypto(
             }
         }
 
-        val kpg = KeyPairGenerator.getInstance("Ed25519")
-        val pair = kpg.generateKeyPair()
+        val pair = generateEd25519KeyPair()
         persistKeyPair(prefs, pair)
         volatileKeyPair = pair
         return pair
@@ -155,33 +290,14 @@ class Ed25519SosCrypto(
      * Firma un arreglo arbitrario de bytes con la clave privada local Ed25519.
      * Retorna exactamente 64 bytes de firma.
      */
-    fun sign(data: ByteArray, privateKey: PrivateKey = getOrCreateLocalKeyPair().private): ByteArray {
-        val signer = Signature.getInstance("Ed25519")
-        signer.initSign(privateKey)
-        signer.update(data)
-        val sig = signer.sign()
-        require(sig.size == SosPacket.SIGNATURE_SIZE_BYTES) {
-            "Firma Ed25519 inválida: se esperaban ${SosPacket.SIGNATURE_SIZE_BYTES} bytes, obtenido: ${sig.size}"
-        }
-        return sig
-    }
+    fun sign(data: ByteArray, privateKey: PrivateKey = getOrCreateLocalKeyPair().private): ByteArray =
+        signEd25519(data, privateKey)
 
     /**
      * Verifica la validez de una firma Ed25519 de 64 bytes contra los datos canónicos.
      */
-    fun verify(data: ByteArray, signature: ByteArray, publicKey: PublicKey): Boolean {
-        if (signature.size != SosPacket.SIGNATURE_SIZE_BYTES) return false
-        return try {
-            val verifier = Signature.getInstance("Ed25519")
-            verifier.initVerify(publicKey)
-            verifier.update(data)
-            verifier.verify(signature)
-        } catch (_: SignatureException) {
-            false
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun verify(data: ByteArray, signature: ByteArray, publicKey: PublicKey): Boolean =
+        verifyEd25519(data, signature, publicKey)
 
     /**
      * Firma un [SosPacket] calculando la firma Ed25519 sobre sus 14 bytes canónicos (Opción B).
@@ -269,7 +385,7 @@ class Ed25519SosCrypto(
         cipher.init(Cipher.DECRYPT_MODE, kek, GCMParameterSpec(GCM_TAG_BITS, iv))
         val privBytes = cipher.doFinal(wrappedPriv)
 
-        return KeyFactory.getInstance("Ed25519").generatePrivate(PKCS8EncodedKeySpec(privBytes))
+        return importPrivateKeyPkcs8Der(privBytes)
     }
 }
 

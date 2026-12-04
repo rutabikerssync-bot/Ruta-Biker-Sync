@@ -9,6 +9,8 @@ import com.rutabikersync.app.feature.update.AppVersionInfo
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -171,21 +173,28 @@ class ClubApiClient(
         } catch (_: Throwable) {}
     }
 
-    suspend fun attemptSilentReauth(): Boolean {
+    private val reauthMutex = Mutex()
+
+    suspend fun attemptSilentReauth(failedAccessToken: String? = null): Boolean = reauthMutex.withLock {
+        // Single-flight: si otra corrutina ya rotó el token mientras esperábamos el lock, reutilizarlo.
+        val currentToken = accessToken
+        if (!currentToken.isNullOrBlank() && failedAccessToken != null && currentToken != failedAccessToken) {
+            return@withLock true
+        }
         // 1. Intentar refresh si existe refreshToken (D40)
         val rt = refreshToken
         if (!rt.isNullOrBlank()) {
             val refRes = refreshSession(rt)
             if (refRes.getOrNull()?.isSuccess == true && !accessToken.isNullOrBlank()) {
-                return true
+                return@withLock true
             }
         }
         // 2. Intentar silent login si hay usuario autenticado en preferencias privadas
-        val ctx = appContext ?: return false
-        return try {
+        val ctx = appContext ?: return@withLock false
+        try {
             val prefs = ctx.getSharedPreferences("rbs_auth_prefs", android.content.Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("is_authenticated", false)) return false
-            val email = prefs.getString("user_email", null) ?: return false
+            if (!prefs.getBoolean("is_authenticated", false)) return@withLock false
+            val email = prefs.getString("user_email", null) ?: return@withLock false
             val displayName = prefs.getString("user_display_name", null) ?: email.substringBefore("@")
             val isLeader = prefs.getString("account_type", "") == "LEADER"
             val loginRes = login(
@@ -1046,16 +1055,19 @@ class ClubApiClient(
         requestExecutorOverride?.let { override ->
             return override(method, path, body)
         }
-        return try {
+        var conn: HttpURLConnection? = null
+        var shouldRetryAfterReauth = false
+        val tokenUsedForRequest = accessToken
+        val firstAttemptResult: Result<ApiResponse> = try {
             ensureAuthenticatedUser()
             val safeBaseUrl = normalizeAndValidateBaseUrl(baseUrl)
             val url = URL("$safeBaseUrl$path")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = 5_000
                 readTimeout = 5_000
                 setRequestProperty("Accept", "application/json")
-                accessToken?.let { setRequestProperty("Authorization", "Bearer $it") }
+                tokenUsedForRequest?.let { setRequestProperty("Authorization", "Bearer $it") }
                 currentUserId?.let { setRequestProperty("x-user-id", it) }
                 extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                 if (body != null) {
@@ -1072,26 +1084,33 @@ class ClubApiClient(
 
             val code = conn.responseCode
 
-            // Reintento transparente ante 401 UNAUTHORIZED (D35, D40)
+            // Reintento transparente ante 401 UNAUTHORIZED (D35, D40): drenar/cerrar conexión antes de reintentar
             if (code == 401 && !isRetry && path != "/v1/auth/login" && path != "/v1/auth/refresh") {
-                val reauthed = attemptSilentReauth()
-                if (reauthed) {
-                    return executeRequest(method, path, body, extraHeaders, isRetry = true)
-                }
-            }
-            val retryAfterHeader = conn.getHeaderField("Retry-After")?.toLongOrNull()
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
-            val parsedJson = if (text.isNotBlank()) {
-                runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                runCatching { conn.errorStream?.use { it.readBytes() } }
+                shouldRetryAfterReauth = true
+                Result.success(ApiResponse(code, null, null))
             } else {
-                null
+                val retryAfterHeader = conn.getHeaderField("Retry-After")?.toLongOrNull()
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
+                val parsedJson = if (text.isNotBlank()) {
+                    runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                } else {
+                    null
+                }
+                val retryAfter = retryAfterHeader
+                    ?: parsedJson?.get("retryAfter")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                Result.success(ApiResponse(code, parsedJson, retryAfter))
             }
-            val retryAfter = retryAfterHeader
-                ?: parsedJson?.get("retryAfter")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-            Result.success(ApiResponse(code, parsedJson, retryAfter))
         } catch (e: Throwable) {
             Result.failure(e)
+        } finally {
+            conn?.disconnect()
         }
+
+        if (shouldRetryAfterReauth && attemptSilentReauth(failedAccessToken = tokenUsedForRequest)) {
+            return executeRequest(method, path, body, extraHeaders, isRetry = true)
+        }
+        return firstAttemptResult
     }
 }

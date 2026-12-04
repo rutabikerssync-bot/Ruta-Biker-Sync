@@ -62,8 +62,7 @@ class AndroidCredentialKeyring(initialKid: String = "ed25519-k1") {
     }
 
     fun generateAndRegisterKeyPair(kid: String): String {
-        val kpg = KeyPairGenerator.getInstance("Ed25519")
-        val pair = kpg.generateKeyPair()
+        val pair = com.rutabikersync.app.core.mesh.sos.Ed25519SosCrypto.generateEd25519KeyPair()
         publicKeys[kid] = pair.public
         privateKeys[kid] = pair.private
         activeKid = kid
@@ -71,9 +70,7 @@ class AndroidCredentialKeyring(initialKid: String = "ed25519-k1") {
     }
 
     fun importPublicKeySpkiBase64(kid: String, spkiBase64: String) {
-        val der = Base64.getDecoder().decode(spkiBase64)
-        val pub = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(der))
-        publicKeys[kid] = pub
+        publicKeys[kid] = com.rutabikersync.app.core.mesh.sos.Ed25519SosCrypto.importPublicKeySpkiBase64(spkiBase64)
     }
 
     fun getPublicKey(kid: String): PublicKey? = publicKeys[kid]
@@ -116,10 +113,11 @@ object OfflineCredentialVerifier {
         )
         val payloadB64 = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(json.encodeToString(payload).toByteArray(Charsets.UTF_8))
-        val signer = Signature.getInstance("Ed25519")
-        signer.initSign(privKey)
-        signer.update(payloadB64.toByteArray(Charsets.UTF_8))
-        val sigB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign())
+        val sigBytes = com.rutabikersync.app.core.mesh.sos.Ed25519SosCrypto.signEd25519(
+            payloadB64.toByteArray(Charsets.UTF_8),
+            privKey
+        )
+        val sigB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(sigBytes)
         return "$payloadB64.$sigB64"
     }
 
@@ -157,12 +155,11 @@ object OfflineCredentialVerifier {
             return CredentialVerificationOutcome(false, CredentialRejectionReason.MALFORMED_TOKEN, payload)
         }
 
-        val sigValid = runCatching {
-            val verifier = Signature.getInstance("Ed25519")
-            verifier.initVerify(pubKey)
-            verifier.update(payloadB64.toByteArray(Charsets.UTF_8))
-            verifier.verify(sigBytes)
-        }.getOrDefault(false)
+        val sigValid = com.rutabikersync.app.core.mesh.sos.Ed25519SosCrypto.verifyEd25519(
+            payloadB64.toByteArray(Charsets.UTF_8),
+            sigBytes,
+            pubKey
+        )
 
         if (!sigValid) {
             return CredentialVerificationOutcome(false, CredentialRejectionReason.INVALID_SIGNATURE, payload)
@@ -226,10 +223,11 @@ object OfflineCredentialVerifier {
         )
         val payloadB64 = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(json.encodeToString(payload).toByteArray(Charsets.UTF_8))
-        val signer = Signature.getInstance("Ed25519")
-        signer.initSign(privKey)
-        signer.update(payloadB64.toByteArray(Charsets.UTF_8))
-        val sigB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign())
+        val sigBytes = com.rutabikersync.app.core.mesh.sos.Ed25519SosCrypto.signEd25519(
+            payloadB64.toByteArray(Charsets.UTF_8),
+            privKey
+        )
+        val sigB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(sigBytes)
         return "$payloadB64.$sigB64"
     }
 
@@ -267,12 +265,11 @@ object OfflineCredentialVerifier {
             return RideManifestVerificationOutcome(false, "MALFORMED_MANIFEST", payload)
         }
 
-        val sigValid = runCatching {
-            val verifier = Signature.getInstance("Ed25519")
-            verifier.initVerify(pubKey)
-            verifier.update(payloadB64.toByteArray(Charsets.UTF_8))
-            verifier.verify(sigBytes)
-        }.getOrDefault(false)
+        val sigValid = com.rutabikersync.app.core.mesh.sos.Ed25519SosCrypto.verifyEd25519(
+            payloadB64.toByteArray(Charsets.UTF_8),
+            sigBytes,
+            pubKey
+        )
 
         if (!sigValid) {
             return RideManifestVerificationOutcome(false, "INVALID_SIGNATURE", payload)
