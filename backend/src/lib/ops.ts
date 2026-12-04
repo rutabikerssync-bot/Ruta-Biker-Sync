@@ -7,6 +7,7 @@
  */
 
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DbExecutor } from '../db/pool.js';
@@ -16,7 +17,7 @@ import { containsObjectionableContent } from './ugcFilter.js';
 import { OpsMetricsCollector, type OpsMetricsSnapshot, type OpsRouteSnapshot } from './opsMetrics.js';
 
 const PENDING_REPORT_STATES = ['open', 'reviewing', 'escalated'] as const;
-const DEFAULT_POOL_MAX = 50; // debe coincidir con `max` en src/db/pool.ts
+const DEFAULT_POOL_MAX = 20; // debe coincidir con `max` por defecto en src/db/pool.ts
 const SLA_HOURS = 24;
 
 const ResolveReportSchema = z.object({
@@ -36,9 +37,11 @@ const UnblockUserSchema = z.object({
 });
 
 /** Marca una rodada pública que necesita revisión humana cuando su texto es objetable. */
-export function annotatePublicRide(row: Record<string, any>) {
-  const titleFlagged = containsObjectionableContent(row.title);
-  const descriptionFlagged = containsObjectionableContent(row.description);
+export function annotatePublicRide(row: Record<string, unknown>) {
+  const title = typeof row.title === 'string' ? row.title : null;
+  const description = typeof row.description === 'string' ? row.description : null;
+  const titleFlagged = containsObjectionableContent(title);
+  const descriptionFlagged = containsObjectionableContent(description);
   return {
     id: row.id,
     slug: row.slug,
@@ -313,20 +316,186 @@ export interface RegisterOpsRoutesOptions {
   db: DbExecutor;
   env: NodeJS.ProcessEnv;
   metrics: OpsMetricsCollector;
+  requireOpsAuth?: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+}
+
+async function fetchPendingUgcReports(db: DbExecutor, limit: number) {
+  const res = await db.query(
+    `SELECT r.id, r.reporter, r.reported, r.group_id, r.ride_id, r.reason, r.state, r.resolution,
+            r.created_at,
+            u1.display_name AS reporter_name,
+            u2.display_name AS reported_name,
+            g.name AS group_name,
+            EXTRACT(EPOCH FROM (now() - r.created_at)) / 3600.0 AS age_hours
+     FROM moderation_reports r
+     JOIN users u1 ON r.reporter = u1.id
+     JOIN users u2 ON r.reported = u2.id
+     JOIN groups g ON r.group_id = g.id
+     WHERE r.state = ANY($1::text[])
+     ORDER BY r.created_at ASC
+     LIMIT $2`,
+    [PENDING_REPORT_STATES, limit]
+  );
+  const reports = res.rows.map((row) => {
+    const ageHours = Math.round(asNumber(row.age_hours) * 100) / 100;
+    return {
+      id: row.id,
+      reporter: row.reporter,
+      reporterName: row.reporter_name,
+      reported: row.reported,
+      reportedName: row.reported_name,
+      groupId: row.group_id,
+      groupName: row.group_name,
+      rideId: row.ride_id,
+      reason: row.reason,
+      state: row.state,
+      createdAt: row.created_at,
+      ageHours,
+      overdue: ageHours > SLA_HOURS
+    };
+  });
+  return {
+    reports,
+    returned: reports.length,
+    overdueCount: reports.filter((report) => report.overdue).length,
+    slaHours: SLA_HOURS
+  };
+}
+
+async function fetchBlockedUsers(db: DbExecutor, limit: number) {
+  const res = await db.query(
+    `SELECT u.id, u.display_name, u.email, u.status,
+            a.admin_email AS blocked_by,
+            a.details->>'reason' AS reason,
+            a.created_at AS blocked_at
+     FROM users u
+     LEFT JOIN LATERAL (
+       SELECT admin_email, details, created_at
+       FROM admin_audit_logs
+       WHERE action = 'UGC_USER_BLOCKED' AND target_id = u.id::text
+       ORDER BY created_at DESC
+       LIMIT 1
+     ) a ON true
+     WHERE u.status = 'suspended'
+     ORDER BY u.display_name NULLS LAST
+     LIMIT $1`,
+    [limit]
+  );
+  return { blocked: res.rows, returned: res.rows.length };
+}
+
+async function fetchPublicRidesForOps(db: DbExecutor, limit: number) {
+  const res = await db.query(
+    `SELECT id, slug, club_id, club_name, title, description, starts_at, status, created_at
+     FROM public_ride_listings
+     WHERE is_public = true
+     ORDER BY created_at DESC
+     LIMIT $1`,
+    [limit]
+  );
+  const rides = res.rows.map((row) => annotatePublicRide(row));
+  return {
+    rides,
+    returned: rides.length,
+    requiresReviewCount: rides.filter((ride) => ride.requiresReview).length
+  };
 }
 
 export function registerOpsRoutes(
   app: FastifyInstance,
-  { db, env, metrics }: RegisterOpsRoutesOptions
+  { db, env, metrics, requireOpsAuth: injectedRequireOpsAuth }: RegisterOpsRoutesOptions
 ): void {
-  const requireOpsAuth = async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!verifyAdminAccess(parseAdminKey(req), env.ADMIN_API_KEY)) {
-      return reply.code(401).send({
-        error: 'UNAUTHORIZED_OPS',
-        message: 'Clave de administración inválida o no proporcionada'
-      });
+  const requireOpsAuth =
+    injectedRequireOpsAuth ??
+    (async (req: FastifyRequest, reply: FastifyReply) => {
+      if (!verifyAdminAccess(parseAdminKey(req), env.ADMIN_API_KEY)) {
+        return reply.code(401).send({
+          error: 'UNAUTHORIZED_OPS',
+          message: 'Clave de administración inválida o no proporcionada'
+        });
+      }
+    });
+
+  // ---------------------------------------------------------------------------
+  // Snapshot consolidado (6 paneles en 1 petición) con soporte ETag / 304.
+  // ---------------------------------------------------------------------------
+  app.get('/v1/ops/snapshot', { preHandler: requireOpsAuth }, async (req, reply) => {
+    const limit = parseListLimit((req.query as { limit?: unknown } | undefined)?.limit);
+    const [dbOk, pool, sos, rateLimit, ugcSla, support, ugcReports, ugcBlocked, publicRides] =
+      await Promise.all([
+        pingDatabase(db),
+        readPoolInfo(db, env),
+        readSosSignals(db),
+        readRateLimitSignals(db),
+        readUgcSlaSignals(db),
+        readSupportSignals(db),
+        fetchPendingUgcReports(db, limit),
+        fetchBlockedUsers(db, limit),
+        fetchPublicRidesForOps(db, limit)
+      ]);
+
+    const healthy = dbOk && pool?.withinLimit !== false;
+    const metricsSnapshot = metrics.snapshot();
+    const generatedAt = new Date().toISOString();
+
+    const health = {
+      status: healthy ? 'ok' : 'degraded',
+      version: resolveVersion(env),
+      uptimeSeconds: Math.round(process.uptime()),
+      generatedAt,
+      checks: {
+        db: dbOk ? 'ok' : 'error',
+        pool: pool ?? { status: 'unknown', note: 'pg_stat_activity no disponible' },
+        redis: redisState(env)
+      }
+    };
+    const metricsPayload = {
+      ...metricsSnapshot,
+      connections: pool ?? { status: 'unknown' }
+    };
+    const alerts: OpsAlertsSnapshot = {
+      generatedAt,
+      sos,
+      rateLimit,
+      ugcSla,
+      support,
+      routes: metricsSnapshot.byRoute
+    };
+
+    // ETag estable sobre el estado operacional (excluye timestamps volátiles y el autoconteo de /snapshot)
+    const etagBasis = JSON.stringify({
+      healthStatus: health.status,
+      db: health.checks.db,
+      unexpectedErrors: metricsSnapshot.requests.unexpectedErrorsLastMinute,
+      expectedErrors: metricsSnapshot.requests.expectedErrorsLastMinute,
+      sos,
+      rateLimit,
+      ugcSla,
+      support,
+      ugcReportsIds: ugcReports.reports.map((r) => `${r.id}:${r.state}`),
+      ugcBlockedIds: ugcBlocked.blocked.map((b) => String(b.id)),
+      publicRidesIds: publicRides.rides.map((r) => `${r.id}:${r.status}:${r.requiresReview}`)
+    });
+    const etag = `"ops-${createHash('sha256').update(etagBasis).digest('hex').slice(0, 20)}"`;
+
+    reply.header('Cache-Control', 'no-cache');
+    reply.header('ETag', etag);
+
+    const ifNoneMatch = req.headers['if-none-match'];
+    if (typeof ifNoneMatch === 'string' && ifNoneMatch.trim() === etag) {
+      return reply.code(304).send();
     }
-  };
+
+    return reply.code(200).send({
+      generatedAt,
+      health,
+      metrics: metricsPayload,
+      alerts,
+      ugcReports,
+      ugcBlocked,
+      publicRides
+    });
+  });
 
   // ---------------------------------------------------------------------------
   // Salud extendida: 200 cuando todo está bien, 503 cuando falla la BD o el pool.

@@ -19,9 +19,8 @@ import {
  *   2. Expiración obligatoria (`exp` numérico finito y `exp > nowSec`).
  *   3. Comparación de firma en tiempo constante (`timingSafeEqual` sobre digest binario de 32 bytes).
  *   4. Separación estricta de tipos (`kind: 'access' | 'refresh'`): un `refresh` no sirve como Bearer de API y un `access` no sirve en `/v1/auth/refresh`.
- *   5. Rotación de claves de firma mediante `kid` y llavero (`SessionKeyring`).
- * - Protección contra fuerza bruta compatible con CGNAT móvil: bloqueo por par `(email, ip)` tras 5 intentos fallidos
- *   y umbral por `ip` elevado a 100 intentos en 15 minutos con retardo progresivo (`getProgressiveDelayMs`).
+ *   5. Rotación de claves de firma mediante `kid` y llavero (`SessionKeyring`) protegido contra prototype lookup (`Object.hasOwn`).
+ * - Protección contra fuerza bruta compatible con CGNAT móvil con límite acotado de memoria y limpieza por TTL.
  */
 export const AUTH_POLICY = {
   HASH_ALGORITHM: 'scrypt-N131072-r8-p1-k64',
@@ -40,6 +39,20 @@ export const AUTH_POLICY = {
   MAX_FAILED_ATTEMPTS_PER_IP: 100, // Umbral por IP apto para redes móviles con CGNAT
   LOCKOUT_WINDOW_MS: 15 * 60 * 1000 // 15 minutos
 } as const;
+
+export interface ScryptCostOptions {
+  N: number;
+  r: number;
+  p: number;
+  maxmem?: number;
+}
+
+export const DEFAULT_SCRYPT_OPTIONS: Readonly<ScryptCostOptions> = {
+  N: AUTH_POLICY.SCRYPT_N,
+  r: AUTH_POLICY.SCRYPT_R,
+  p: AUTH_POLICY.SCRYPT_P,
+  maxmem: AUTH_POLICY.SCRYPT_MAXMEM
+};
 
 export const DEV_DEFAULT_HMAC_SECRET = 'rbs-dev-hmac-secret-change-in-prod-32b';
 
@@ -84,7 +97,7 @@ export function validateProductionAuthConfig(env: NodeJS.ProcessEnv = process.en
         );
       }
     }
-    if (!parsed[activeKid]) {
+    if (!Object.hasOwn(parsed, activeKid) || !parsed[activeKid]) {
       throw new Error(
         `FATAL_AUTH_CONFIG: AUTH_TOKEN_ACTIVE_KID ('${activeKid}') no existe en AUTH_TOKEN_KEYS_JSON.`
       );
@@ -98,7 +111,7 @@ export function validateProductionAuthConfig(env: NodeJS.ProcessEnv = process.en
       const parsed = JSON.parse(rawJson) as Record<string, string>;
       if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
         return {
-          activeKid: parsed[activeKid] ? activeKid : Object.keys(parsed)[0],
+          activeKid: Object.hasOwn(parsed, activeKid) ? activeKid : Object.keys(parsed)[0],
           keys: parsed
         };
       }
@@ -119,7 +132,7 @@ export function getSessionKeyring(): SessionKeyring {
 }
 
 export function setSessionKeyring(keyring: SessionKeyring): void {
-  if (!keyring.keys[keyring.activeKid]) {
+  if (!Object.hasOwn(keyring.keys, keyring.activeKid) || !keyring.keys[keyring.activeKid]) {
     throw new Error(`ACTIVE_KID_NOT_IN_KEYRING:${keyring.activeKid}`);
   }
   currentKeyring = {
@@ -142,9 +155,8 @@ export class ScryptQueueOverflowError extends Error {
 }
 
 /**
- * Semáforo FIFO con cola acotada para limitar la cantidad de derivaciones `scrypt` (128 MiB c/u)
- * ejecutándose en paralelo. Si la cola alcanza `maxQueueSize`, lanza `ScryptQueueOverflowError` (503)
- * para no acumular solicitudes ni agotar descriptores de conexión.
+ * Semáforo FIFO con cola acotada y transferencia directa de ranura (sin ventana
+ * de carrera entre liberar una ranura y despertar al siguiente en la cola).
  */
 export class ScryptConcurrencyLimiter {
   private active = 0;
@@ -169,14 +181,21 @@ export class ScryptConcurrencyLimiter {
         throw new ScryptQueueOverflowError(this.maxQueueSize);
       }
       await new Promise<void>((resolve) => this.queue.push(resolve));
+      // La ranura activa ya fue transferida directamente por el emisor anterior.
+    } else {
+      this.active += 1;
     }
-    this.active += 1;
+
     try {
       return await task();
     } finally {
-      this.active -= 1;
       const next = this.queue.shift();
-      if (next) next();
+      if (next) {
+        // Transferencia atómica de ranura: `this.active` permanece ocupado para `next`.
+        next();
+      } else {
+        this.active -= 1;
+      }
     }
   }
 }
@@ -186,17 +205,21 @@ export const defaultScryptLimiter = new ScryptConcurrencyLimiter(
   AUTH_POLICY.MAX_SCRYPT_QUEUE_SIZE
 );
 
-function scryptAsync(password: string, salt: Buffer): Promise<Buffer> {
+function scryptAsync(
+  password: string,
+  salt: Buffer,
+  options: ScryptCostOptions = DEFAULT_SCRYPT_OPTIONS
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     scrypt(
       password,
       salt,
       AUTH_POLICY.KEY_LEN,
       {
-        N: AUTH_POLICY.SCRYPT_N,
-        r: AUTH_POLICY.SCRYPT_R,
-        p: AUTH_POLICY.SCRYPT_P,
-        maxmem: AUTH_POLICY.SCRYPT_MAXMEM
+        N: options.N,
+        r: options.r,
+        p: options.p,
+        maxmem: options.maxmem ?? AUTH_POLICY.SCRYPT_MAXMEM
       },
       (err, derivedKey) => {
         if (err) reject(err);
@@ -208,11 +231,12 @@ function scryptAsync(password: string, salt: Buffer): Promise<Buffer> {
 
 export async function hashPasswordAsync(
   plainPassword: string,
-  limiter: ScryptConcurrencyLimiter = defaultScryptLimiter
+  limiter: ScryptConcurrencyLimiter = defaultScryptLimiter,
+  options: ScryptCostOptions = DEFAULT_SCRYPT_OPTIONS
 ): Promise<string> {
   return limiter.run(async () => {
     const salt = randomBytes(AUTH_POLICY.SALT_BYTES);
-    const derived = await scryptAsync(plainPassword, salt);
+    const derived = await scryptAsync(plainPassword, salt, options);
     return `scrypt$${salt.toString('hex')}$${derived.toString('hex')}`;
   });
 }
@@ -220,7 +244,8 @@ export async function hashPasswordAsync(
 export async function verifyPasswordAsync(
   plainPassword: string,
   storedHash: string,
-  limiter: ScryptConcurrencyLimiter = defaultScryptLimiter
+  limiter: ScryptConcurrencyLimiter = defaultScryptLimiter,
+  options: ScryptCostOptions = DEFAULT_SCRYPT_OPTIONS
 ): Promise<boolean> {
   const parts = storedHash.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
@@ -230,7 +255,7 @@ export async function verifyPasswordAsync(
     return false;
   }
   return limiter.run(async () => {
-    const actual = await scryptAsync(plainPassword, salt);
+    const actual = await scryptAsync(plainPassword, salt, options);
     return timingSafeEqual(actual, expected);
   });
 }
@@ -293,6 +318,9 @@ export function issueSessionToken(
   jti: string;
   kid: string;
 } {
+  if (!Object.hasOwn(keyring.keys, keyring.activeKid)) {
+    throw new Error(`MISSING_SIGNING_KEY:${keyring.activeKid}`);
+  }
   const secret = keyring.keys[keyring.activeKid];
   if (!secret) {
     throw new Error(`MISSING_SIGNING_KEY:${keyring.activeKid}`);
@@ -356,10 +384,11 @@ export function verifySessionToken(
     return null;
   }
 
-  // 4. Selección de clave por `kid` (soporta rotación de claves sin invalidar sesiones en vuelo)
+  // 4. Selección de clave por `kid` protegida contra prototype lookup (`toString`, `constructor`, `__proto__`)
   if (typeof parsed.kid !== 'string' || !parsed.kid) return null;
+  if (!Object.hasOwn(keyring.keys, parsed.kid)) return null;
   const secret = keyring.keys[parsed.kid];
-  if (!secret) return null;
+  if (typeof secret !== 'string' || !secret) return null;
 
   // 5. Comparación de firma HMAC-SHA256 en tiempo constante sobre digest binario de 32 bytes
   let actualSigBuf: Buffer;
@@ -375,12 +404,46 @@ export function verifySessionToken(
   return parsed;
 }
 
+const DEFAULT_MAX_TRACKER_ENTRIES = 10_000;
+
 export class LoginAttemptTracker {
   private readonly accountIpAttempts = new Map<string, { count: number; firstAttemptMs: number }>();
   private readonly ipAttempts = new Map<string, { count: number; firstAttemptMs: number }>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries: number = DEFAULT_MAX_TRACKER_ENTRIES) {
+    this.maxEntries = Math.max(100, maxEntries);
+  }
 
   private makeAccountIpKey(email: string, ip: string): string {
     return `${email.trim().toLowerCase()}|${ip.trim()}`;
+  }
+
+  private evictIfNeeded(
+    map: Map<string, { count: number; firstAttemptMs: number }>,
+    nowMs: number
+  ): void {
+    if (map.size < this.maxEntries) return;
+    // 1. Limpieza por TTL expirado
+    for (const [key, entry] of map.entries()) {
+      if (nowMs - entry.firstAttemptMs > AUTH_POLICY.LOCKOUT_WINDOW_MS) {
+        map.delete(key);
+      }
+    }
+    // 2. Evicción FIFO acotada si sigue lleno bajo ataque de inundación
+    while (map.size >= this.maxEntries) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+  }
+
+  get trackedAccountEntries(): number {
+    return this.accountIpAttempts.size;
+  }
+
+  get trackedIpEntries(): number {
+    return this.ipAttempts.size;
   }
 
   isLockedOut(email: string, ip: string = '127.0.0.1', nowMs: number = Date.now()): boolean {
@@ -407,10 +470,6 @@ export class LoginAttemptTracker {
     return false;
   }
 
-  /**
-   * Calcula un retardo progresivo en milisegundos según los fallos acumulados para frenar ataques
-   * distribuidos o tras CGNAT sin bloquear prematuramente a toda una IP móvil compartida.
-   */
   getProgressiveDelayMs(email: string, ip: string = '127.0.0.1', nowMs: number = Date.now()): number {
     const acctEntry = this.accountIpAttempts.get(this.makeAccountIpKey(email, ip));
     const acctCount =
@@ -433,6 +492,7 @@ export class LoginAttemptTracker {
     const acctEntry = this.accountIpAttempts.get(acctKey);
     let acctCount = 1;
     if (!acctEntry || nowMs - acctEntry.firstAttemptMs > AUTH_POLICY.LOCKOUT_WINDOW_MS) {
+      this.evictIfNeeded(this.accountIpAttempts, nowMs);
       this.accountIpAttempts.set(acctKey, { count: 1, firstAttemptMs: nowMs });
     } else {
       acctEntry.count += 1;
@@ -442,6 +502,7 @@ export class LoginAttemptTracker {
     const ipKey = ip.trim();
     const ipEntry = this.ipAttempts.get(ipKey);
     if (!ipEntry || nowMs - ipEntry.firstAttemptMs > AUTH_POLICY.LOCKOUT_WINDOW_MS) {
+      this.evictIfNeeded(this.ipAttempts, nowMs);
       this.ipAttempts.set(ipKey, { count: 1, firstAttemptMs: nowMs });
     } else {
       ipEntry.count += 1;
@@ -455,62 +516,36 @@ export class LoginAttemptTracker {
   }
 }
 
-export type TrustProxyConfig =
-  | boolean
-  | string
-  | string[]
-  | ((address: string, hop: number) => boolean);
+export type TrustProxyConfig = boolean | string | string[] | ((address: string, hop: number) => boolean);
 
 /**
- * Convierte un número máximo de saltos en la función `TrustProxyFunction` nativa de Fastify v5.
+ * Crea una función de `trustProxy` para Fastify que confía exactamente en `maxHops` saltos de proxy.
  */
-export function createHopLimitTrustProxy(
-  maxHops: number
-): (address: string, hop: number) => boolean {
-  return (_address: string, hop: number) => hop <= maxHops;
+export function createHopLimitTrustProxy(maxHops: number): (address: string, hop: number) => boolean {
+  const safeHops = Math.max(0, Math.floor(maxHops));
+  return (_address: string, hop: number) => hop <= safeHops;
 }
 
 /**
- * Configura `trustProxy` en Fastify usando número explícito de saltos (`TRUST_PROXY_HOPS`) o
- * lista de IPs/CIDR de confianza (`TRUST_PROXY_IPS`), evitando `true` global que permitiría
- * falsificar `X-Forwarded-For` si el proceso queda expuesto directamente.
+ * Parsea la variable de entorno `TRUST_PROXY` de forma segura (por defecto `false` para ignorar
+ * cabeceras `X-Forwarded-For` falsificadas por clientes sin proxy confiable delante).
  */
-export function parseTrustProxyConfig(
-  env: NodeJS.ProcessEnv = process.env
-): TrustProxyConfig {
-  const ipsRaw = env.TRUST_PROXY_IPS?.trim();
-  if (ipsRaw) {
-    const ips = ipsRaw
+export function parseTrustProxyConfig(env: NodeJS.ProcessEnv = process.env): TrustProxyConfig {
+  const raw = env.TRUST_PROXY?.trim();
+  if (!raw || raw.toLowerCase() === 'false' || raw === '0') {
+    return false;
+  }
+  if (raw.toLowerCase() === 'true') {
+    return true;
+  }
+  if (/^\d+$/.test(raw)) {
+    return createHopLimitTrustProxy(Number(raw));
+  }
+  if (raw.includes(',')) {
+    return raw
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    if (ips.length > 0) return ips;
   }
-
-  const hopsRaw = env.TRUST_PROXY_HOPS?.trim();
-  if (hopsRaw) {
-    const hops = Number(hopsRaw);
-    if (Number.isInteger(hops) && hops >= 1) {
-      return createHopLimitTrustProxy(hops);
-    }
-  }
-
-  const legacyRaw = env.TRUST_PROXY?.trim();
-  if (legacyRaw) {
-    const asNum = Number(legacyRaw);
-    if (Number.isInteger(asNum) && asNum >= 1) return createHopLimitTrustProxy(asNum);
-    if (legacyRaw === 'true') {
-      // Nunca confiar en una cadena ilimitada de proxies: 1 salto como máximo si se activa sin lista de IPs
-      return createHopLimitTrustProxy(1);
-    }
-    if (legacyRaw !== 'false' && legacyRaw !== '0') {
-      return legacyRaw
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-    }
-  }
-
-  return false;
+  return raw;
 }
-

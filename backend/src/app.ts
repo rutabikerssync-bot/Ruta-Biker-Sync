@@ -5,15 +5,17 @@ import Fastify, {
   type FastifyServerOptions
 } from 'fastify';
 import cors from '@fastify/cors';
+import compress from '@fastify/compress';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { DbExecutor, RlsDbExecutor } from './db/pool.js';
+import { parseBytea } from './db/bytea.js';
 import { withUserDb } from './db/withUserDb.js';
 import {
   escapeHtml,
@@ -51,6 +53,7 @@ import {
 } from './lib/roles.js';
 import {
   AUTH_POLICY,
+  DEFAULT_SCRYPT_OPTIONS,
   LoginAttemptTracker,
   ScryptConcurrencyLimiter,
   ScryptQueueOverflowError,
@@ -64,6 +67,7 @@ import {
   validateProductionAuthConfig,
   verifyPasswordAsync,
   verifySessionToken,
+  type ScryptCostOptions,
   type TrustProxyConfig
 } from './lib/auth.js';
 import {
@@ -156,7 +160,6 @@ import {
   type RankUpsertEntry
 } from './lib/rideCloseBatches.js';
 import { NOTIFICATION_TYPES, type NotificationType } from './lib/notificationTypes.js';
-import { calculateBearingDegrees, degreesToCardinal, formatSosAlertText } from './lib/geo.js';
 import {
   encodeKeysetCursor,
   listLimitOf,
@@ -165,19 +168,33 @@ import {
   parseListOffset
 } from './lib/pagination.js';
 import {
-  getCanonicalRegions,
-  getAllRegions,
-  findRegionById,
-  registerCustomRouteRegion,
-  ensureCanonicalPmtilesFiles,
-  getMapFilePath
-} from './lib/offlineMaps.js';
-import {
   DEFAULT_DEBUG_LOG_LINES,
   MAX_DEBUG_LOG_LINES,
-  readRedactedLogTail,
+  readRedactedLogTailAsync,
   resolveDebugLogPath
 } from './lib/debugLogs.js';
+import {
+  isPilotGateExempt,
+  isPilotKeyAllowed,
+  isPilotKeyRevoked,
+  isPilotOriginAllowed,
+  parsePilotConfig,
+  pilotRateLimitKey
+} from './lib/pilotAccess.js';
+import {
+  AdminAuthLockoutTracker,
+  createAdminAuthGuard
+} from './lib/adminAuth.js';
+import { registerAdminSessionRoutes } from './lib/adminSessionRoutes.js';
+import { registerPilotTelemetryRoutes } from './lib/pilotTelemetryRoutes.js';
+import { registerSosRoutes } from './lib/sosRoutes.js';
+import { registerOfflineMapRoutes } from './lib/offlineMapRoutes.js';
+import {
+  findActiveClubMembers,
+  isActiveClubLeader,
+  isRideHostOrCohostLeader,
+  isValidUuid
+} from './lib/clubAccessGuards.js';
 import { registerOpsRoutes } from './lib/ops.js';
 import { registerOpsMetrics } from './lib/opsMetrics.js';
 import { readAppConfig, readAppUpdate } from './lib/appUpdates.js';
@@ -188,6 +205,8 @@ export interface BuildAppOptions {
   logger?: boolean;
   trustProxy?: boolean | number | string | string[];
   scryptLimiter?: ScryptConcurrencyLimiter;
+  scryptOptions?: ScryptCostOptions;
+  allowHeaderUserIdFallback?: boolean;
   forbidGuestClubRoles?: boolean;
   useFakeBilling?: boolean;
   playVerifier?: FakePlayBillingVerifier;
@@ -464,41 +483,6 @@ function getClientIp(req: FastifyRequest): string {
   return req.ip || '127.0.0.1';
 }
 
-function requireUserId(req: FastifyRequest, reply: FastifyReply): string | null {
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    const rawToken = authHeader.slice(7).trim();
-    const verified = verifySessionToken(rawToken, undefined, 'access');
-    if (verified) {
-      return verified.sub;
-    }
-    reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Token Bearer inválido o caducado' });
-    return null;
-  }
-  const header = req.headers['x-user-id'];
-  const uid = Array.isArray(header) ? header[0] : header;
-  if (!uid || !z.string().uuid().safeParse(uid).success) {
-    reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Falta cabecera Authorization Bearer o x-user-id válida' });
-    return null;
-  }
-  return uid;
-}
-
-function getUserIdOrNull(req: FastifyRequest): string | null {
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    const rawToken = authHeader.slice(7).trim();
-    const verified = verifySessionToken(rawToken, undefined, 'access');
-    if (verified) return verified.sub;
-  }
-  const header = req.headers['x-user-id'];
-  const uid = Array.isArray(header) ? header[0] : header;
-  if (uid && z.string().uuid().safeParse(uid).success) {
-    return uid;
-  }
-  return null;
-}
-
 async function appendAudit(
   db: DbExecutor,
   actor: string | null,
@@ -514,37 +498,17 @@ async function appendAudit(
   );
 }
 
-function parseBytea(raw: unknown): Buffer | null {
-  if (!raw) return null;
-  if (Buffer.isBuffer(raw)) {
-    const asUtf8 = raw.toString('utf8');
-    if (asUtf8.startsWith('\\x') && /^[0-9a-fA-F]+$/.test(asUtf8.slice(2))) {
-      return Buffer.from(asUtf8.slice(2), 'hex');
-    }
-    return raw;
-  }
-  if (raw instanceof Uint8Array) {
-    return Buffer.from(raw);
-  }
-  if (typeof raw === 'string') {
-    if (raw.startsWith('\\x') && /^[0-9a-fA-F]+$/.test(raw.slice(2))) {
-      return Buffer.from(raw.slice(2), 'hex');
-    }
-    if (/^[0-9a-fA-F]{16}$/.test(raw)) {
-      return Buffer.from(raw, 'hex');
-    }
-    return Buffer.from(raw, 'binary');
-  }
-  return null;
-}
+const SAFE_ASSET_FILENAME_REGEX = /^[A-Za-z0-9._-]+$/;
 
 export async function buildApp({
   db,
   logger = false,
   trustProxy,
   scryptLimiter = defaultScryptLimiter,
+  scryptOptions,
+  allowHeaderUserIdFallback,
   forbidGuestClubRoles = P7_FORBID_GUEST_CLUB_ROLES,
-  useFakeBilling = process.env.USE_FAKE_BILLING !== 'false',
+  useFakeBilling: useFakeBillingOption,
   playVerifier = defaultFakePlayVerifier,
   credentialKeyring = defaultCredentialKeyring,
   env = process.env,
@@ -553,10 +517,63 @@ export async function buildApp({
   rateLimitSupportReportMaxPerHour = 5,
   fcmService = defaultFcmService
 }: BuildAppOptions): Promise<FastifyInstance> {
+  const isProduction = env.NODE_ENV === 'production';
+  const useFakeBilling =
+    useFakeBillingOption ?? (isProduction ? false : env.USE_FAKE_BILLING !== 'false');
+  const allowHeaderFallback = allowHeaderUserIdFallback ?? !isProduction;
+  const effectiveScryptOptions: ScryptCostOptions = isProduction
+    ? DEFAULT_SCRYPT_OPTIONS
+    : (scryptOptions ?? DEFAULT_SCRYPT_OPTIONS);
+
   // En producción, exigir AUTH_TOKEN_KEYS_JSON explícito y rechazar arranque con claves por defecto
   const verifiedKeyring = validateProductionAuthConfig(env);
-  if (env.NODE_ENV === 'production') {
+  if (isProduction) {
     setSessionKeyring(verifiedKeyring);
+  }
+
+  function requireUserId(req: FastifyRequest, reply: FastifyReply): string | null {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const rawToken = authHeader.slice(7).trim();
+      const verified = verifySessionToken(rawToken, undefined, 'access');
+      if (verified) {
+        return verified.sub;
+      }
+      reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Token Bearer inválido o caducado' });
+      return null;
+    }
+    if (!allowHeaderFallback) {
+      reply.code(401).send({
+        error: 'UNAUTHORIZED',
+        message: 'En producción se requiere cabecera Authorization Bearer válida'
+      });
+      return null;
+    }
+    const header = req.headers['x-user-id'];
+    const uid = Array.isArray(header) ? header[0] : header;
+    if (!uid || !z.string().uuid().safeParse(uid).success) {
+      reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Falta cabecera Authorization Bearer o x-user-id válida' });
+      return null;
+    }
+    return uid;
+  }
+
+  function getUserIdOrNull(req: FastifyRequest): string | null {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const rawToken = authHeader.slice(7).trim();
+      const verified = verifySessionToken(rawToken, undefined, 'access');
+      if (verified) return verified.sub;
+    }
+    if (!allowHeaderFallback) {
+      return null;
+    }
+    const header = req.headers['x-user-id'];
+    const uid = Array.isArray(header) ? header[0] : header;
+    if (uid && z.string().uuid().safeParse(uid).success) {
+      return uid;
+    }
+    return null;
   }
 
   const resolvedTrustProxy: TrustProxyConfig =
@@ -569,9 +586,47 @@ export async function buildApp({
     bodyLimit: 10 * 1024 * 1024 // 10 MB para soportar imágenes de perfil y reportes
   };
   const app = Fastify(fastifyOpts);
+  const pilot = parsePilotConfig(env);
   // Se registra antes de cualquier ruta para que los hooks midan todas ellas.
   const opsMetrics = registerOpsMetrics(app);
   const loginTracker = new LoginAttemptTracker();
+
+  // Guardia administrativa unificada (compartida entre /v1/admin/*, /v1/ops/* y certificaciones)
+  const adminLockoutTracker = new AdminAuthLockoutTracker();
+  const revokedAdminSessionJtis = new Set<string>();
+  const MAX_REVOKED_ADMIN_SESSIONS = 1000;
+  const requireAdminAuth = createAdminAuthGuard({
+    env,
+    tracker: adminLockoutTracker,
+    unauthorizedErrorCode: 'UNAUTHORIZED_ADMIN',
+    revokedSessionJtis: revokedAdminSessionJtis
+  });
+  const requireOpsAuth = createAdminAuthGuard({
+    env,
+    tracker: adminLockoutTracker,
+    unauthorizedErrorCode: 'UNAUTHORIZED_OPS',
+    revokedSessionJtis: revokedAdminSessionJtis
+  });
+
+  // Gate del piloto: si hay claves configuradas, todo /v1/* no exento exige x-rbs-pilot-key vigente
+  app.addHook('onRequest', async (req, reply) => {
+    if (!pilot.enabled || isPilotGateExempt(req)) return;
+    const header = req.headers['x-rbs-pilot-key'];
+    const key = typeof header === 'string' ? header : '';
+    if (isPilotKeyAllowed(pilot, key)) return;
+    const revoked = isPilotKeyRevoked(pilot, key);
+    return reply.code(revoked ? 403 : 401).send({
+      error: revoked ? 'PILOT_KEY_REVOKED' : 'PILOT_KEY_REQUIRED',
+      message: revoked
+        ? 'Esta clave de piloto fue revocada'
+        : 'Se requiere una clave de piloto vigente'
+    });
+  });
+
+  await app.register(compress, {
+    global: true,
+    threshold: 1024
+  });
 
   async function checkAndEnforceAuthRateLimit(
     ip: string,
@@ -673,12 +728,11 @@ export async function buildApp({
     crossOriginOpenerPolicy: false,
     crossOriginResourcePolicy: false
   });
-  // P2: en producción solo se responden peticiones CORS de orígenes permitidos.
+  // P2: en producción o modo piloto solo se responden peticiones CORS de orígenes explícitamente permitidos.
   // Las apps nativas y curl no envían Origin, por lo que no se ven afectadas.
-  const isProduction = env.NODE_ENV === 'production';
   const configuredCorsOrigins = (env.CORS_ALLOWED_ORIGINS ?? '')
     .split(',')
-    .map((value) => value.trim())
+    .map((value) => value.trim().replace(/\/$/, ''))
     .filter(Boolean);
   const allowedCorsOrigins = new Set(
     isProduction && configuredCorsOrigins.length === 0
@@ -687,8 +741,13 @@ export async function buildApp({
   );
   await app.register(cors, {
     origin: (origin, cb) => {
-      if (!origin || !isProduction) return cb(null, true);
-      return cb(null, allowedCorsOrigins.has(origin));
+      if (!origin) return cb(null, true);
+      const normalized = origin.trim().replace(/\/$/, '');
+      if (pilot.enabled) {
+        return cb(null, isPilotOriginAllowed(pilot, normalized) || allowedCorsOrigins.has(normalized));
+      }
+      if (!isProduction) return cb(null, true);
+      return cb(null, allowedCorsOrigins.has(normalized));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
@@ -699,7 +758,8 @@ export async function buildApp({
   await app.register(rateLimit, {
     max: 10000,
     timeWindow: '1 minute',
-    keyGenerator: (req) => (req.headers['x-user-id'] as string) || req.ip
+    // Clave por IP verificada (nunca cabecera falsificable x-user-id); en piloto, por huella de clave válida.
+    keyGenerator: (req) => pilotRateLimitKey(pilot, req, (r) => getClientIp(r))
   });
 
   const __appFilename = fileURLToPath(import.meta.url);
@@ -720,11 +780,23 @@ export async function buildApp({
       return reply.sendFile('admin.html');
     });
     app.get('/soportAdminrbs/css/:filename', async (req, reply) => {
-      return reply.sendFile(`css/${(req.params as any).filename}`);
+      const { filename } = req.params as { filename: string };
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..')) {
+        return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
+      }
+      return reply.sendFile(`css/${filename}`);
     });
     app.get('/soportAdminrbs/js/:filename', async (req, reply) => {
-      return reply.sendFile(`js/${(req.params as any).filename}`);
+      const { filename } = req.params as { filename: string };
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..')) {
+        return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
+      }
+      return reply.sendFile(`js/${filename}`);
     });
+    if (fs.existsSync(path.join(publicDir, 'soporte.html'))) {
+      app.get('/soporte', async (_req, reply) => reply.sendFile('soporte.html'));
+      app.get('/soporte/', async (_req, reply) => reply.sendFile('soporte.html'));
+    }
   }
 
   async function isDatabaseReady(): Promise<boolean> {
@@ -819,12 +891,21 @@ export async function buildApp({
       [email]
     );
 
+    const effectiveLeaderDemo = !isProduction && Boolean(activateLeaderDemo);
     let user = existing.rows[0];
     try {
       if (!user) {
+        if (isProduction && !password) {
+          return reply.code(400).send({
+            error: 'PASSWORD_REQUIRED',
+            message: 'En producción se requiere una contraseña válida para registrar una cuenta'
+          });
+        }
         const id = randomUUID();
-        const accountType = activateLeaderDemo ? 'leader' : 'member';
-        const pwdHash = password ? await hashPasswordAsync(password, scryptLimiter) : null;
+        const accountType = effectiveLeaderDemo ? 'leader' : 'member';
+        const pwdHash = password
+          ? await hashPasswordAsync(password, scryptLimiter, effectiveScryptOptions)
+          : null;
         const ins = await db.query(
           `INSERT INTO users (id, email, password_hash, display_name, country_code, account_type, map_color, status)
            VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')
@@ -844,7 +925,7 @@ export async function buildApp({
           [randomUUID(), user.id, policyVersion]
         );
 
-        if (activateLeaderDemo) {
+        if (effectiveLeaderDemo) {
           const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
           await db.query(
             `INSERT INTO subscriptions (
@@ -861,9 +942,24 @@ export async function buildApp({
           hashAlgorithm: pwdHash ? AUTH_POLICY.HASH_ALGORITHM : 'none'
         });
       } else {
+        if (user.status !== 'active') {
+          return reply.code(403).send({
+            error: 'ACCOUNT_INACTIVE',
+            status: user.status,
+            message: 'Tu cuenta no se encuentra activa'
+          });
+        }
+        if (isProduction && !user.password_hash) {
+          return reply.code(401).send({
+            error: 'PASSWORD_REQUIRED',
+            message: 'Esta cuenta requiere restablecimiento de contraseña para iniciar sesión'
+          });
+        }
         const validPwd =
-          !user.password_hash ||
-          (Boolean(password) && (await verifyPasswordAsync(password!, user.password_hash, scryptLimiter)));
+          (!isProduction && !user.password_hash) ||
+          (Boolean(password) &&
+            Boolean(user.password_hash) &&
+            (await verifyPasswordAsync(password!, user.password_hash, scryptLimiter, effectiveScryptOptions)));
         if (!validPwd) {
           const attempts = loginTracker.recordFailure(email, clientIp);
           // El retardo progresivo se informa en el cuerpo JSON cerrando la respuesta de inmediato,
@@ -878,7 +974,7 @@ export async function buildApp({
         }
         loginTracker.reset(email, clientIp);
 
-        if (activateLeaderDemo && user.account_type !== 'leader') {
+        if (effectiveLeaderDemo && user.account_type !== 'leader') {
           await db.query(`UPDATE users SET account_type = 'leader' WHERE id = $1`, [user.id]);
           user.account_type = 'leader';
           const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -1063,30 +1159,42 @@ export async function buildApp({
   app.get('/v1/users/me', async (req, reply) => {
     const uid = requireUserId(req, reply);
     if (!uid) return;
-    const listLimit = parseListLimit((req.query as { limit?: string }).limit);
+    const query = req.query as { limit?: string; includePhotoBase64?: string };
+    const listLimit = parseListLimit(query.limit);
+    const includePhotoBase64 = query.includePhotoBase64 === 'true';
 
-    const res = await db.query(
-      `SELECT u.id, u.email, u.display_name, u.country_code, u.account_type,
-              u.bike_model, u.map_color, u.avatar_webp, u.status,
-              u.photo_url, u.photo_blob,
-              u.motorcycle_brand, u.motorcycle_model, u.motorcycle_displacement,
-              u.motorcycle_year, u.motorcycle_color, u.motorcycle_serial,
-              u.motorcycle_photo_url, u.motorcycle_photo_blob,
-              u.profile_visibility, u.motorcycle_visibility,
-              COALESCE(rp.valid_rides, 0) AS valid_rides
-       FROM users u
-       LEFT JOIN rank_progress rp ON rp.user_id = u.id
-       WHERE u.id = $1`,
-      [uid]
-    );
+    const photoSelect = includePhotoBase64
+      ? `u.photo_blob, u.motorcycle_photo_blob,
+         (u.photo_blob IS NOT NULL) AS has_photo_blob,
+         (u.motorcycle_photo_blob IS NOT NULL) AS has_motorcycle_photo_blob`
+      : `(u.photo_blob IS NOT NULL) AS has_photo_blob,
+         (u.motorcycle_photo_blob IS NOT NULL) AS has_motorcycle_photo_blob`;
+
+    const [res, badgesRes] = await Promise.all([
+      db.query(
+        `SELECT u.id, u.email, u.display_name, u.country_code, u.account_type,
+                u.bike_model, u.map_color, u.avatar_webp, u.status,
+                u.photo_url, u.motorcycle_photo_url, ${photoSelect},
+                u.motorcycle_brand, u.motorcycle_model, u.motorcycle_displacement,
+                u.motorcycle_year, u.motorcycle_color, u.motorcycle_serial,
+                u.profile_visibility, u.motorcycle_visibility,
+                COALESCE(rp.valid_rides, 0) AS valid_rides
+         FROM users u
+         LEFT JOIN rank_progress rp ON rp.user_id = u.id
+         WHERE u.id = $1`,
+        [uid]
+      ),
+      db.query(
+        `SELECT id, family, code, issuer_group, issuer_user, created_at
+         FROM badges WHERE receiver = $1 ORDER BY created_at DESC LIMIT $2`,
+        [uid, listLimit]
+      )
+    ]);
     const u = res.rows[0];
     if (!u) return reply.code(404).send({ error: 'USER_NOT_FOUND' });
 
-    const badgesRes = await db.query(
-      `SELECT id, family, code, issuer_group, issuer_user, created_at
-       FROM badges WHERE receiver = $1 ORDER BY created_at DESC LIMIT $2`,
-      [uid, listLimit]
-    );
+    const hasPhotoBlob = Boolean(u.has_photo_blob);
+    const hasMotoBlob = Boolean(u.has_motorcycle_photo_blob);
 
     return {
       id: u.id,
@@ -1097,16 +1205,18 @@ export async function buildApp({
       bikeModel: u.bike_model ?? u.motorcycle_model ?? null,
       mapColor: u.map_color ?? '#FFB300',
       avatarWebpBase64: parseBytea(u.avatar_webp)?.toString('base64') ?? null,
-      photoUrl: u.photo_url ?? (u.photo_blob ? `/v1/users/photo/${u.id}` : null),
-      photoBase64: parseBytea(u.photo_blob)?.toString('base64') ?? null,
+      photoUrl: u.photo_url ?? (hasPhotoBlob ? `/v1/users/photo/${u.id}` : null),
+      photoBase64: includePhotoBase64 ? (parseBytea(u.photo_blob)?.toString('base64') ?? null) : null,
       motorcycleBrand: u.motorcycle_brand ?? null,
       motorcycleModel: u.motorcycle_model ?? u.bike_model ?? null,
       motorcycleDisplacement: u.motorcycle_displacement ? Number(u.motorcycle_displacement) : null,
       motorcycleYear: u.motorcycle_year ? Number(u.motorcycle_year) : null,
       motorcycleColor: u.motorcycle_color ?? null,
       motorcycleSerial: u.motorcycle_serial ?? null,
-      motorcyclePhotoUrl: u.motorcycle_photo_url ?? (u.motorcycle_photo_blob ? `/v1/users/motorcycle-photo/${u.id}` : null),
-      motorcyclePhotoBase64: parseBytea(u.motorcycle_photo_blob)?.toString('base64') ?? null,
+      motorcyclePhotoUrl: u.motorcycle_photo_url ?? (hasMotoBlob ? `/v1/users/motorcycle-photo/${u.id}` : null),
+      motorcyclePhotoBase64: includePhotoBase64
+        ? (parseBytea(u.motorcycle_photo_blob)?.toString('base64') ?? null)
+        : null,
       profileVisibility: u.profile_visibility ?? 'PUBLIC',
       motorcycleVisibility: u.motorcycle_visibility ?? 'PUBLIC',
       validRides: Number(u.valid_rides ?? 0),
@@ -1391,11 +1501,11 @@ export async function buildApp({
     if (!uid) return;
 
     let buf: Buffer;
-    const body = req.body as any;
-    if (body?.photoBase64) {
+    const body = req.body as { photoBase64?: string } | Buffer | null | undefined;
+    if (Buffer.isBuffer(body)) {
+      buf = body;
+    } else if (body && typeof body.photoBase64 === 'string') {
       buf = Buffer.from(cleanBase64(body.photoBase64), 'base64');
-    } else if (Buffer.isBuffer(req.body)) {
-      buf = req.body;
     } else {
       return reply.code(400).send({ error: 'MISSING_PHOTO', message: 'Se requiere photoBase64' });
     }
@@ -1419,7 +1529,7 @@ export async function buildApp({
     return { success: true, photoUrl };
   });
 
-  // GET /v1/users/photo/:id — Obtener foto de perfil
+  // GET /v1/users/photo/:id — Obtener foto de perfil con ETag y Cache-Control
   app.get('/v1/users/photo/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     const res = await db.query(`SELECT photo_blob FROM users WHERE id = $1`, [id]);
@@ -1428,8 +1538,14 @@ export async function buildApp({
     }
     const buf = parseBytea(res.rows[0].photo_blob);
     if (!buf) return reply.code(404).send({ error: 'PHOTO_NOT_FOUND' });
+    const etag = `"photo-${createHash('sha256').update(buf).digest('hex').slice(0, 20)}"`;
+    reply.header('ETag', etag);
+    reply.header('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    if (req.headers['if-none-match'] === etag) {
+      return reply.code(304).send();
+    }
     const v = validateImageBuffer(buf);
-    reply.type(v.mime ?? 'image/webp').send(buf);
+    return reply.type(v.mime ?? 'image/webp').send(buf);
   });
 
   // POST /v1/users/motorcycle-photo — Subida de foto de la moto
@@ -1438,11 +1554,11 @@ export async function buildApp({
     if (!uid) return;
 
     let buf: Buffer;
-    const body = req.body as any;
-    if (body?.photoBase64) {
+    const body = req.body as { photoBase64?: string } | Buffer | null | undefined;
+    if (Buffer.isBuffer(body)) {
+      buf = body;
+    } else if (body && typeof body.photoBase64 === 'string') {
       buf = Buffer.from(cleanBase64(body.photoBase64), 'base64');
-    } else if (Buffer.isBuffer(req.body)) {
-      buf = req.body;
     } else {
       return reply.code(400).send({ error: 'MISSING_PHOTO', message: 'Se requiere photoBase64' });
     }
@@ -1466,7 +1582,7 @@ export async function buildApp({
     return { success: true, motorcyclePhotoUrl: motoPhotoUrl };
   });
 
-  // GET /v1/users/motorcycle-photo/:id — Obtener foto de la moto
+  // GET /v1/users/motorcycle-photo/:id — Obtener foto de la moto con ETag y Cache-Control
   app.get('/v1/users/motorcycle-photo/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     const res = await db.query(`SELECT motorcycle_photo_blob FROM users WHERE id = $1`, [id]);
@@ -1475,8 +1591,14 @@ export async function buildApp({
     }
     const buf = parseBytea(res.rows[0].motorcycle_photo_blob);
     if (!buf) return reply.code(404).send({ error: 'PHOTO_NOT_FOUND' });
+    const etag = `"moto-${createHash('sha256').update(buf).digest('hex').slice(0, 20)}"`;
+    reply.header('ETag', etag);
+    reply.header('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    if (req.headers['if-none-match'] === etag) {
+      return reply.code(304).send();
+    }
     const v = validateImageBuffer(buf);
-    reply.type(v.mime ?? 'image/webp').send(buf);
+    return reply.type(v.mime ?? 'image/webp').send(buf);
   });
 
   // POST /v1/support/report — Envío de reporte de bug o soporte técnico
@@ -2074,7 +2196,7 @@ export async function buildApp({
     return isRlsDbExecutor(db) ? db : null;
   }
 
-  registerRideLifecycleRoutes(app, db, getRlsPool);
+  registerRideLifecycleRoutes(app, db, getRlsPool, requireUserId);
 
   app.post('/v1/groups/:id/routes', async (req, reply) => {
     const uid = requireUserId(req, reply);
@@ -2559,6 +2681,9 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { id: groupId, leaderUid } = req.params as { id: string; leaderUid: string };
+    if (!isValidUuid(groupId) || !isValidUuid(leaderUid)) {
+      return reply.code(400).send({ error: 'INVALID_UUID' });
+    }
 
     const grpRes = await db.query(
       `SELECT id, principal_leader FROM groups WHERE id = $1`,
@@ -2575,8 +2700,19 @@ export async function buildApp({
       });
     }
 
-    // Si no es renuncia propia, requiere que exista una votación aprobada remove_leader (RULES R14.2)
+    const targetIsLeader = await isActiveClubLeader(db, groupId, leaderUid);
+    if (!targetIsLeader) {
+      return reply.code(404).send({ error: 'LEADER_NOT_FOUND' });
+    }
+
+    // Si no es renuncia propia, el actor debe ser líder activo del grupo Y existir votación aprobada (RULES R14.2)
     if (uid !== leaderUid) {
+      if (!(await isActiveClubLeader(db, groupId, uid))) {
+        return reply.code(403).send({
+          error: 'LEADER_REQUIRED',
+          message: 'Solo un líder del grupo puede ejecutar la remoción de otro líder'
+        });
+      }
       const approvedVote = await db.query(
         `SELECT id FROM leader_votes
          WHERE group_id = $1 AND proposal = 'remove_leader' AND target_id = $2 AND state = 'approved'`,
@@ -3442,14 +3578,14 @@ export async function buildApp({
       `UPDATE groups SET principal_leader = $1, status = 'active' WHERE id = $2`,
       [tr.to_user, tr.group_id]
     );
-    await db.query(`UPDATE group_transfers SET state = 'executed' WHERE id = $1`, [transferId]);
+    await db.query(`UPDATE group_transfers SET state = 'completed' WHERE id = $1`, [transferId]);
 
     await appendAudit(db, uid, 'GROUP_TRANSFER_EXECUTED', 'group_transfer', transferId ?? null, {
       groupId: tr.group_id,
       newPrincipalLeader: tr.to_user
     });
 
-    return { id: transferId, state: 'executed', newPrincipalLeader: tr.to_user };
+    return { id: transferId, state: 'completed', newPrincipalLeader: tr.to_user };
   };
 
   app.post('/v1/transfers/:id/cancel', handleCancelTransfer);
@@ -3588,6 +3724,7 @@ export async function buildApp({
       return reply.code(403).send({ error: 'LEADER_REQUIRED' });
     }
 
+    const limit = listLimitOf(req);
     const votesRes = await db.query(
       `SELECT v.id, v.group_id, v.proposal, v.target_id, v.proposed_by, v.state, v.expires_at,
               u.display_name AS proposed_by_name,
@@ -3597,24 +3734,43 @@ export async function buildApp({
        LEFT JOIN users tu ON tu.id = v.target_id
        WHERE v.group_id = $1
        ORDER BY v.expires_at DESC LIMIT $2`,
-      [groupId, listLimitOf(req)]
+      [groupId, limit]
     );
 
-    const votesWithBallots = await Promise.all(
-      votesRes.rows.map(async (row) => {
-        const ballotsRes = await db.query(
-          `SELECT b.leader, b.approve, u.display_name AS leader_name
-           FROM leader_vote_ballots b
-           JOIN users u ON u.id = b.leader
-           WHERE b.vote_id = $1 ORDER BY b.leader LIMIT $2`,
-          [row.id, listLimitOf(req)]
-        );
-        return {
-          ...row,
-          ballots: ballotsRes.rows
-        };
-      })
-    );
+    const voteIds = votesRes.rows.map((row) => String(row.id));
+    const ballotsByVote = new Map<
+      string,
+      Array<{ leader: string; approve: boolean; leader_name: string | null }>
+    >();
+
+    if (voteIds.length > 0) {
+      const allBallotsRes = await db.query<{
+        vote_id: string;
+        leader: string;
+        approve: boolean;
+        leader_name: string | null;
+      }>(
+        `SELECT b.vote_id, b.leader, b.approve, u.display_name AS leader_name
+         FROM leader_vote_ballots b
+         JOIN users u ON u.id = b.leader
+         WHERE b.vote_id = ANY($1::uuid[])
+         ORDER BY b.vote_id, b.leader`,
+        [voteIds]
+      );
+      for (const b of allBallotsRes.rows) {
+        const key = String(b.vote_id);
+        const list = ballotsByVote.get(key) ?? [];
+        if (list.length < limit) {
+          list.push({ leader: b.leader, approve: b.approve, leader_name: b.leader_name });
+        }
+        ballotsByVote.set(key, list);
+      }
+    }
+
+    const votesWithBallots = votesRes.rows.map((row) => ({
+      ...row,
+      ballots: ballotsByVote.get(String(row.id)) ?? []
+    }));
 
     return { votes: votesWithBallots };
   });
@@ -4023,8 +4179,8 @@ export async function buildApp({
     type: z.enum(NOTIFICATION_TYPES),
     groupId: z.string().uuid(),
     messageId: z.string().uuid(),
-    recipientUserIds: z.array(z.string().uuid()).min(1),
-    params: z.record(z.string(), z.any()).default({})
+    recipientUserIds: z.array(z.string().uuid()).min(1).max(200),
+    params: z.record(z.string(), z.unknown()).default({})
   });
 
   app.post('/v1/notifications/send', async (req, reply) => {
@@ -4085,33 +4241,20 @@ export async function buildApp({
       });
     }
 
-    // 2. ACL: emisor y destinatarios deben ser miembros activos del club.
-    const isClubMember = async (userId: string): Promise<boolean> => {
-      const memberRes = await db.query(
-        `SELECT 1 FROM memberships
-          WHERE group_id = $1 AND user_id = $2
-            AND status_kind IN ('full', 'prospect') AND invite_state = 'accepted'
-         UNION
-         SELECT 1 FROM group_leaders WHERE group_id = $1 AND user_id = $2
-         LIMIT 1`,
-        [groupId, userId]
-      );
-      return memberRes.rows.length > 0;
-    };
-
-    if (!(await isClubMember(uid))) {
+    // 2. ACL en lote (1 sola consulta SQL para emisor + todos los destinatarios).
+    const activeMembers = await findActiveClubMembers(db, groupId, [uid, ...recipientUserIds]);
+    if (!activeMembers.has(uid)) {
       return reply.code(403).send({
         error: 'NOT_CLUB_MEMBER',
         message: 'El emisor no es miembro del club indicado'
       });
     }
-    for (const rId of recipientUserIds) {
-      if (!(await isClubMember(rId))) {
-        return reply.code(403).send({
-          error: 'NOT_CLUB_MEMBER',
-          message: 'Todos los destinatarios deben ser miembros del club indicado'
-        });
-      }
+    const allRecipientsValid = recipientUserIds.every((rId) => activeMembers.has(rId));
+    if (!allRecipientsValid) {
+      return reply.code(403).send({
+        error: 'NOT_CLUB_MEMBER',
+        message: 'Todos los destinatarios deben ser miembros del club indicado'
+      });
     }
 
     // 3. Rate limit específico: 10 envíos por hora y emisor.
@@ -4149,7 +4292,7 @@ export async function buildApp({
     switch (type) {
       case 'SOS_PROXIMITY':
         result = await fcmService.sendSosProximity(allTokens, {
-          rideId: params.rideId,
+          rideId: typeof params.rideId === 'string' ? params.rideId : undefined,
           senderUserId: uid,
           lat: Number(params.lat ?? 0),
           lng: Number(params.lng ?? 0)
@@ -4157,7 +4300,7 @@ export async function buildApp({
         break;
       case 'RIDE_INVITATION':
         result = await fcmService.sendRideInvitation(allTokens, {
-          rideId: params.rideId,
+          rideId: String(params.rideId ?? ''),
           clubName: String(params.clubName ?? 'Club Biker'),
           rideTitle: String(params.rideTitle ?? 'Nueva Rodada')
         });
@@ -4252,440 +4395,10 @@ export async function buildApp({
     });
   });
 
-  const TriggerSosSchema = z.object({
-    latitude: z.number().min(-90).max(90),
-    longitude: z.number().min(-180).max(180),
-    hasMedicalSheet: z.boolean().optional().default(false),
-    radiusKm: z.number().min(0.5).max(50.0).optional().default(5.0),
-    notes: z.string().max(250).optional(),
-    source: z.enum(['app', 'ble_mesh']).optional().default('app'),
-    meshPacketId: z.string().optional()
-  });
-
-  app.post('/v1/sos', async (req, reply) => {
-    const uid = requireUserId(req, reply);
-    if (!uid) return;
-
-    const parsed = TriggerSosSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
-    }
-
-    // Verificar consentimiento emergency_package del emisor (R15)
-    const consentRes = await db.query(
-      `SELECT granted FROM consents
-       WHERE user_id = $1 AND kind = 'emergency_package' AND revoked_at IS NULL
-       ORDER BY created_at DESC LIMIT 1`,
-      [uid]
-    );
-
-    if (consentRes.rows.length > 0 && consentRes.rows[0].granted === false) {
-      return reply.code(403).send({
-        error: 'EMERGENCY_PACKAGE_CONSENT_REQUIRED',
-        message: 'Se requiere consentimiento de paquete de emergencia para detonar el radar SOS'
-      });
-    }
-
-    const { latitude, longitude, hasMedicalSheet = false, radiusKm = 5.0, notes = null, source = 'app', meshPacketId = null } = parsed.data;
-
-    // Deduplicación por meshPacketId si viene de retransmisión BLE Mesh
-    if (meshPacketId) {
-      const existing = await db.query(
-        `SELECT id, created_at, status FROM sos_events WHERE mesh_packet_id = $1 LIMIT 1`,
-        [meshPacketId]
-      );
-      if (existing.rows.length > 0) {
-        return reply.code(200).send({
-          success: true,
-          sosId: existing.rows[0].id,
-          latitude,
-          longitude,
-          radiusKm,
-          hasMedicalSheet,
-          source,
-          meshPacketId,
-          duplicate: true,
-          nearbyDetectedCount: 0,
-          notifiedUsersCount: 0,
-          notifiedUserIds: [],
-          createdAt: existing.rows[0].created_at
-        });
-      }
-    }
-
-    // 1. Insertar evento SOS activo
-    const sosRes = await db.query(
-      `INSERT INTO sos_events (user_id, latitude, longitude, has_medical_sheet, radius_km, status, notes, source, mesh_packet_id)
-       VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8)
-       RETURNING id, created_at`,
-      [uid, latitude, longitude, hasMedicalSheet, radiusKm, notes, source, meshPacketId]
-    );
-    const sosEvent = sosRes.rows[0];
-
-    // 2. Actualizar telemetría efímera del accidentado
-    await db.query(
-      `INSERT INTO ephemeral_telemetry (user_id, lat, lng, heading, speed, recorded_at, created_at)
-       VALUES ($1, $2, $3, 0.0, 0.0, NOW(), NOW())`,
-      [uid, latitude, longitude]
-    );
-
-    // 3. Consulta Haversine en SQL puro con Bounding Box indexado (±0.05° lat, ±0.06° lon)
-    // Filtro de consentimiento estricto: emergency_package = true Y notifications = true
-    const nearbyRes = await db.query(
-      `WITH latest_telemetry AS (
-         SELECT DISTINCT ON (user_id) user_id, lat, lng, recorded_at
-         FROM ephemeral_telemetry
-         WHERE recorded_at >= NOW() - INTERVAL '30 minutes'
-           AND lat BETWEEN ($1 - 0.05) AND ($1 + 0.05)
-           AND lng BETWEEN ($2 - 0.06) AND ($2 + 0.06)
-         ORDER BY user_id, recorded_at DESC
-       )
-       SELECT 
-         t.user_id,
-         t.lat,
-         t.lng,
-         (
-           6371.0 * 2.0 * ASIN(
-             SQRT(
-               POWER(SIN(RADIANS(t.lat - $1) / 2.0), 2) +
-               COS(RADIANS($1)) * COS(RADIANS(t.lat)) *
-               POWER(SIN(RADIANS(t.lng - $2) / 2.0), 2)
-             )
-           )
-         ) AS distance_km
-       FROM latest_telemetry t
-       JOIN consents c_em ON c_em.user_id = t.user_id AND c_em.kind = 'emergency_package' AND c_em.granted = TRUE
-       JOIN consents c_notif ON c_notif.user_id = t.user_id AND c_notif.kind = 'notifications' AND c_notif.granted = TRUE
-       WHERE t.user_id != $3
-         AND (
-           6371.0 * 2.0 * ASIN(
-             SQRT(
-               POWER(SIN(RADIANS(t.lat - $1) / 2.0), 2) +
-               COS(RADIANS($1)) * COS(RADIANS(t.lat)) *
-               POWER(SIN(RADIANS(t.lng - $2) / 2.0), 2)
-             )
-           )
-         ) <= $4
-       ORDER BY distance_km ASC LIMIT $5`,
-      [latitude, longitude, uid, radiusKm, listLimitOf(req)]
-    );
-
-    // P3: una sola consulta de tokens para todos los rescatistas cercanos.
-    const tokensByRescuer = new Map<string, string[]>();
-    for (const row of await fcmService.getTokensByUsers(
-      db,
-      nearbyRes.rows.map((r: { user_id: string }) => String(r.user_id))
-    )) {
-      const list = tokensByRescuer.get(row.userId) ?? [];
-      list.push(row.token);
-      tokensByRescuer.set(row.userId, list);
-    }
-
-    let notifiedCount = 0;
-    const notifiedUserIds: string[] = [];
-
-    // 4. Despachar notificaciones push a cada rescatista cercano
-    for (const row of nearbyRes.rows) {
-      const dist = parseFloat(Number(row.distance_km).toFixed(1));
-      const bearingDeg = calculateBearingDegrees(row.lat, row.lng, latitude, longitude);
-      const cardinal = degreesToCardinal(bearingDeg);
-
-      const tokens = tokensByRescuer.get(String(row.user_id)) ?? [];
-
-      if (tokens.length > 0) {
-        await fcmService.sendSosProximity(tokens, {
-          sosId: sosEvent.id,
-          distanceKm: dist.toString(),
-          bearing: cardinal,
-          hasMedicalSheet: hasMedicalSheet ? 'true' : 'false',
-          lat: latitude,
-          lng: longitude
-        });
-        notifiedCount++;
-        notifiedUserIds.push(row.user_id);
-      }
-    }
-
-    return reply.code(201).send({
-      success: true,
-      sosId: sosEvent.id,
-      latitude,
-      longitude,
-      radiusKm,
-      hasMedicalSheet,
-      source,
-      meshPacketId,
-      nearbyDetectedCount: nearbyRes.rows.length,
-      notifiedUsersCount: notifiedCount,
-      notifiedUserIds,
-      createdAt: sosEvent.created_at
-    });
-  });
-
-  app.get('/v1/sos/nearby', async (req, reply) => {
-    const uid = requireUserId(req, reply);
-    if (!uid) return;
-
-    // Verificar consentimiento emergency_package (R15)
-    const consentRes = await db.query(
-      `SELECT granted FROM consents
-       WHERE user_id = $1 AND kind = 'emergency_package' AND revoked_at IS NULL
-       ORDER BY created_at DESC LIMIT 1`,
-      [uid]
-    );
-
-    if (consentRes.rows.length > 0 && consentRes.rows[0].granted === false) {
-      return reply.code(403).send({
-        error: 'EMERGENCY_PACKAGE_CONSENT_REQUIRED',
-        message: 'Se requiere consentimiento de paquete de emergencia para acceder al radar de proximidad'
-      });
-    }
-
-    const query = req.query as { lat?: string; lng?: string; radiusKm?: string };
-    let userLat = query.lat ? parseFloat(query.lat) : NaN;
-    let userLng = query.lng ? parseFloat(query.lng) : NaN;
-    const radiusKm = query.radiusKm ? parseFloat(query.radiusKm) : 5.0;
-
-    if (isNaN(userLat) || isNaN(userLng)) {
-      // Fallback a última posición conocida en ephemeral_telemetry
-      const locRes = await db.query(
-        `SELECT lat, lng FROM ephemeral_telemetry WHERE user_id = $1 ORDER BY recorded_at DESC LIMIT 1`,
-        [uid]
-      );
-      if (locRes.rows.length > 0) {
-        userLat = locRes.rows[0].lat;
-        userLng = locRes.rows[0].lng;
-      } else {
-        return reply.code(200).send({
-          count: 0,
-          sosAlerts: []
-        });
-      }
-    }
-
-    const sosRows = await db.query(
-      `SELECT 
-         s.id,
-         s.user_id,
-         s.latitude,
-         s.longitude,
-         s.has_medical_sheet,
-         s.radius_km,
-         s.created_at,
-         s.notes,
-         s.source,
-         s.mesh_packet_id,
-         u.display_name AS emitter_alias,
-         (
-           6371.0 * 2.0 * ASIN(
-             SQRT(
-               POWER(SIN(RADIANS(s.latitude - $1) / 2.0), 2) +
-               COS(RADIANS($1)) * COS(RADIANS(s.latitude)) *
-               POWER(SIN(RADIANS(s.longitude - $2) / 2.0), 2)
-             )
-           )
-         ) AS distance_km
-       FROM sos_events s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.status = 'active'
-         AND s.user_id != $3
-         AND s.created_at >= NOW() - INTERVAL '6 hours'
-         AND s.latitude BETWEEN ($1 - 0.05) AND ($1 + 0.05)
-         AND s.longitude BETWEEN ($2 - 0.06) AND ($2 + 0.06)
-         AND (
-           6371.0 * 2.0 * ASIN(
-             SQRT(
-               POWER(SIN(RADIANS(s.latitude - $1) / 2.0), 2) +
-               COS(RADIANS($1)) * COS(RADIANS(s.latitude)) *
-               POWER(SIN(RADIANS(s.longitude - $2) / 2.0), 2)
-             )
-           )
-         ) <= $4
-       ORDER BY distance_km ASC LIMIT $5`,
-      [userLat, userLng, uid, radiusKm, listLimitOf(req)]
-    );
-
-    const alerts = sosRows.rows.map((row: any) => {
-      const dist = parseFloat(Number(row.distance_km).toFixed(1));
-      const bearingDeg = calculateBearingDegrees(userLat, userLng, row.latitude, row.longitude);
-      const cardinal = degreesToCardinal(bearingDeg);
-      return {
-        id: row.id,
-        userId: row.user_id,
-        emitterAlias: row.emitter_alias ?? 'Compañero Motero',
-        latitude: row.latitude,
-        longitude: row.longitude,
-        distanceKm: dist,
-        bearing: cardinal,
-        hasMedicalSheet: Boolean(row.has_medical_sheet),
-        notes: row.notes,
-        source: row.source ?? 'app',
-        meshPacketId: row.mesh_packet_id ?? null,
-        createdAt: row.created_at
-      };
-    });
-
-    return reply.code(200).send({
-      count: alerts.length,
-      sosAlerts: alerts
-    });
-  });
-
-  app.get('/v1/sos/:id', async (req, reply) => {
-    const uid = requireUserId(req, reply);
-    if (!uid) return;
-
-    const { id } = req.params as { id: string };
-    const sosRes = await db.query(
-      `SELECT s.*, u.display_name AS emitter_alias
-       FROM sos_events s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.id = $1`,
-      [id]
-    );
-
-    if (sosRes.rows.length === 0) {
-      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Evento SOS no encontrado' });
-    }
-
-    const s = sosRes.rows[0];
-    return reply.code(200).send({
-      id: s.id,
-      userId: s.user_id,
-      emitterAlias: s.emitter_alias ?? 'Compañero Motero',
-      latitude: s.latitude,
-      longitude: s.longitude,
-      status: s.status,
-      hasMedicalSheet: Boolean(s.has_medical_sheet),
-      radiusKm: s.radius_km,
-      source: s.source ?? 'app',
-      meshPacketId: s.mesh_packet_id ?? null,
-      createdAt: s.created_at,
-      resolvedAt: s.resolved_at,
-      resolvedBy: s.resolved_by,
-      notes: s.notes
-    });
-  });
-
-  app.post('/v1/sos/:id/resolve', async (req, reply) => {
-    const uid = requireUserId(req, reply);
-    if (!uid) return;
-
-    const { id } = req.params as { id: string };
-    const updateRes = await db.query(
-      `UPDATE sos_events
-       SET status = 'resolved', resolved_at = NOW(), resolved_by = $1
-       WHERE id = $2 AND status = 'active'
-       RETURNING id, resolved_at`,
-      [uid, id]
-    );
-
-    if (updateRes.rows.length === 0) {
-      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Evento SOS no encontrado o ya resuelto' });
-    }
-
-    return reply.code(200).send({
-      success: true,
-      sosId: id,
-      status: 'resolved',
-      resolvedAt: updateRes.rows[0].resolved_at
-    });
-  });
-
-  // =========================================================================
-  // FASE 7.1.3: MAPAS OFFLINE CON PMTILES (CORREDORES VIALES)
-  // =========================================================================
+  // Radar SOS y mapas offline PMTiles: delegados en módulos dedicados
+  registerSosRoutes(app, { db, fcmService, requireUserId });
   const mapsDir = path.join(fileURLToPath(new URL('..', import.meta.url)), '..', 'public', 'maps');
-  ensureCanonicalPmtilesFiles(mapsDir);
-
-  app.get('/v1/maps/regions', async (req, reply) => {
-    const uid = requireUserId(req, reply);
-    if (!uid) return;
-
-    return reply.code(200).send({
-      success: true,
-      regions: getAllRegions()
-    });
-  });
-
-  app.post('/v1/maps/custom-route', async (req, reply) => {
-    const uid = requireUserId(req, reply);
-    if (!uid) return;
-
-    const body = (req.body as any) || {};
-    if (!body.name || !body.boundingBox || !Array.isArray(body.boundingBox) || body.boundingBox.length !== 4) {
-      return reply.code(400).send({
-        error: 'VALIDATION_ERROR',
-        message: 'name y boundingBox [minLat, minLng, maxLat, maxLng] son requeridos'
-      });
-    }
-
-    const routeId = body.id || `custom-${Date.now()}`;
-    const region = registerCustomRouteRegion(
-      {
-        id: routeId,
-        name: body.name,
-        description: body.description,
-        boundingBox: body.boundingBox,
-        estimatedSizeMb: typeof body.estimatedSizeMb === 'number' ? body.estimatedSizeMb : 12.0
-      },
-      mapsDir
-    );
-
-    return reply.code(201).send({
-      success: true,
-      region
-    });
-  });
-
-  app.get('/v1/maps/regions/:id/download', async (req, reply) => {
-    const uid = requireUserId(req, reply);
-    if (!uid) return;
-
-    const { id } = req.params as { id: string };
-    const region = findRegionById(id);
-    if (!region) {
-      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Región de mapa offline no encontrada' });
-    }
-
-    const filePath = getMapFilePath(mapsDir, region.fileName);
-    if (!fs.existsSync(filePath)) {
-      ensureCanonicalPmtilesFiles(mapsDir);
-    }
-
-    const stat = fs.statSync(filePath);
-    const rangeHeader = req.headers.range;
-
-    reply.header('Accept-Ranges', 'bytes');
-    reply.header('Content-Type', 'application/vnd.pmtiles');
-    reply.header('Content-Disposition', `attachment; filename="${region.fileName}"`);
-
-    if (rangeHeader) {
-      const match = rangeHeader.match(/bytes=(\d+)-(\d*)/);
-      if (match) {
-        const start = parseInt(match[1], 10);
-        const end = match[2] ? parseInt(match[2], 10) : stat.size - 1;
-
-        if (start >= stat.size || end >= stat.size || start > end) {
-          reply.header('Content-Range', `bytes */${stat.size}`);
-          return reply.code(416).send({ error: 'RANGE_NOT_SATISFIABLE' });
-        }
-
-        const chunkLength = end - start + 1;
-        reply.code(206);
-        reply.header('Content-Range', `bytes ${start}-${end}/${stat.size}`);
-        reply.header('Content-Length', chunkLength);
-
-        const stream = fs.createReadStream(filePath, { start, end });
-        return reply.send(stream);
-      }
-    }
-
-    reply.code(200);
-    reply.header('Content-Length', stat.size);
-    const stream = fs.createReadStream(filePath);
-    return reply.send(stream);
-  });
+  registerOfflineMapRoutes(app, { mapsDir, requireUserId });
 
     app.get('/v1/users/me/export', async (req, reply) => {
     const uid = requireUserId(req, reply);
@@ -4773,6 +4486,12 @@ export async function buildApp({
       `UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
       [uid]
     );
+    await Promise.all([
+      db.query(`DELETE FROM fcm_tokens WHERE user_id = $1`, [uid]),
+      db.query(`DELETE FROM ephemeral_telemetry WHERE user_id = $1`, [uid]),
+      db.query(`DELETE FROM vault_items WHERE user_id = $1`, [uid]),
+      db.query(`DELETE FROM user_bike_garage WHERE user_id = $1`, [uid])
+    ]);
     await db.query(
       `UPDATE users
        SET status = 'deleted',
@@ -4780,8 +4499,19 @@ export async function buildApp({
            email = $2,
            password_hash = NULL,
            avatar_webp = NULL,
+           photo_blob = NULL,
+           photo_url = NULL,
+           motorcycle_photo_blob = NULL,
+           motorcycle_photo_url = NULL,
+           motorcycle_brand = NULL,
+           motorcycle_model = NULL,
+           motorcycle_displacement = NULL,
+           motorcycle_year = NULL,
+           motorcycle_color = NULL,
+           motorcycle_serial = NULL,
            bike_model = NULL,
-           public_key = NULL
+           public_key = NULL,
+           sos_public_key = NULL
        WHERE id = $1`,
       [uid, `deleted-${uid}@anon.rutabikersync.local`]
     );
@@ -5275,8 +5005,11 @@ export async function buildApp({
     return reply.send(result);
   });
 
-  app.post('/v1/groups/:id/certifications', async (req, reply) => {
+  app.post('/v1/groups/:id/certifications', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_GROUP_ID' });
+    }
     const { certification_type, certified_by_group_id } = (req.body ?? {}) as {
       certification_type: 'mutual_founder' | 'standard_padrino' | 'platform_support';
       certified_by_group_id?: string;
@@ -5324,12 +5057,25 @@ export async function buildApp({
     const uid = requireUserId(req, reply);
     if (!uid) return;
     const { rideId } = req.params as { rideId: string };
+    if (!isValidUuid(rideId)) {
+      return reply.code(400).send({ error: 'INVALID_RIDE_ID' });
+    }
     const { userId, expiresInHours } = (req.body ?? {}) as {
       userId?: string;
       expiresInHours?: number;
     };
-    if (!userId) {
+    if (!userId || !isValidUuid(userId)) {
       return reply.code(400).send({ error: 'USER_ID_REQUIRED' });
+    }
+    const access = await isRideHostOrCohostLeader(db, rideId, uid);
+    if (!access.found) {
+      return reply.code(404).send({ error: 'RIDE_NOT_FOUND' });
+    }
+    if (!access.authorized) {
+      return reply.code(403).send({
+        error: 'LEADER_REQUIRED',
+        message: 'Solo un líder del club anfitrión o coanfitrión puede invitar externos a esta rodada'
+      });
     }
     const hours = Math.max(1, Math.min(168, Number(expiresInHours ?? 168)));
     const { rows } = await db.query(
@@ -6202,43 +5948,26 @@ export async function buildApp({
   // ---------------------------------------------------------------------------
   // 17. Módulo de Administración, Soporte y Analítica (Backoffice / Helpdesk / KPIs)
   // ---------------------------------------------------------------------------
-  const ADMIN_AUTH_MAX_FAILURES = 5;
-  const ADMIN_AUTH_WINDOW_MS = 15 * 60 * 1000;
-  const adminFailedAttemptsByIp = new Map<string, { count: number; resetAt: number }>();
-
-  const requireAdminAuth = async (req: FastifyRequest, reply: FastifyReply) => {
-    const ip = req.ip || 'unknown';
-    const now = Date.now();
-    const record = adminFailedAttemptsByIp.get(ip);
-    if (record && now < record.resetAt && record.count >= ADMIN_AUTH_MAX_FAILURES) {
-      reply.code(429).send({
-        error: 'ADMIN_RATE_LIMITED',
-        message: 'Demasiados intentos fallidos de acceso administrativo. Intenta de nuevo en 15 minutos.'
-      });
-      return;
-    }
-
-    const key =
-      (req.headers['x-admin-key'] as string | undefined) ??
-      (req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].slice(7) : undefined);
-    if (!verifyAdminAccess(key, env.ADMIN_API_KEY)) {
-      const next =
-        !record || now >= record.resetAt
-          ? { count: 1, resetAt: now + ADMIN_AUTH_WINDOW_MS }
-          : { count: record.count + 1, resetAt: record.resetAt };
-      adminFailedAttemptsByIp.set(ip, next);
-      reply.code(401).send({ error: 'UNAUTHORIZED_ADMIN', message: 'Clave de administración inválida o no proporcionada' });
-      return;
-    }
-
-    adminFailedAttemptsByIp.delete(ip);
-  };
+  registerAdminSessionRoutes(app, {
+    env,
+    isProduction,
+    tracker: adminLockoutTracker,
+    revokedSessionJtis: revokedAdminSessionJtis
+  });
+  registerPilotTelemetryRoutes(app, {
+    db,
+    env,
+    pilot,
+    requireAdminAuth,
+    getClientIp,
+    publicSupportRateLimitMaxPerHour: rateLimitSupportReportMaxPerHour
+  });
 
   // Configuración remota, releases y avisos FCM globales (misma clave admin).
   registerAppReleaseRoutes(app, { db, fcmService, requireAdminAuth });
 
   // 17.0 Logs de desarrollo (Bloque D): nunca en producción y sólo con opt-in
-  // explícito. Se devuelven como text/plain y con PII redactada.
+  // explícito. Se devuelven como text/plain y con PII redactada (tail-seek async).
   app.get('/v1/debug/logs', { preHandler: requireAdminAuth }, async (req, reply) => {
     const enabledByEnv =
       env.NODE_ENV !== 'production' &&
@@ -6261,9 +5990,8 @@ export async function buildApp({
     }
 
     reply.header('Cache-Control', 'no-store');
-    return reply
-      .type('text/plain; charset=utf-8')
-      .send(readRedactedLogTail(logPath, lines));
+    const tail = await readRedactedLogTailAsync(logPath, lines);
+    return reply.type('text/plain; charset=utf-8').send(tail);
   });
 
   // 17.1 Analítica y Visión General de la Plataforma
@@ -7172,8 +6900,8 @@ export async function buildApp({
     return reply.send({ request: updated.rows[0] });
   });
 
-  // 19. Módulo de Operaciones (/v1/ops). No modifica el módulo /admin existente.
-  registerOpsRoutes(app, { db, env, metrics: opsMetrics });
+  // 19. Módulo de Operaciones (/v1/ops). Comparte guardia de bloqueo IP/sesión con /admin.
+  registerOpsRoutes(app, { db, env, metrics: opsMetrics, requireOpsAuth });
 
   return app;
 }

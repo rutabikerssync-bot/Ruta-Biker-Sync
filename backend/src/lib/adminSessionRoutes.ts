@@ -1,0 +1,91 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { verifyAdminAccess } from './admin.js';
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  AdminAuthLockoutTracker,
+  buildAdminSessionCookieHeader,
+  buildClearAdminSessionCookieHeader,
+  extractAdminKeyFromRequest,
+  issueAdminSession,
+  parseCookieHeader,
+  verifyAdminSessionCookie
+} from './adminAuth.js';
+
+const AdminSessionBodySchema = z.object({
+  apiKey: z.string().min(1).max(512).optional()
+});
+
+const MAX_REVOKED_SESSIONS = 1000;
+
+export interface RegisterAdminSessionRoutesOptions {
+  env: NodeJS.ProcessEnv;
+  isProduction: boolean;
+  tracker: AdminAuthLockoutTracker;
+  revokedSessionJtis: Set<string>;
+}
+
+/**
+ * Emite y revoca sesiones administrativas mediante cookie `HttpOnly; SameSite=Strict`
+ * + token CSRF (evita almacenar `ADMIN_API_KEY` en `localStorage`/`sessionStorage`).
+ */
+export function registerAdminSessionRoutes(
+  app: FastifyInstance,
+  { env, isProduction, tracker, revokedSessionJtis }: RegisterAdminSessionRoutesOptions
+): void {
+  app.post('/v1/admin/session', async (req, reply) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    if (tracker.isLockedOut(ip, now)) {
+      return reply.code(429).send({
+        error: 'ADMIN_RATE_LIMITED',
+        message: 'Demasiados intentos fallidos de acceso administrativo. Intenta de nuevo en 15 minutos.'
+      });
+    }
+
+    const parsedBody = AdminSessionBodySchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsedBody.error.flatten() });
+    }
+
+    const candidateKey = extractAdminKeyFromRequest(req) ?? parsedBody.data.apiKey;
+    if (!verifyAdminAccess(candidateKey, env.ADMIN_API_KEY)) {
+      tracker.recordFailure(ip, now);
+      return reply.code(401).send({
+        error: 'UNAUTHORIZED_ADMIN',
+        message: 'Clave de administración inválida o no proporcionada'
+      });
+    }
+
+    tracker.reset(ip);
+    const session = issueAdminSession(env.ADMIN_API_KEY!.trim());
+    reply.header(
+      'Set-Cookie',
+      buildAdminSessionCookieHeader(session.cookieValue, session.maxAgeSeconds, isProduction)
+    );
+    reply.header('Cache-Control', 'no-store');
+    return reply.code(200).send({
+      authenticated: true,
+      csrfToken: session.csrfToken,
+      expiresAt: session.expiresAtIso
+    });
+  });
+
+  app.delete('/v1/admin/session', async (req, reply) => {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const cookieVal = cookies[ADMIN_SESSION_COOKIE_NAME];
+    if (cookieVal) {
+      const verified = verifyAdminSessionCookie(cookieVal, env.ADMIN_API_KEY);
+      if (verified) {
+        if (revokedSessionJtis.size >= MAX_REVOKED_SESSIONS) {
+          const oldest = revokedSessionJtis.values().next().value;
+          if (oldest !== undefined) revokedSessionJtis.delete(oldest);
+        }
+        revokedSessionJtis.add(verified.jti);
+      }
+    }
+    reply.header('Set-Cookie', buildClearAdminSessionCookieHeader(isProduction));
+    reply.header('Cache-Control', 'no-store');
+    return reply.code(200).send({ authenticated: false });
+  });
+}
