@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { createContext, runInContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
@@ -13,11 +12,14 @@ function readPublicFile(path: string): string {
   return readFileSync(`${publicDir}${path}`, 'utf8');
 }
 
-describe('Panel unificado de Operaciones', () => {
-  it('integra Operaciones en /soportAdminrbs con el design system existente', () => {
+describe('Panel unificado de Operaciones, Backoffice y Soporte', () => {
+  it('integra Operaciones, Dispositivos Piloto y design system unificado en /soportAdminrbs sin inline scripts', () => {
     const html = readPublicFile('admin.html');
+    expect(html).toContain('data-tab="overview"');
     expect(html).toContain('data-tab="ops"');
+    expect(html).toContain('data-tab="devices"');
     expect(html).toContain('id="tab-ops"');
+    expect(html).toContain('id="tab-devices"');
     expect(html).toContain('id="ops-health-kpis"');
     expect(html).toContain('id="ops-metrics-kpis"');
     expect(html).toContain('id="ops-alerts-kpis"');
@@ -30,102 +32,79 @@ describe('Panel unificado de Operaciones', () => {
     expect(html).toContain('id="ops-reports-body"');
     expect(html).toContain('id="ops-blocked-body"');
     expect(html).toContain('id="ops-rides-body"');
-    expect(html).toContain('class="table-card"');
-    expect(html).toContain('class="data-table"');
-    expect(html).toContain('class="kpi-grid"');
-    expect(html).toContain('./css/admin.css');
-    expect(html).toContain('./js/ops.js');
-    expect(html.indexOf('./js/ops.js')).toBeLessThan(html.indexOf('./js/admin.js'));
+    expect(html).toContain('<th>Esperados</th>');
+    expect(html).toContain('<th>Inesperados</th>');
+    expect(html).toContain('/css/tokens.css');
+    expect(html).toContain('/css/admin.css');
+    expect(html).toContain('type="module" src="/js/admin/main.js');
+    // Strict CSP compliance: zero inline scripts or onclick handlers, zero hardcoded fake KPIs
+    expect(html).not.toMatch(/<script(?:\s[^>]*)?>[\s\S]+?<\/script>/i);
+    expect(html).not.toContain('onclick=');
     expect(html).not.toContain('rbs-dev-admin-secret-key-2026');
+    expect(html).not.toContain('1,420');
+    expect(html).not.toContain('$2,960 USD');
   });
 
-  it('usa la misma clave del admin, auto-refresh de 30 s y sin datos demo', () => {
-    const js = readPublicFile('js/ops.js');
-    expect(js).toContain("const REFRESH_MS = 30000");
-    expect(js).toContain('setInterval(refreshAll, REFRESH_MS)');
-    expect(js).toContain("localStorage.getItem('rbs_admin_key')");
-    expect(js).toContain('window.AdminApi');
-    expect(js).toContain('/v1/ops/health');
-    expect(js).toContain('/v1/ops/metrics');
-    expect(js).toContain('/v1/ops/alerts');
-    expect(js).toContain('/v1/ops/errors/recent');
-    expect(js).toContain('function renderAlerts(data)');
-    expect(js).toContain('/v1/ops/ugc/reports');
-    expect(js).toContain('/v1/ops/ugc/blocked');
-    expect(js).toContain('/v1/ops/rides/public');
-    expect(js).toContain('data-ops-action="approve"');
-    expect(js).toContain('data-ops-action="reject"');
-    expect(js).toContain('data-ops-action="block_user"');
-    expect(js).toContain('data-ops-action="unblock"');
-    expect(js).toContain('SIN CONEXIÓN CON EL BACKEND / DATOS NO DISPONIBLES');
-    expect(js).toContain("kpiCard('Errores esperados'");
-    expect(js).toContain("kpiCard('Errores inesperados'");
-    expect(js).toContain('expectedErrorRatePctLastMinute');
-    expect(js).toContain('unexpectedErrorRatePctLastMinute');
-    expect(readPublicFile('admin.html')).toContain('<th>Esperados</th>');
-    expect(readPublicFile('admin.html')).toContain('<th>Inesperados</th>');
+  it('usa sesión por cookie HttpOnly + CSRF (sin localStorage), snapshot consolidado ETag y cero innerHTML', () => {
+    const apiJs = readPublicFile('js/api.js');
+    expect(apiJs).toContain('/v1/admin/session');
+    expect(apiJs).toContain("credentials: 'same-origin'");
+    expect(apiJs).toContain('encodeURIComponent');
+    expect(apiJs).toContain('/v1/ops/snapshot');
+    expect(apiJs).toContain('/v1/ops/errors/recent');
+    expect(apiJs).toContain('/v1/admin/support/reports/app/${encodeURIComponent(reportId)}/reply');
+    expect(apiJs).not.toContain('localStorage.setItem');
+    expect(apiJs).not.toContain('admin@rutabikersync.com');
+
+    const opsJs = readPublicFile('js/admin/opsPanel.js');
+    expect(opsJs).toContain('getOpsSnapshot');
+    expect(opsJs).toContain('notModified');
+    expect(opsJs).toContain('visibilitychange');
+    expect(opsJs).toContain('patchKeyedRows');
+    expect(opsJs).toContain('getRecentOpsErrors');
+    expect(opsJs).toContain("getElementById('ops-errors-filter')");
+    expect(opsJs).toContain("opsAction: 'approve'");
+    expect(opsJs).toContain("opsAction: 'reject'");
+    expect(opsJs).toContain("opsAction: 'block_user'");
+    expect(opsJs).toContain("opsAction: 'unblock'");
+    expect(opsJs).not.toMatch(/\.innerHTML\b/);
+    expect(opsJs).not.toContain('window.alert');
+
+    const mainJs = readPublicFile('js/admin/main.js');
+    expect(mainJs).toContain("new URLSearchParams(window.location.search).get('tab')");
+    expect(mainJs).toContain('setOpsTabActive');
+    expect(mainJs).not.toMatch(/\.innerHTML\b/);
+
+    const tablesJs = readPublicFile('js/admin/tables.js');
+    const supportJs = readPublicFile('js/admin/support.js');
+    expect(supportJs).toContain('replyToAppSupportReport');
+    expect(supportJs).toContain('adminReply');
+    const devicesJs = readPublicFile('js/admin/devices.js');
+    const soporteJs = readPublicFile('js/soporte.js');
+    const landingJs = readPublicFile('js/landing.js');
+    for (const src of [tablesJs, supportJs, devicesJs, soporteJs, landingJs]) {
+      expect(src).not.toMatch(/\.innerHTML\b/);
+      expect(src).not.toContain('window.alert');
+      expect(src).not.toContain('window.confirm');
+      expect(src).not.toContain('window.prompt');
+    }
   });
 
-  it('renderiza 0 % de errores inesperados en operación normal', () => {
-    const js = readPublicFile('js/ops.js');
-    const sandbox: Record<string, unknown> = {};
-    sandbox.window = sandbox;
-    sandbox.document = {};
-    sandbox.localStorage = { getItem: () => '' };
-    sandbox.setInterval = () => 0;
-    createContext(sandbox);
-    runInContext(js, sandbox);
-
-    const panel = (sandbox.window as {
-      OpsPanel: { renderMetricsHtml: (data: unknown) => string };
-    }).OpsPanel;
-    const html = panel.renderMetricsHtml({
-      generatedAt: '2026-11-29T00:00:00.000Z',
-      sampleWindowSeconds: 300,
-      requests: {
-        total: 4,
-        lastMinute: 4,
-        expectedErrorsLastMinute: 3,
-        expectedErrorRatePctLastMinute: 75,
-        unexpectedErrorsLastMinute: 0,
-        unexpectedErrorRatePctLastMinute: 0
-      },
-      latencyMs: { samples: 4, p95: 10, p99: 10 },
-      connections: {}
-    });
-
-    expect(html).toContain('Errores esperados');
-    expect(html).toContain('75 %');
-    expect(html).toContain('3 respuestas 401/403/404 por min');
-    expect(html).toContain('Errores inesperados');
-    expect(html).toMatch(/Errores inesperados[\s\S]*?0 %/);
-    expect(html).toContain('0 respuestas 5xx por min');
-    expect(html).not.toContain('Error rate</span>');
-  });
-
-  it('carga la pestaña ops desde query param sin duplicar intervals', () => {
-    const adminJs = readPublicFile('js/admin.js');
-    expect(adminJs).toContain("new URLSearchParams(window.location.search).get('tab')");
-    expect(adminJs).toContain("requestedTab === 'ops'");
-    expect(adminJs).toContain("window.switchTab('ops')");
-    expect(adminJs).toContain("targetTab === 'ops' && window.OpsPanel");
-    expect(adminJs).toContain("window.OpsPanel.mount('ops')");
-    const opsJs = readPublicFile('js/ops.js');
-    expect(opsJs).toContain('if (!timer) timer = setInterval(refreshAll, REFRESH_MS)');
-  });
-
-  it('/ops/ redirige al panel unificado y ya no mantiene estilos propios', async () => {
+  it('/ops/ redirige con script externo (sin inline script) y robots.txt protege rutas privadas', () => {
     expect(existsSync(`${publicDir}ops/app.js`)).toBe(false);
     expect(existsSync(`${publicDir}ops/styles.css`)).toBe(false);
+    expect(existsSync(`${publicDir}js/ops-redirect.js`)).toBe(true);
     const redirect = readPublicFile('ops/index.html');
     expect(redirect).toContain('/soportAdminrbs?tab=ops');
+    expect(redirect).toContain('/js/ops-redirect.js');
+    expect(redirect).not.toMatch(/<script(?:\s[^>]*)?>[\s\S]+?<\/script>/i);
     expect(redirect).toContain('<meta name="robots" content="noindex, nofollow">');
     const robots = readPublicFile('robots.txt');
     expect(robots).toContain('Disallow: /admin');
     expect(robots).toContain('Disallow: /ops');
   });
 
-  it('sirve /soportAdminrbs y /ops/ con el mismo contenido y excluye /admin', async () => {
+  it('sirve /soportAdminrbs, /soporte, /ops/ con CSP estricto (sin unsafe-inline en script-src) y excluye /admin', async () => {
     const db: DbExecutor = {
       async query() { return { rows: [], command: '', rowCount: 0, oid: 0, fields: [] }; },
       async end() {}
@@ -133,16 +112,29 @@ describe('Panel unificado de Operaciones', () => {
     const app = await buildApp({ db, env: { ADMIN_API_KEY: TEST_ADMIN_KEY } });
     await app.ready();
     try {
-      const support = await app.inject({ method: 'GET', url: '/soportAdminrbs' });
-      expect(support.statusCode).toBe(200);
-      expect(support.body).toContain('id="tab-ops"');
+      const supportAdmin = await app.inject({ method: 'GET', url: '/soportAdminrbs' });
+      expect(supportAdmin.statusCode).toBe(200);
+      expect(supportAdmin.body).toContain('id="tab-ops"');
+      const csp = String(supportAdmin.headers['content-security-policy'] ?? '');
+      const scriptSrc = csp.split(';').find((d) => d.trim().startsWith('script-src')) ?? '';
+      expect(scriptSrc).toContain("'self'");
+      expect(scriptSrc).not.toContain("'unsafe-inline'");
+
+      const publicSupport = await app.inject({ method: 'GET', url: '/soporte' });
+      expect(publicSupport.statusCode).toBe(200);
+      expect(publicSupport.body).toContain('id="public-support-form"');
+
       const css = await app.inject({ method: 'GET', url: '/css/admin.css' });
       expect(css.statusCode).toBe(200);
-      const opsJs = await app.inject({ method: 'GET', url: '/js/ops.js' });
-      expect(opsJs.statusCode).toBe(200);
+      const tokens = await app.inject({ method: 'GET', url: '/css/tokens.css' });
+      expect(tokens.statusCode).toBe(200);
+      const opsModule = await app.inject({ method: 'GET', url: '/js/admin/opsPanel.js' });
+      expect(opsModule.statusCode).toBe(200);
+
       const redirect = await app.inject({ method: 'GET', url: '/ops/' });
       expect(redirect.statusCode).toBe(200);
       expect(redirect.body).toContain('/soportAdminrbs?tab=ops');
+
       expect((await app.inject({ method: 'GET', url: '/admin' })).statusCode).toBe(404);
       expect((await app.inject({ method: 'GET', url: '/admin.html' })).statusCode).toBe(404);
     } finally {
@@ -150,58 +142,85 @@ describe('Panel unificado de Operaciones', () => {
     }
   });
 
-  it('renderiza la tabla de últimos eventos de error diferenciando token caducado y pista no verificada', () => {
-    const js = readPublicFile('js/ops.js');
-    const sandbox: Record<string, unknown> = {};
-    sandbox.window = sandbox;
-    sandbox.document = {};
-    sandbox.localStorage = { getItem: () => '' };
-    sandbox.setInterval = () => 0;
-    createContext(sandbox);
-    runInContext(js, sandbox);
+  it('renderiza la tabla de últimos eventos de error diferenciando token caducado y pista no verificada', async () => {
+    const mod = (await import('../public/js/admin/opsErrors.js')) as {
+      describeRecentError: (ev: unknown) => {
+        pilot: string;
+        pilotDetail: string;
+        sourceBadge: { label: string; tone: string } | null;
+        method: string;
+        route: string;
+        status: string;
+        statusTone: string;
+        reason: string;
+        latency: string;
+      };
+      recentErrorKeys: (errors: unknown[]) => string[];
+      recentErrorsQuery: (category: unknown) => Record<string, unknown>;
+    };
 
-    const panel = (sandbox.window as {
-      OpsPanel: { renderRecentErrorsHtml: (data: unknown) => string };
-    }).OpsPanel;
-    const html = panel.renderRecentErrorsHtml({
-      errors: [
-        {
-          at: '2026-12-04T22:15:00.000Z',
-          method: 'GET',
-          route: '/v1/invitations/me',
-          statusCode: 401,
-          category: 'expected',
-          errorCode: 'UNAUTHORIZED',
-          userId: '11111111-1111-4111-8111-111111111111',
-          userSource: 'expired_token',
-          userDisplayName: 'Rutero Bikers',
-          userEmail: 'omartinezpaz@gmail.com',
-          clientIp: '10.0.0.1',
-          durationMs: 3
-        },
-        {
-          at: '2026-12-04T22:14:00.000Z',
-          method: 'GET',
-          route: '/v1/groups',
-          statusCode: 401,
-          category: 'expected',
-          errorCode: 'UNAUTHORIZED',
-          userId: '22222222-2222-4222-8222-222222222222',
-          userSource: 'hint',
-          userDisplayName: null,
-          userEmail: null,
-          clientIp: '10.0.0.2',
-          durationMs: 2
-        }
-      ]
+    const expired = mod.describeRecentError({
+      at: '2026-12-04T22:15:00.000Z',
+      method: 'GET',
+      route: '/v1/invitations/me',
+      statusCode: 401,
+      category: 'expected',
+      errorCode: 'UNAUTHORIZED',
+      userId: '11111111-1111-4111-8111-111111111111',
+      userSource: 'expired_token',
+      userDisplayName: 'Rutero Bikers',
+      userEmail: 'omartinezpaz@gmail.com',
+      clientIp: '10.0.0.1',
+      durationMs: 3
+    });
+    expect(expired).toMatchObject({
+      pilot: 'Rutero Bikers',
+      pilotDetail: 'omartinezpaz@gmail.com · 10.0.0.1',
+      sourceBadge: { label: 'token caducado', tone: 'pill-grace' },
+      method: 'GET',
+      route: '/v1/invitations/me',
+      status: '401',
+      statusTone: 'pill-grace',
+      reason: 'UNAUTHORIZED',
+      latency: '3 ms'
     });
 
-    expect(html).toContain('Rutero Bikers');
-    expect(html).toContain('omartinezpaz@gmail.com');
-    expect(html).toContain('token caducado');
-    expect(html).toContain('pista no verificada');
-    expect(html).toContain('/v1/invitations/me');
-    expect(html).toContain('UNAUTHORIZED');
+    const hint = mod.describeRecentError({
+      at: '2026-12-04T22:14:00.000Z',
+      method: 'GET',
+      route: '/v1/groups',
+      statusCode: 401,
+      category: 'expected',
+      errorCode: 'UNAUTHORIZED',
+      userId: '22222222-2222-4222-8222-222222222222',
+      userSource: 'hint',
+      userDisplayName: null,
+      userEmail: null,
+      clientIp: '10.0.0.2',
+      durationMs: 2
+    });
+    expect(hint.pilot).toBe('22222222-2222-4222-8222-222222222222');
+    expect(hint.pilotDetail).toBe('10.0.0.2');
+    expect(hint.sourceBadge).toEqual({ label: 'pista no verificada', tone: 'pill-rc' });
+
+    const crash = mod.describeRecentError({ statusCode: 500, category: 'unexpected', userSource: 'none' });
+    expect(crash).toMatchObject({ pilot: 'Anónimo', sourceBadge: null, statusTone: 'pill-suspended', reason: '—' });
+
+    // Values stay plain text: markup is never interpreted by the view model.
+    const hostile = mod.describeRecentError({ route: '<img src=x onerror=alert(1)>', userDisplayName: '<b>x</b>' });
+    expect(hostile.route).toBe('<img src=x onerror=alert(1)>');
+    expect(hostile.pilot).toBe('<b>x</b>');
+
+    const dup = { at: 'a', method: 'GET', route: '/r', statusCode: 404 };
+    expect(mod.recentErrorKeys([dup, dup, { ...dup, statusCode: 401 }])).toEqual([
+      'a|GET|/r|404',
+      'a|GET|/r|404#1',
+      'a|GET|/r|401'
+    ]);
+
+    expect(mod.recentErrorsQuery('')).toEqual({ limit: 50 });
+    expect(mod.recentErrorsQuery('unexpected')).toEqual({ category: 'unexpected', limit: 50 });
+    expect(mod.recentErrorsQuery('bogus')).toEqual({ limit: 50 });
   });
 
   it('GET /v1/ops/errors/recent exige ADMIN_API_KEY, captura 401 con token caducado/pista y enriquece piloto', async () => {
