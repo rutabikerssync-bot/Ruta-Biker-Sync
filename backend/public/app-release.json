@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "0.2.5",
+  "versionCode": 8,
+  "versionName": "0.2.6",
   "apkFile": "ruta-biker-sync.apk",
-  "releaseNotes": "Desbloquea la Bóveda con huella/PIN del dispositivo (corrección de FragmentActivity). Conserva bitácora y rodadas. Actualización automática robusta.",
+  "releaseNotes": "Mejoras de rendimiento y ergonomia en mapa, rodadas, clubes y chat; desbloqueo de la Boveda con huella/PIN del dispositivo; actualizacion automatica mas robusta. Conserva bitacora y rodadas.",
   "mandatory": false
 }
