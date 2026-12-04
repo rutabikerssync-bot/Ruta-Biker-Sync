@@ -100,23 +100,15 @@ fun ProfileEditScreen(
 
     var isSaving by remember { mutableStateOf(false) }
 
-    val avatarBitmap = remember(photoBase64) {
-        if (!photoBase64.isNullOrBlank()) {
-            runCatching {
-                val bytes = Base64.decode(photoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else null
-    }
+    val avatarBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = photoBase64,
+        maxDimPx = 256
+    )
 
-    val motoBitmap = remember(motorcyclePhotoBase64) {
-        if (!motorcyclePhotoBase64.isNullOrBlank()) {
-            runCatching {
-                val bytes = Base64.decode(motorcyclePhotoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else null
-    }
+    val motoBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = motorcyclePhotoBase64,
+        maxDimPx = 512
+    )
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()

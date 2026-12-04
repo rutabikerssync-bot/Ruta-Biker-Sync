@@ -59,26 +59,45 @@ object BleFragmentationCodec {
         }
     }
 
-    /** Construye los frames listos para `addManufacturerData(0x5242, frame)`. */
+    /** Tabla precalculada CRC-16/CCITT-FALSE (polinomio 0x1021) para evitar bucle bit a bit. */
+    private val CRC16_TABLE: IntArray = IntArray(256) { index ->
+        var crc = index shl 8
+        repeat(8) {
+            crc = if ((crc and 0x8000) != 0) ((crc shl 1) xor 0x1021) and 0xFFFF else (crc shl 1) and 0xFFFF
+        }
+        crc
+    }
+
+    /** Construye los frames listos para `addManufacturerData(0x5242, frame)` sin boxing de Bytes. */
     fun fragment(payload: ByteArray, sessionId: Int): List<ByteArray> {
         require(payload.isNotEmpty()) { "Payload vacío" }
         require(sessionId in 0..0xFFFF) { "sessionId fuera de rango uint16" }
-        val chunks = payload.asList().chunked(MAX_CHUNK_DATA_BYTES)
-        require(chunks.size <= 0xFF) { "Demasiados fragmentos (${chunks.size} > 255)" }
+        val totalChunks = (payload.size + MAX_CHUNK_DATA_BYTES - 1) / MAX_CHUNK_DATA_BYTES
+        require(totalChunks <= 0xFF) { "Demasiados fragmentos ($totalChunks > 255)" }
         val crc = crc16(payload)
-        return chunks.mapIndexed { index, chunk ->
-            val frame = ByteArray(HEADER_BYTES + chunk.size)
+        val sidHi = (sessionId ushr 8).toByte()
+        val sidLo = sessionId.toByte()
+        val totalByte = totalChunks.toByte()
+        val crcHi = (crc ushr 8).toByte()
+        val crcLo = crc.toByte()
+        val frames = ArrayList<ByteArray>(totalChunks)
+        var offset = 0
+        for (index in 0 until totalChunks) {
+            val chunkLen = minOf(MAX_CHUNK_DATA_BYTES, payload.size - offset)
+            val frame = ByteArray(HEADER_BYTES + chunkLen)
             frame[0] = MAGIC_0
             frame[1] = MAGIC_1
-            frame[2] = (sessionId ushr 8).toByte()
-            frame[3] = sessionId.toByte()
+            frame[2] = sidHi
+            frame[3] = sidLo
             frame[4] = index.toByte()
-            frame[5] = chunks.size.toByte()
-            frame[6] = (crc ushr 8).toByte()
-            frame[7] = crc.toByte()
-            chunk.forEachIndexed { i, b -> frame[HEADER_BYTES + i] = b }
-            frame
+            frame[5] = totalByte
+            frame[6] = crcHi
+            frame[7] = crcLo
+            System.arraycopy(payload, offset, frame, HEADER_BYTES, chunkLen)
+            frames.add(frame)
+            offset += chunkLen
         }
+        return frames
     }
 
     /** Parsea un frame; devuelve null si no tiene el magic o está malformado. */
@@ -182,15 +201,13 @@ object BleFragmentationCodec {
         fun clear() = sessions.clear()
     }
 
-    /** CRC-16/CCITT-FALSE (polinomio 0x1021, init 0xFFFF). */
+    /** CRC-16/CCITT-FALSE (polinomio 0x1021, init 0xFFFF) mediante tabla de 256 entradas. */
     fun crc16(bytes: ByteArray): Int {
         var crc = 0xFFFF
         for (b in bytes) {
-            crc = crc xor ((b.toInt() and 0xFF) shl 8)
-            repeat(8) {
-                crc = if ((crc and 0x8000) != 0) ((crc shl 1) xor 0x1021) and 0xFFFF else (crc shl 1) and 0xFFFF
-            }
+            val tblIdx = ((crc ushr 8) xor (b.toInt() and 0xFF)) and 0xFF
+            crc = ((crc shl 8) xor CRC16_TABLE[tblIdx]) and 0xFFFF
         }
-        return crc and 0xFFFF
+        return crc
     }
 }

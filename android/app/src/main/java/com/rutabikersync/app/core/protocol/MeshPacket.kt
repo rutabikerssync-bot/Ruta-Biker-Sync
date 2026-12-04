@@ -117,6 +117,10 @@ data class MeshPacket(
         const val MAX_TTL: Int = 15
         const val DEFAULT_TTL: Int = 4
 
+        private val threadLocalHmac: ThreadLocal<Mac> = ThreadLocal.withInitial {
+            Mac.getInstance("HmacSHA256")
+        }
+
         fun createSigned(
             shortId: UShort,
             latitude: Double,
@@ -131,50 +135,52 @@ data class MeshPacket(
             ttl: Int = DEFAULT_TTL,
             rideSecretKey: ByteArray
         ): MeshPacket {
+            val clampedSpeed = speedKmh.coerceIn(0, 255)
             val lowBat = batteryPercent < 20
-            val moving = speedKmh.coerceIn(0, 255) >= 3
-            val canonicalHeader = encodeHeaderBytes(
+            val moving = clampedSpeed >= 3
+            val latMicro = (latitude * 1e7).roundToInt()
+            val lonMicro = (longitude * 1e7).roundToInt()
+            val normalizedBearing = (((bearingDegrees % 360f) + 360f) % 360f)
+            val bearingByte = ((normalizedBearing / 360f) * 256f).roundToInt().coerceIn(0, 255)
+            val batteryNibble = ((batteryPercent.coerceIn(0, 100) * 15f) / 100f).roundToInt().coerceIn(0, 15)
+            val clampedInitTtl = ttl.coerceIn(1, MAX_TTL)
+
+            // Single-pass canonical header encoding (currentTtl = 0) without double encode/decode round-trip.
+            val canonicalHeader = encodeHeaderBytesFromQuantized(
                 shortId = shortId,
-                latitude = latitude,
-                longitude = longitude,
-                speedKmh = speedKmh,
-                bearingDegrees = bearingDegrees,
-                batteryPercent = batteryPercent,
+                latMicro = latMicro,
+                lonMicro = lonMicro,
+                clampedSpeed = clampedSpeed,
+                bearingByte = bearingByte,
+                batteryNibble = batteryNibble,
                 isSos = isSos,
                 isLowBattery = lowBat,
                 isExtendedBle = isExtendedBle,
                 isMoving = moving,
                 priority = priority,
-                initialTtl = ttl,
+                initialTtl = clampedInitTtl,
                 sequenceNumber = sequenceNumber,
                 currentTtl = 0
             )
             val tag = computeAuthTagFromCanonicalHeader(canonicalHeader, rideSecretKey)
 
-            val fullBytes = ByteBuffer.allocate(PACKET_SIZE_BYTES)
-                .order(ByteOrder.BIG_ENDIAN)
-                .put(
-                    encodeHeaderBytes(
-                        shortId = shortId,
-                        latitude = latitude,
-                        longitude = longitude,
-                        speedKmh = speedKmh,
-                        bearingDegrees = bearingDegrees,
-                        batteryPercent = batteryPercent,
-                        isSos = isSos,
-                        isLowBattery = lowBat,
-                        isExtendedBle = isExtendedBle,
-                        isMoving = moving,
-                        priority = priority,
-                        initialTtl = ttl,
-                        sequenceNumber = sequenceNumber,
-                        currentTtl = ttl
-                    )
-                )
-                .putInt(tag)
-                .array()
-
-            return fromByteArray(fullBytes)
+            return MeshPacket(
+                shortId = shortId,
+                latitude = latMicro / 1e7,
+                longitude = lonMicro / 1e7,
+                speedKmh = clampedSpeed,
+                bearingDegrees = (bearingByte * 360f) / 256f,
+                batteryPercent = ((batteryNibble * 100f) / 15f).roundToInt(),
+                isSos = isSos,
+                isLowBattery = lowBat,
+                isExtendedBle = isExtendedBle,
+                isMoving = moving,
+                priority = priority,
+                sequenceNumber = sequenceNumber and MAX_SEQUENCE_NUMBER,
+                initialTtl = clampedInitTtl,
+                currentTtl = clampedInitTtl,
+                authTag = tag
+            )
         }
 
         fun fromByteArray(bytes: ByteArray): MeshPacket {
@@ -240,44 +246,93 @@ data class MeshPacket(
             sequenceNumber: Int,
             currentTtl: Int
         ): ByteArray {
-            val buffer = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
-            buffer.putShort(shortId.toShort())
-            buffer.putInt((latitude * 1e7).roundToInt())
-            buffer.putInt((longitude * 1e7).roundToInt())
-
             val clampedSpeed = speedKmh.coerceIn(0, 255)
             val normalizedBearing = (((bearingDegrees % 360f) + 360f) % 360f)
             val bearingByte = ((normalizedBearing / 360f) * 256f).roundToInt().coerceIn(0, 255)
-            buffer.put(clampedSpeed.toByte())
-            buffer.put(bearingByte.toByte())
-
             val batteryNibble = ((batteryPercent.coerceIn(0, 100) * 15f) / 100f).roundToInt().coerceIn(0, 15)
+            return encodeHeaderBytesFromQuantized(
+                shortId = shortId,
+                latMicro = (latitude * 1e7).roundToInt(),
+                lonMicro = (longitude * 1e7).roundToInt(),
+                clampedSpeed = clampedSpeed,
+                bearingByte = bearingByte,
+                batteryNibble = batteryNibble,
+                isSos = isSos,
+                isLowBattery = isLowBattery,
+                isExtendedBle = isExtendedBle,
+                isMoving = isMoving,
+                priority = priority,
+                initialTtl = initialTtl,
+                sequenceNumber = sequenceNumber,
+                currentTtl = currentTtl
+            )
+        }
+
+        private fun encodeHeaderBytesFromQuantized(
+            shortId: UShort,
+            latMicro: Int,
+            lonMicro: Int,
+            clampedSpeed: Int,
+            bearingByte: Int,
+            batteryNibble: Int,
+            isSos: Boolean,
+            isLowBattery: Boolean,
+            isExtendedBle: Boolean,
+            isMoving: Boolean,
+            priority: Transport.Priority,
+            initialTtl: Int,
+            sequenceNumber: Int,
+            currentTtl: Int
+        ): ByteArray {
+            val bytes = ByteArray(16)
+            val sid = shortId.toInt()
+            bytes[0] = (sid ushr 8).toByte()
+            bytes[1] = sid.toByte()
+            bytes[2] = (latMicro ushr 24).toByte()
+            bytes[3] = (latMicro ushr 16).toByte()
+            bytes[4] = (latMicro ushr 8).toByte()
+            bytes[5] = latMicro.toByte()
+            bytes[6] = (lonMicro ushr 24).toByte()
+            bytes[7] = (lonMicro ushr 16).toByte()
+            bytes[8] = (lonMicro ushr 8).toByte()
+            bytes[9] = lonMicro.toByte()
+            bytes[10] = clampedSpeed.toByte()
+            bytes[11] = bearingByte.toByte()
+
             var flagsNibble = 0
             if (isSos) flagsNibble = flagsNibble or 0b1000
             if (isLowBattery) flagsNibble = flagsNibble or 0b0100
             if (isExtendedBle) flagsNibble = flagsNibble or 0b0010
             if (isMoving) flagsNibble = flagsNibble or 0b0001
-            val batteryAndFlags = ((batteryNibble shl 4) or flagsNibble).toByte()
-            buffer.put(batteryAndFlags)
+            bytes[12] = ((batteryNibble shl 4) or flagsNibble).toByte()
 
-            val prioAndInitTtl = (((priority.ordinal and 0x07) shl 5) or (initialTtl and 0x1F)).toByte()
-            val seqAndCurrTtl = (((sequenceNumber and 0x0FFF) shl 4) or (currentTtl and 0x0F)).toShort()
-            buffer.put(prioAndInitTtl)
-            buffer.putShort(seqAndCurrTtl)
-            return buffer.array()
+            bytes[13] = (((priority.ordinal and 0x07) shl 5) or (initialTtl and 0x1F)).toByte()
+            val seqAndCurrTtl = ((sequenceNumber and 0x0FFF) shl 4) or (currentTtl and 0x0F)
+            bytes[14] = (seqAndCurrTtl ushr 8).toByte()
+            bytes[15] = seqAndCurrTtl.toByte()
+            return bytes
         }
 
         private fun computeAuthTagFromCanonicalHeader(
             canonical16Bytes: ByteArray,
             rideSecretKey: ByteArray
         ): Int {
-            val masked = canonical16Bytes.copyOf()
-            // Asegurar que los 4 bits bajos de currentTtl (byte 15) estén a 0 para que el tag sea invariante entre saltos
-            masked[15] = (masked[15].toInt() and 0xF0).toByte()
-            val mac = Mac.getInstance("HmacSHA256")
+            // Ensure low 4 bits of currentTtl (byte 15) are zeroed so the tag is invariant across hops.
+            val prevByte15 = canonical16Bytes[15]
+            val needsMask = (prevByte15.toInt() and 0x0F) != 0
+            if (needsMask) {
+                canonical16Bytes[15] = (prevByte15.toInt() and 0xF0).toByte()
+            }
+            val mac = threadLocalHmac.get()!!
             mac.init(SecretKeySpec(rideSecretKey, "HmacSHA256"))
-            val digest = mac.doFinal(masked)
-            return ByteBuffer.wrap(digest, 0, 4).order(ByteOrder.BIG_ENDIAN).int
+            val digest = mac.doFinal(canonical16Bytes)
+            if (needsMask) {
+                canonical16Bytes[15] = prevByte15
+            }
+            return ((digest[0].toInt() and 0xFF) shl 24) or
+                ((digest[1].toInt() and 0xFF) shl 16) or
+                ((digest[2].toInt() and 0xFF) shl 8) or
+                (digest[3].toInt() and 0xFF)
         }
     }
 }

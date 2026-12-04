@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,8 +33,8 @@ import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.PriorityQueue
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.crypto.AEADBadTagException
 import kotlin.math.roundToInt
@@ -187,7 +188,7 @@ class MeshRelayEngine(
     data class RssiSample(val timestampEpochMs: Long, val rssiDbm: Int)
 
     data class PacketLogEntry(
-        val timestampUtc: String,
+        val epochMs: Long,
         val senderShortId: Int,
         val sequenceNumber: Int,
         val ttl: Int,
@@ -199,7 +200,13 @@ class MeshRelayEngine(
         val advertisingMode: String = "BURST_1S",
         val advAddressSuffix: String? = null,
         val timestampNanos: Long? = null
-    )
+    ) {
+        @Volatile
+        private var formattedUtc: String? = null
+
+        val timestampUtc: String
+            get() = formattedUtc ?: formatUtc(epochMs).also { formattedUtc = it }
+    }
 
     /**
      * Reporte individual de tasa de entrega para cada par observado en la mesh.
@@ -290,16 +297,6 @@ class MeshRelayEngine(
         val voicePacketsDroppedBackpressure: Int = 0
     )
 
-    private data class QueuedRelay(
-        val packet: MeshPacket,
-        val enqueuedOrder: Long
-    ) : Comparable<QueuedRelay> {
-        override fun compareTo(other: QueuedRelay): Int {
-            val prioCmp = this.packet.priority.ordinal.compareTo(other.packet.priority.ordinal)
-            return if (prioCmp != 0) prioCmp else this.enqueuedOrder.compareTo(other.enqueuedOrder)
-        }
-    }
-
     private val seenKeys = object : LinkedHashMap<Long, Boolean>(dedupCapacity, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Boolean>?): Boolean {
             return size > dedupCapacity
@@ -310,7 +307,6 @@ class MeshRelayEngine(
     private val gapTracker = PeerGapTimeoutTracker(
         emissionIntervalProvider = heartbeatIntervalProvider
     )
-    private val relayQueue = PriorityQueue<QueuedRelay>()
     private val deviceModels = mutableMapOf(localDeviceModel to 1)
 
     /**
@@ -366,13 +362,11 @@ class MeshRelayEngine(
     }
 
     /**
-     * Resuelve el shortId de malla asociado al sufijo de dirección anunciado por un heartbeat
-     * autenticado. GattVoiceTransport lo usa para conectar SOLO con peers de la rodada y
-     * para elegir rol por shortId (la dirección Bluetooth local de Android es anonimizada).
+     * Resuelve en O(1) el shortId de malla asociado al sufijo de dirección anunciado por un
+     * heartbeat autenticado usando el índice inverso [addressSuffixToShortId].
      */
-    fun resolveShortIdForAddressSuffix(suffix: String): UShort? = synchronized(this) {
-        peerAddresses.entries.firstOrNull { it.value.contains(suffix) }?.key?.toUShort()
-    }
+    fun resolveShortIdForAddressSuffix(suffix: String): UShort? =
+        addressSuffixToShortId[suffix]
 
     /**
      * Cada VoicePacket tarda ~1,4 s en fragmentarse (5-6 fragmentos × 140 ms × 2 repeticiones).
@@ -1122,8 +1116,9 @@ class MeshRelayEngine(
     private var islandEvents: Int = 0
     private var wasInIslandState: Boolean = false
 
-    private val packetLogs = mutableListOf<PacketLogEntry>()
+    private val packetLogs = ArrayDeque<PacketLogEntry>(10_000)
     private val peerAddresses = mutableMapOf<Int, MutableSet<String>>()
+    private val addressSuffixToShortId = ConcurrentHashMap<String, UShort>()
 
     /**
      * P0.1: notifica el sufijo de dirección ya autenticado por el manifiesto. El transporte
@@ -1143,7 +1138,30 @@ class MeshRelayEngine(
         get() = collectJob?.isActive == true
 
     private val _metrics = MutableStateFlow(buildReport())
-    val metrics: StateFlow<MeshFieldReport> = _metrics.asStateFlow()
+    @Volatile
+    private var metricsDirty: Boolean = false
+    @Volatile
+    private var lastMetricsEmitNanos: Long = 0L
+    @Volatile
+    var metricsThrottleMs: Long = 250L
+
+    private val _metricsView: StateFlow<MeshFieldReport> = object : StateFlow<MeshFieldReport> {
+        override val value: MeshFieldReport
+            get() {
+                if (metricsDirty) {
+                    flushMetricsIfDirty()
+                }
+                return _metrics.value
+            }
+
+        override val replayCache: List<MeshFieldReport>
+            get() = listOf(value)
+
+        override suspend fun collect(collector: FlowCollector<MeshFieldReport>): Nothing =
+            _metrics.collect(collector)
+    }
+
+    val metrics: StateFlow<MeshFieldReport> get() = _metricsView
 
     private val _peers = MutableStateFlow<Map<UShort, PeerTrack>>(emptyMap())
     val peers: StateFlow<Map<UShort, PeerTrack>> = _peers.asStateFlow()
@@ -1174,19 +1192,30 @@ class MeshRelayEngine(
 
     private fun logPacketEntryLocked(entry: PacketLogEntry) {
         if (packetLogs.size >= 10_000) {
-            packetLogs.removeAt(0)
+            packetLogs.removeFirst()
         }
-        packetLogs.add(entry)
+        packetLogs.addLast(entry)
     }
 
     fun getPacketLogs(): List<PacketLogEntry> = synchronized(this) { packetLogs.toList() }
 
     fun exportPacketsCsv(): String {
         val entries = getPacketLogs()
-        val sb = StringBuilder()
+        val sb = StringBuilder(entries.size * 96 + 128)
         sb.append("timestamp_utc,sender_short_id,sequence_number,ttl,hops,rssi_dbm,transport_mode,is_duplicate,direction,advertising_mode,adv_addr_suffix,timestamp_nanos\n")
         for (e in entries) {
-            sb.append("${e.timestampUtc},${e.senderShortId},${e.sequenceNumber},${e.ttl},${e.hops},${e.rssi ?: ""},${e.transportMode},${e.isDuplicate},${e.direction},${e.advertisingMode},${e.advAddressSuffix ?: ""},${e.timestampNanos ?: ""}\n")
+            sb.append(e.timestampUtc).append(',')
+                .append(e.senderShortId).append(',')
+                .append(e.sequenceNumber).append(',')
+                .append(e.ttl).append(',')
+                .append(e.hops).append(',')
+                .append(e.rssi ?: "").append(',')
+                .append(e.transportMode).append(',')
+                .append(e.isDuplicate).append(',')
+                .append(e.direction).append(',')
+                .append(e.advertisingMode).append(',')
+                .append(e.advAddressSuffix ?: "").append(',')
+                .append(e.timestampNanos ?: "").append('\n')
         }
         return sb.toString()
     }
@@ -1291,7 +1320,7 @@ class MeshRelayEngine(
             packetsEmitted++
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = formatUtc(System.currentTimeMillis()),
+                    epochMs = System.currentTimeMillis(),
                     senderShortId = localShortId.toInt(),
                     sequenceNumber = header.sequenceNum.toInt(),
                     ttl = header.currentTtl,
@@ -1349,13 +1378,13 @@ class MeshRelayEngine(
             rideSecretKey = rideSecretKey
         )
 
-        val utcIso = formatUtc(System.currentTimeMillis())
+        val nowMs = System.currentTimeMillis()
         synchronized(this) {
             seenKeys[packet.dedupKey] = true
             packetsEmitted++
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = utcIso,
+                    epochMs = nowMs,
                     senderShortId = localShortId.toInt(),
                     sequenceNumber = seq,
                     ttl = ttl,
@@ -1402,13 +1431,13 @@ class MeshRelayEngine(
             rideSecretKey = rideSecretKey
         )
 
-        val utcIso = formatUtc(System.currentTimeMillis())
+        val nowMs = System.currentTimeMillis()
         synchronized(this) {
             seenKeys[packet.dedupKey] = true
             packetsEmitted++
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = utcIso,
+                    epochMs = nowMs,
                     senderShortId = localShortId.toInt(),
                     sequenceNumber = seq,
                     ttl = ttl,
@@ -1455,13 +1484,13 @@ class MeshRelayEngine(
             rideSecretKey = rideSecretKey
         )
 
-        val utcIso = formatUtc(System.currentTimeMillis())
+        val nowMs = System.currentTimeMillis()
         synchronized(this) {
             seenKeys[packet.dedupKey] = true
             packetsEmitted++
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = utcIso,
+                    epochMs = nowMs,
                     senderShortId = localShortId.toInt(),
                     sequenceNumber = seq,
                     ttl = ttl,
@@ -1509,13 +1538,13 @@ class MeshRelayEngine(
             rideSecretKey = rideSecretKey
         )
 
-        val utcIso = formatUtc(System.currentTimeMillis())
+        val nowMs = System.currentTimeMillis()
         synchronized(this) {
             seenKeys[packet.dedupKey] = true
             packetsEmitted++
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = utcIso,
+                    epochMs = nowMs,
                     senderShortId = localShortId.toInt(),
                     sequenceNumber = seq,
                     ttl = ttl,
@@ -1571,7 +1600,7 @@ class MeshRelayEngine(
             packetsEmitted++
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = formatUtc(System.currentTimeMillis()),
+                    epochMs = System.currentTimeMillis(),
                     senderShortId = localShortId.toInt(),
                     sequenceNumber = seq,
                     ttl = 5,
@@ -1636,7 +1665,7 @@ class MeshRelayEngine(
             packetsEmitted++
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = formatUtc(System.currentTimeMillis()),
+                    epochMs = System.currentTimeMillis(),
                     senderShortId = localShortId.toInt(),
                     sequenceNumber = packet.header.sequenceNum.toInt(),
                     ttl = packet.header.currentTtl,
@@ -1774,10 +1803,11 @@ class MeshRelayEngine(
         var decodedAnnouncedSignal: AnnouncedMeshSignal? = null
         var decodedConvoySignal: IncomingConvoySignal? = null
         var decodedRideLifecycleEvent: IncomingRideLifecycleEvent? = null
-        val utcIso = formatUtc(nowEpochMs)
+        val nowMs = nowEpochMs
         synchronized(this) {
             if (!senderAddressSuffix.isNullOrBlank()) {
                 peerAddresses.getOrPut(packet.shortId.toInt()) { mutableSetOf() }.add(senderAddressSuffix)
+                addressSuffixToShortId[senderAddressSuffix] = packet.shortId
                 // Avisar tras la validación de manifiesto/firma que ya ocurrió más arriba.
                 // Los listeners solo encolan trabajo; no deben bloquear este lock.
                 authenticatedPeerAddressListeners.toList().forEach { listener ->
@@ -1788,7 +1818,7 @@ class MeshRelayEngine(
             val isDuplicate = seenKeys.containsKey(packet.dedupKey)
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = utcIso,
+                    epochMs = nowMs,
                     senderShortId = packet.shortId.toInt(),
                     sequenceNumber = packet.sequenceNumber,
                     ttl = packet.currentTtl,
@@ -1805,7 +1835,7 @@ class MeshRelayEngine(
 
             if (isDuplicate) {
                 duplicatesDropped++
-                refreshStateFlowsLocked()
+                refreshStateFlowsLocked(peersChanged = false)
                 return RelayDecision.DroppedDuplicate
             }
             seenKeys[packet.dedupKey] = true
@@ -1945,11 +1975,11 @@ class MeshRelayEngine(
         } else {
             relay.toByteArray()
         }
-        val utcIsoRelay = formatUtc(System.currentTimeMillis())
+        val relayEpochMs = System.currentTimeMillis()
         synchronized(this) {
             logPacketEntryLocked(
                 PacketLogEntry(
-                    timestampUtc = utcIsoRelay,
+                    epochMs = relayEpochMs,
                     senderShortId = relay.shortId.toInt(),
                     sequenceNumber = relay.sequenceNumber,
                     ttl = relay.currentTtl,
@@ -2041,7 +2071,7 @@ class MeshRelayEngine(
                 wasInIslandState = false
             }
 
-            refreshStateFlowsLocked()
+            refreshStateFlowsLocked(peersChanged = true, forceMetricsEmit = true)
         }
         return newlyLost
     }
@@ -2049,7 +2079,7 @@ class MeshRelayEngine(
     fun registerPeerDeviceModel(model: String) {
         synchronized(this) {
             deviceModels[model] = (deviceModels[model] ?: 0) + 1
-            refreshStateFlowsLocked()
+            refreshStateFlowsLocked(peersChanged = false, forceMetricsEmit = true)
         }
     }
 
@@ -2083,7 +2113,7 @@ class MeshRelayEngine(
                     isLost = initialExpectedBeats >= LOST_THRESHOLD_BEATS,
                     lastHops = 0
                 )
-                refreshStateFlowsLocked()
+                refreshStateFlowsLocked(peersChanged = true, forceMetricsEmit = true)
             }
         }
     }
@@ -2178,15 +2208,34 @@ class MeshRelayEngine(
         )
     }
 
-    private fun refreshStateFlows() {
+    private fun flushMetricsIfDirty() {
         synchronized(this) {
-            refreshStateFlowsLocked()
+            if (metricsDirty) {
+                _metrics.value = buildReport()
+                metricsDirty = false
+                lastMetricsEmitNanos = System.nanoTime()
+            }
         }
     }
 
-    private fun refreshStateFlowsLocked() {
-        _peers.value = peerMap.toMap()
-        _metrics.value = buildReport()
+    private fun refreshStateFlows(peersChanged: Boolean = false, forceMetricsEmit: Boolean = false) {
+        synchronized(this) {
+            refreshStateFlowsLocked(peersChanged = peersChanged, forceMetricsEmit = forceMetricsEmit)
+        }
+    }
+
+    private fun refreshStateFlowsLocked(peersChanged: Boolean = true, forceMetricsEmit: Boolean = false) {
+        if (peersChanged) {
+            _peers.value = peerMap.toMap()
+        }
+        metricsDirty = true
+        val nowNanos = System.nanoTime()
+        val throttleNanos = metricsThrottleMs * 1_000_000L
+        if (forceMetricsEmit || throttleNanos <= 0L || (nowNanos - lastMetricsEmitNanos) >= throttleNanos) {
+            _metrics.value = buildReport()
+            metricsDirty = false
+            lastMetricsEmitNanos = nowNanos
+        }
     }
 
     private fun buildReport(): MeshFieldReport {

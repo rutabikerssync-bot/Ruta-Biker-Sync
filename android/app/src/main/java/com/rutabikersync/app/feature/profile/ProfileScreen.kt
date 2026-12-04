@@ -305,25 +305,16 @@ fun ProfileScreen(
     val pinColor = runCatching { Color(android.graphics.Color.parseColor(profile.pinColorHex)) }
         .getOrDefault(Color(0xFFE5B869))
 
-    // Decodificación de la foto de perfil en Base64
-    val avatarBitmap = remember(profile.photoBase64) {
-        if (!profile.photoBase64.isNullOrBlank()) {
-            runCatching {
-                val bytes = Base64.decode(profile.photoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else null
-    }
+    // Decodificación asíncrona y cacheada de las fotos de perfil y moto (fuera del hilo Main)
+    val avatarBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = profile.photoBase64,
+        maxDimPx = 256
+    )
 
-    // Decodificación de la foto de la moto en Base64
-    val motoBitmap = remember(profile.motorcyclePhotoBase64) {
-        if (!profile.motorcyclePhotoBase64.isNullOrBlank()) {
-            runCatching {
-                val bytes = Base64.decode(profile.motorcyclePhotoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else null
-    }
+    val motoBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = profile.motorcyclePhotoBase64,
+        maxDimPx = 512
+    )
 
     Column(
         modifier = Modifier

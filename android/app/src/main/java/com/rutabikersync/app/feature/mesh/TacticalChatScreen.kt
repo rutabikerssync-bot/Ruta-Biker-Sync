@@ -534,15 +534,10 @@ fun TacticalMessageBubble(
         peerFullName?.takeIf { it.isNotBlank() } ?: msg.senderName
     }
 
-    val avatarBitmap = remember(peerAvatar) {
-        val raw = peerAvatar?.takeIf { it.isNotBlank() } ?: return@remember null
-        try {
-            val bytes = Base64.decode(raw, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } catch (_: Throwable) {
-            null
-        }
-    }
+    val avatarBitmap = com.rutabikersync.app.core.ui.rememberCachedBase64Bitmap(
+        base64 = peerAvatar,
+        maxDimPx = 128
+    )
 
     val initials = remember(resolvedName) {
         val parts = resolvedName.trim().split("\\s+".toRegex()).filter { it.isNotBlank() }

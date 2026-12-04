@@ -209,7 +209,7 @@ fun OfflineMapsScreen(
                             modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
-                    items(customRegions) { region ->
+                    items(customRegions, key = { it.id }) { region ->
                         OfflineRegionCard(
                             region = region,
                             progress = progressMap[region.id],

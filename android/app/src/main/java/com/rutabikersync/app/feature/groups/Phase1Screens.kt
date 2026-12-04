@@ -1314,29 +1314,10 @@ private fun GroupDetailScreenD3(
         }
     }
 
-    val logoBitmap = remember(group.logoCustomUri) {
-        group.logoCustomUri?.let { path ->
-            try {
-                if (path.startsWith("data:image") || (path.length > 200 && !path.startsWith("/") && !path.startsWith("content:"))) {
-                    val base64Str = if (path.contains(",")) path.substringAfter(",") else path
-                    val decodedBytes = android.util.Base64.decode(base64Str, android.util.Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)?.asImageBitmap()
-                } else {
-                    val file = File(path)
-                    if (file.exists()) {
-                        BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                    } else {
-                        val uri = Uri.parse(path)
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
+    val logoBitmap = com.rutabikersync.app.core.ui.rememberCachedImageSource(
+        source = group.logoCustomUri,
+        maxDimPx = 256
+    )
 
     val eligibility = remember(group.foundationDate) {
         evaluateDirectivaEligibility(group.foundationDate)
@@ -2558,24 +2539,10 @@ private fun ClubProfileEditDialog(
         evaluateDirectivaEligibility(formattedFoundationDateStr)
     }
 
-    val dialogLogoBitmap = remember(group.logoCustomUri) {
-        group.logoCustomUri?.let { path ->
-            try {
-                if (path.startsWith("data:image") || (path.length > 200 && !path.startsWith("/") && !path.startsWith("content:"))) {
-                    val base64Str = if (path.contains(",")) path.substringAfter(",") else path
-                    val decodedBytes = android.util.Base64.decode(base64Str, android.util.Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)?.asImageBitmap()
-                } else {
-                    val file = File(path)
-                    if (file.exists()) {
-                        BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                    } else null
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
+    val dialogLogoBitmap = com.rutabikersync.app.core.ui.rememberCachedImageSource(
+        source = group.logoCustomUri,
+        maxDimPx = 256
+    )
 
     val outlinedColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = Color(0xFFD4AF37),

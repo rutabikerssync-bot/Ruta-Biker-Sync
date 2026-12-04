@@ -170,22 +170,49 @@ object SensitiveFrameEnvelope {
     /**
      * Guardia LRU de nonces. Comprobar antes de descifrar; registrar solo después de
      * que el tag AEAD haya sido válido para no envenenar la caché con nonces forjados.
+     *
+     * Usa clave compacta de 96 bits ([NonceKey]) sin formateo hexadecimal ni Strings.
      */
     class ReplayGuard(private val capacity: Int = 2048) {
 
-        private val seen = object : LinkedHashMap<String, Boolean>(capacity, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+        private data class NonceKey(val hi: Long, val lo: Int)
+
+        private val seen = object : LinkedHashMap<NonceKey, Boolean>(capacity, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<NonceKey, Boolean>?): Boolean =
                 size > capacity
         }
 
-        private fun ByteArray.asKey(): String = joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        private fun ByteArray.toNonceKey(): NonceKey {
+            if (size == NONCE_SIZE_BYTES) {
+                val hi = ((this[0].toLong() and 0xFFL) shl 56) or
+                    ((this[1].toLong() and 0xFFL) shl 48) or
+                    ((this[2].toLong() and 0xFFL) shl 40) or
+                    ((this[3].toLong() and 0xFFL) shl 32) or
+                    ((this[4].toLong() and 0xFFL) shl 24) or
+                    ((this[5].toLong() and 0xFFL) shl 16) or
+                    ((this[6].toLong() and 0xFFL) shl 8) or
+                    (this[7].toLong() and 0xFFL)
+                val lo = ((this[8].toInt() and 0xFF) shl 24) or
+                    ((this[9].toInt() and 0xFF) shl 16) or
+                    ((this[10].toInt() and 0xFF) shl 8) or
+                    (this[11].toInt() and 0xFF)
+                return NonceKey(hi, lo)
+            }
+            var h1 = 1469598103934665603L
+            var h2 = 2166136261.toInt()
+            for (b in this) {
+                h1 = (h1 xor (b.toLong() and 0xFFL)) * 1099511628211L
+                h2 = (h2 xor (b.toInt() and 0xFF)) * 16777619
+            }
+            return NonceKey(h1, h2)
+        }
 
         @Synchronized
-        fun isReplay(nonce: ByteArray): Boolean = seen.containsKey(nonce.asKey())
+        fun isReplay(nonce: ByteArray): Boolean = seen.containsKey(nonce.toNonceKey())
 
         @Synchronized
         fun registerIfNew(nonce: ByteArray): Boolean {
-            val key = nonce.asKey()
+            val key = nonce.toNonceKey()
             if (seen.containsKey(key)) return false
             seen[key] = true
             return true

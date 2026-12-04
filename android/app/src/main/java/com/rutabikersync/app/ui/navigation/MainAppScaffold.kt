@@ -114,6 +114,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import com.rutabikersync.app.core.uxtest.UxTestTracker
@@ -156,8 +158,20 @@ fun MainAppScaffold(
     var enteredPin by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf(false) }
     val uxParticipant by UxTestTracker.participantId.collectAsState()
-    val rideState by RideService.sharedState.collectAsState()
-    val isRideActive = rideState.lifecycleState == RideLifecycleState.RUNNING || rideState.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+    val isRideActiveFlow = remember {
+        RideService.sharedState
+            .map {
+                it.lifecycleState == RideLifecycleState.RUNNING ||
+                    it.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+            }
+            .distinctUntilChanged()
+    }
+    val isRideActive by isRideActiveFlow.collectAsState(
+        initial = RideService.sharedState.value.let {
+            it.lifecycleState == RideLifecycleState.RUNNING ||
+                it.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+        }
+    )
     val isFullscreenCockpit = isRideActive || showLiveMapPreview
 
     val promoRepository = remember { com.rutabikersync.app.feature.promo.PromoBannerRepository(context) }
@@ -738,9 +752,24 @@ private fun RidesReleaseHomeScreen(
     val context = LocalContext.current
     val startRideScope = rememberCoroutineScope()
     val activity = context as? Activity
-    val rideState by RideService.sharedState.collectAsState()
-    val rideActiveNow = rideState.lifecycleState == RideLifecycleState.RUNNING ||
-        rideState.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+    val rideUiSummaryFlow = remember {
+        RideService.sharedState
+            .map {
+                val active = it.lifecycleState == RideLifecycleState.RUNNING ||
+                    it.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+                active to it.lastStartError
+            }
+            .distinctUntilChanged()
+    }
+    val rideUiSummary by rideUiSummaryFlow.collectAsState(
+        initial = RideService.sharedState.value.let {
+            val active = it.lifecycleState == RideLifecycleState.RUNNING ||
+                it.lifecycleState == RideLifecycleState.CONFIRMING_STOP
+            active to it.lastStartError
+        }
+    )
+    val rideActiveNow = rideUiSummary.first
+    val lastRideStartError = rideUiSummary.second
     val currentRide by RideScheduleRepository.currentRide.collectAsState()
     val groups by phase1ViewModel.repository.groups.collectAsState()
     val currentUser by phase1ViewModel.repository.currentUser.collectAsState()
@@ -1216,7 +1245,7 @@ private fun RidesReleaseHomeScreen(
         }
 
         // Manejo de advertencias de permisos o errores
-        (startErrorBroadcastMessage ?: rideState.lastStartError)?.let { errorMsg ->
+        (startErrorBroadcastMessage ?: lastRideStartError)?.let { errorMsg ->
             Text(
                 text = "⚠ $errorMsg",
                 color = Color(0xFFD92D35),

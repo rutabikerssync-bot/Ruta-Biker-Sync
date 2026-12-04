@@ -46,12 +46,19 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class BleAdvTransport(
     context: Context,
-    @Volatile var modeOverride: TransportModeOverride? = null,
+    modeOverride: TransportModeOverride? = null,
     @Volatile var advertisingBurstDurationMs: Int = DEFAULT_ADVERTISING_BURST_DURATION_MS,
     @Volatile var txRxRole: TxRxRole = TxRxRole.BOTH,
     @Volatile var unfilteredScanDiagnostic: Boolean = false,
     @Volatile var advertisingDeliveryMode: AdvertisingDeliveryMode = AdvertisingDeliveryMode.BURST
 ) : Transport {
+
+    @Volatile
+    var modeOverride: TransportModeOverride? = modeOverride
+        set(value) {
+            field = value
+            updateResolvedModeCache(cachedCapabilities)
+        }
 
     enum class AdvertisingDeliveryMode(val code: String, val displayLabel: String) {
         BURST("BURST_1S", "RÁFAGA 1 s"),
@@ -243,11 +250,57 @@ class BleAdvTransport(
     )
     override val incomingPackets: Flow<Transport.IncomingPacket> = _incomingPackets.asSharedFlow()
 
+    @Volatile
+    private var cachedCapabilities: BleCapabilities? = null
+
+    @Volatile
+    private var cachedEffectiveMode: String = "UNSUPPORTED"
+
+    @Volatile
+    private var cachedTransportName: String = "BleAdvTransport(UNSUPPORTED)"
+
+    @Volatile
+    private var scanWorkerScope: kotlinx.coroutines.CoroutineScope? = null
+
+    private fun updateResolvedModeCache(caps: BleCapabilities?) {
+        val resolved = (caps ?: cachedCapabilities ?: queryCapabilities(forceRefresh = true))
+            .resolveEffectiveMode(modeOverride)
+        cachedEffectiveMode = resolved
+        cachedTransportName = "BleAdvTransport($resolved)"
+    }
+
     val effectiveMode: String
-        get() = queryCapabilities().resolveEffectiveMode(modeOverride)
+        get() {
+            if (cachedCapabilities == null) {
+                refreshCapabilitiesCache()
+            }
+            return cachedEffectiveMode
+        }
 
     override val name: String
-        get() = "BleAdvTransport($effectiveMode)"
+        get() {
+            if (cachedCapabilities == null) {
+                refreshCapabilitiesCache()
+            }
+            return cachedTransportName
+        }
+
+    /** Refreshes the cached capabilities and mode string (safe to call from start() or diagnostics). */
+    fun refreshCapabilitiesCache(): BleCapabilities {
+        val fresh = queryCapabilities(forceRefresh = true)
+        cachedCapabilities = fresh
+        updateResolvedModeCache(fresh)
+        return fresh
+    }
+
+    /** Builds hardware ScanFilter for company ID 0x5242 unless diagnostic unfiltered scan is active. */
+    internal fun buildScanFilters(): List<ScanFilter> {
+        val builder = ScanFilter.Builder()
+        if (!unfilteredScanDiagnostic) {
+            builder.setManufacturerData(0x5242, ByteArray(0), ByteArray(0))
+        }
+        return listOf(builder.build())
+    }
 
     private var activeLegacyCallback: AdvertiseCallback? = null
 
@@ -349,7 +402,10 @@ class BleAdvTransport(
             "ADVERTISE_TX_POWER_HIGH (+1 dBm nominal)"
         }
 
-    fun queryCapabilities(): BleCapabilities {
+    fun queryCapabilities(forceRefresh: Boolean = false): BleCapabilities {
+        if (!forceRefresh) {
+            cachedCapabilities?.let { return it }
+        }
         val adapter = bluetoothAdapter ?: return BleCapabilities(
             bluetoothSupported = false,
             bluetoothEnabled = false,
@@ -358,7 +414,10 @@ class BleAdvTransport(
             le2MPhySupported = false,
             codedPhySupported = false,
             maxAdvertisingDataLength = 0
-        )
+        ).also {
+            cachedCapabilities = it
+            updateResolvedModeCache(it)
+        }
         return BleCapabilities(
             bluetoothSupported = true,
             bluetoothEnabled = adapter.isEnabled,
@@ -367,43 +426,34 @@ class BleAdvTransport(
             le2MPhySupported = runCatching { adapter.isLe2MPhySupported }.getOrDefault(false),
             codedPhySupported = adapter.isLeCodedPhySupported,
             maxAdvertisingDataLength = runCatching { adapter.leMaximumAdvertisingDataLength }.getOrDefault(0)
-        )
+        ).also {
+            cachedCapabilities = it
+            updateResolvedModeCache(it)
+        }
     }
 
     @SuppressLint("MissingPermission")
     override suspend fun start() {
         val adapter = bluetoothAdapter ?: return
-        if (!adapter.isEnabled) return
+        val caps = refreshCapabilitiesCache()
+        if (!caps.bluetoothEnabled) return
         advertiser = adapter.bluetoothLeAdvertiser
         scanner = adapter.bluetoothLeScanner
+        if (scanWorkerScope == null) {
+            scanWorkerScope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob()
+            )
+        }
 
         scanningDesired = txRxRole != TxRxRole.TX_ONLY
         if (scanningDesired) {
-            val filter = ScanFilter.Builder().build() // Filtro abierto: filtrado por MESH_SERVICE_UUID en software (línea 670)
-
-        val settingsBuilder = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setReportDelay(0L)
-            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-            .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
-            .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-
-        val mode = effectiveMode
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            adapter.isLeExtendedAdvertisingSupported
-        ) {
-            settingsBuilder.setLegacy(false)
-            settingsBuilder.setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            settingsBuilder.setLegacy(true)
-            settingsBuilder.setPhy(BluetoothDevice.PHY_LE_1M)
-        }
-
+            val filters = buildScanFilters()
+            val mode = cachedEffectiveMode
             lastScanRxEpochMs = System.currentTimeMillis() // base: se considera "justo arrancado"
             scanStartsCount++
             Log.i(TAG, "startScan (invocation #$scanStartsCount) mode=$mode diagnostic=$unfilteredScanDiagnostic")
             runCatching {
-                scanner?.startScan(listOf(filter), settingsBuilder.build(), scanCallback)
+                scanner?.startScan(filters, buildScanSettings(), scanCallback)
             }.onFailure { ex ->
                 scanFailuresCount++
                 val desc = "START_SCAN_THREW: ${ex.message}"
@@ -457,7 +507,7 @@ class BleAdvTransport(
                 lastScanRxEpochMs = System.currentTimeMillis()
                 runCatching {
                     scanStartsCount++
-                    sc.startScan(listOf(ScanFilter.Builder().build()), buildScanSettings(), scanCallback)
+                    sc.startScan(buildScanFilters(), buildScanSettings(), scanCallback)
                 }.onFailure { ex ->
                     scanFailuresCount++
                     val desc = "WATCHDOG_RESTART_SCAN_THREW: ${ex.message}"
@@ -500,6 +550,8 @@ class BleAdvTransport(
             watchdogScope = null
             ownsWatchdogScope = false
         }
+        scanWorkerScope?.cancel()
+        scanWorkerScope = null
         runCatching {
             scanner?.stopScan(scanCallback)
             activeLegacyCallback?.let { advertiser?.stopAdvertising(it) }
@@ -960,71 +1012,81 @@ class BleAdvTransport(
         }
     }
 
+    private fun processScannedManufacturerPayload(
+        raw: ByteArray,
+        rssi: Int,
+        rawAddr: String?,
+        timestampNanos: Long?,
+        logDiag: Boolean
+    ) {
+        if (logDiag) {
+            logFragmentRxDiag(raw, rssi)
+        }
+        val bytes = fragmentReassembler.feed(raw)
+        logFragmentReassemblyDiag()
+        if (bytes == null) return
+        // Solo un payload completo mata la sequía. Un fragmento suelto NO debe
+        // reiniciar el watchdog: es exactamente el patrón que dejó a REDMI sin RX.
+        lastScanRxEpochMs = System.currentTimeMillis()
+        consecutiveScanFailures = 0
+        if (logDiag && bytes !== raw) {
+            Log.i(TAG, "FragmentReassembled bytes=${bytes.size} rssi=$rssi")
+        }
+        // P0.1: MAC siempre; identidad solo si el engine ya la autenticó.
+        peerAddressHint(rawAddr, bytes)?.let { (address, shortId) ->
+            runCatching { onPeerAddressDiscovered?.invoke(address, shortId) }
+                .onFailure { Log.w(TAG, "onPeerAddressDiscovered falló: ${it.message}") }
+        }
+        val addrSuffix = rawAddr?.let {
+            if (it.length >= 5 && it.contains(':')) it.takeLast(5) else it.takeLast(4)
+        }
+        val pkt = Transport.IncomingPacket(
+            bytes = bytes,
+            rssi = rssi,
+            timestampEpochMs = System.currentTimeMillis(),
+            senderAddressSuffix = addrSuffix,
+            scanTimestampNanos = timestampNanos
+        )
+        _incomingPackets.tryEmit(pkt)
+        _incoming.tryEmit(bytes)
+    }
+
     private val scanCallback: ScanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult?) {
             val sr = result?.scanRecord
-            val raw = sr?.getManufacturerSpecificData(0x5242) ?: return
+            val raw = sr?.getManufacturerSpecificData(0x5242)?.copyOf() ?: return
             val rssi = result.rssi
-            logFragmentRxDiag(raw, rssi)
-            val bytes = fragmentReassembler.feed(raw)
-            logFragmentReassemblyDiag()
-            if (bytes == null) return
-            // Solo un payload completo mata la sequía. Un fragmento suelto NO debe
-            // reiniciar el watchdog: es exactamente el patrón que dejó a REDMI sin RX.
-            lastScanRxEpochMs = System.currentTimeMillis()
-            consecutiveScanFailures = 0
-            if (bytes !== raw) {
-                Log.i(TAG, "FragmentReassembled bytes=${bytes.size} rssi=$rssi")
-            }
             val rawAddr = runCatching { result.device?.address }.getOrNull()
-            // P0.1: MAC siempre; identidad solo si el engine ya la autenticó.
-            peerAddressHint(rawAddr, bytes)?.let { (address, shortId) ->
-                runCatching { onPeerAddressDiscovered?.invoke(address, shortId) }
-                    .onFailure { Log.w(TAG, "onPeerAddressDiscovered falló: ${it.message}") }
-            }
-            val addrSuffix = rawAddr?.let {
-                if (it.length >= 5 && it.contains(':')) it.takeLast(5) else it.takeLast(4)
-            }
             val timestampNanos = result.timestampNanos.takeIf { it > 0L }
-            val pkt = Transport.IncomingPacket(
-                bytes = bytes,
-                rssi = rssi,
-                timestampEpochMs = System.currentTimeMillis(),
-                senderAddressSuffix = addrSuffix,
-                scanTimestampNanos = timestampNanos
-            )
-            _incomingPackets.tryEmit(pkt)
-            _incoming.tryEmit(bytes)
+            val worker = scanWorkerScope
+            if (worker != null) {
+                worker.launch {
+                    processScannedManufacturerPayload(raw, rssi, rawAddr, timestampNanos, logDiag = true)
+                }
+            } else {
+                processScannedManufacturerPayload(raw, rssi, rawAddr, timestampNanos, logDiag = true)
+            }
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>?) {
-            results?.forEach { res ->
-                val raw = res.scanRecord?.getManufacturerSpecificData(0x5242) ?: return@forEach
-                val bytes = fragmentReassembler.feed(raw)
-                logFragmentReassemblyDiag()
-                if (bytes == null) return@forEach
-                lastScanRxEpochMs = System.currentTimeMillis()
-                consecutiveScanFailures = 0
+            val batch = results?.mapNotNull { res ->
+                val raw = res.scanRecord?.getManufacturerSpecificData(0x5242)?.copyOf() ?: return@mapNotNull null
                 val rssi = res.rssi
                 val rawAddr = runCatching { res.device?.address }.getOrNull()
-                // Igual que en onScanResult: MAC siempre, identidad nunca desde el cifrado.
-                peerAddressHint(rawAddr, bytes)?.let { (address, shortId) ->
-                    runCatching { onPeerAddressDiscovered?.invoke(address, shortId) }
-                        .onFailure { Log.w(TAG, "onPeerAddressDiscovered falló: ${it.message}") }
-                }
-                val addrSuffix = rawAddr?.let {
-                    if (it.length >= 5 && it.contains(':')) it.takeLast(5) else it.takeLast(4)
-                }
                 val timestampNanos = res.timestampNanos.takeIf { it > 0L }
-                val pkt = Transport.IncomingPacket(
-                    bytes = bytes,
-                    rssi = rssi,
-                    timestampEpochMs = System.currentTimeMillis(),
-                    senderAddressSuffix = addrSuffix,
-                    scanTimestampNanos = timestampNanos
-                )
-                _incomingPackets.tryEmit(pkt)
-                _incoming.tryEmit(bytes)
+                Triple(raw, rssi, rawAddr to timestampNanos)
+            } ?: return
+            if (batch.isEmpty()) return
+            val worker = scanWorkerScope
+            val runBatch: () -> Unit = {
+                for ((raw, rssi, meta) in batch) {
+                    processScannedManufacturerPayload(raw, rssi, meta.first, meta.second, logDiag = false)
+                }
+            }
+            if (worker != null) {
+                worker.launch { runBatch() }
+            } else {
+                runBatch()
             }
         }
 
@@ -1061,7 +1123,7 @@ class BleAdvTransport(
                 runCatching {
                     sc.stopScan(scanCallback)
                     scanStartsCount++
-                    sc.startScan(listOf(ScanFilter.Builder().build()), buildScanSettings(), scanCallback)
+                    sc.startScan(buildScanFilters(), buildScanSettings(), scanCallback)
                     lastScanRxEpochMs = System.currentTimeMillis()
                     Log.i(TAG, "ScanCallback reintentado tras ${delayMs}ms (restart #$scanStartsCount)")
                 }.onFailure { ex ->
