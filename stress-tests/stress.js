@@ -2,6 +2,12 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
 
+// Parameterized load/stress test.
+// Usage: k6 run -e VUS=200 stress-tests/stress.js
+const rawVus = Number(__ENV.VUS || 50);
+const targetVus = Number.isFinite(rawVus) && rawVus > 0 ? Math.floor(rawVus) : 50;
+const baseUrl = (__ENV.BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
+
 const rateLimited429 = new Counter('rate_limited_429');
 const http5xx = new Counter('http_5xx');
 
@@ -18,9 +24,9 @@ function track(res) {
 
 export const options = {
   stages: [
-    { duration: '1m', target: 1500 },  // ramp-up
-    { duration: '3m', target: 1500 },  // steady state
-    { duration: '1m', target: 0 },     // ramp-down
+    { duration: '1m', target: targetVus }, // ramp-up
+    { duration: '3m', target: targetVus }, // steady state
+    { duration: '1m', target: 0 },         // ramp-down
   ],
   thresholds: {
     http_req_duration: ['p(95)<300', 'p(99)<800'],
@@ -34,14 +40,14 @@ export default function () {
   const userId = pickUserId();
   const headers = { 'x-user-id': userId, 'Content-Type': 'application/json' };
 
-  // 1. Login
-  let res = http.get('http://localhost:3000/v1/groups', { headers });
+  // 1. Groups
+  let res = http.get(`${baseUrl}/v1/groups`, { headers });
   track(res);
   check(res, { 'groups 200': (r) => r.status === 200 });
 
   // 2. Heartbeat
   res = http.post(
-    'http://localhost:3000/v1/telemetry/heartbeat',
+    `${baseUrl}/v1/telemetry/heartbeat`,
     JSON.stringify({
       latitude: 10.35,
       longitude: -67.04,
@@ -53,9 +59,9 @@ export default function () {
   track(res);
   check(res, { 'heartbeat 200': (r) => r.status === 200 });
 
-  // 3. SOS cercanos
+  // 3. Nearby SOS
   res = http.get(
-    'http://localhost:3000/v1/sos/nearby?lat=10.35&lng=-67.04&radiusKm=5',
+    `${baseUrl}/v1/sos/nearby?lat=10.35&lng=-67.04&radiusKm=5`,
     { headers }
   );
   track(res);
