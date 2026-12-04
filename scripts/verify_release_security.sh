@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -28,59 +28,41 @@ ok "sin cleartext y networkSecurityConfig presente en manifest(s) fusionado(s) s
 check_component() {
   local display="$1" tag="$2"; shift 2
   local names=("$@")
-  local found_any=0 ok_any=0 bad_any=0
-  for mf in "${MERGED[@]}"; do
-    for name in "${names[@]}"; do
-      python - "$mf" "$tag" "$name" <<'PY'
-import re,sys
-path,tag,name=sys.argv[1],sys.argv[2],sys.argv[3]
-xml=open(path,encoding='utf-8',errors='replace').read()
-pat=r'<%s\b(?:(?!</%s>).)*?\bandroid:name\s*=\s*"%s"(?:(?!</%s>).)*?</%s>'%(tag,tag,re.escape(name),tag,tag)
-m=re.findall(pat,xml,flags=re.I|re.S)
-if not m:
-    print('NONE')
-    sys.exit(0)
-for b in m:
-    if re.search(r'android:exported\s*=\s*"false"',b,flags=re.I):
-        print('OK')
-    elif re.search(r'android:exported\s*=\s*"true"',b,flags=re.I) or not re.search(r'android:exported\s*=',b,flags=re.I):
-        print('BAD')
-    else:
-        print('BAD')
-PY
-    done
-  done | while read -r r; do
-    [ "$r" = "NONE" ] || found_any=1
-    [ "$r" = "OK" ] && ok_any=1
-    [ "$r" = "BAD" ] && bad_any=1
-    # communicate via files not possible in pipe easily; use markers
-    echo "$found_any $ok_any $bad_any $r"
-  done >/tmp/_rbs_comp_$$.txt 2>/dev/null || true
-  # simpler python-based aggregate
-  python - "$display" "$tag" "${MERGED[@]}" -- "${names[@]}" <<'PY'
-import re,sys
-display=sys.argv[1]; tag=sys.argv[2]
-args=sys.argv[3:]
-sep=args.index('--')
-mfs=args[:sep]; names=args[sep+1:]
-found=ok=bad=False
+  local rc=0
+  python3 - "$display" "$tag" "${MERGED[@]}" -- "${names[@]}" <<'PY' || rc=$?
+import re, sys
+
+display = sys.argv[1]
+tag = sys.argv[2]
+args = sys.argv[3:]
+sep = args.index('--')
+mfs = args[:sep]
+names = args[sep + 1:]
+
+found = ok = bad = False
 for mf in mfs:
-    xml=open(mf,encoding='utf-8',errors='replace').read()
+    xml = open(mf, encoding='utf-8', errors='replace').read()
     for name in names:
-        pat=r'<%s\b(?:(?!</%s>).)*?\bandroid:name\s*=\s*"%s"(?:(?!</%s>).)*?</%s>'%(tag,tag,re.escape(name),tag,tag)
-        for b in re.findall(pat,xml,flags=re.I|re.S):
-            found=True
-            if re.search(r'android:exported\s*=\s*"false"',b,flags=re.I): ok=True
-            elif re.search(r'android:exported\s*=\s*"true"',b,flags=re.I) or not re.search(r'android:exported\s*=',b,flags=re.I): bad=True
+        pat = r'<%s\b(?:(?!</%s>).)*?\bandroid:name\s*=\s*"%s"(?:(?!</%s>).)*?</%s>' % (
+            tag, tag, re.escape(name), tag, tag
+        )
+        for b in re.findall(pat, xml, flags=re.I | re.S):
+            found = True
+            if re.search(r'android:exported\s*=\s*"false"', b, flags=re.I):
+                ok = True
+            elif re.search(r'android:exported\s*=\s*"true"', b, flags=re.I) or not re.search(r'android:exported\s*=', b, flags=re.I):
+                bad = True
 if not found:
-    print('NF'); sys.exit(10)
+    print('NF')
+    sys.exit(10)
 if bad:
-    print('BAD'); sys.exit(11)
+    print('BAD')
+    sys.exit(11)
 if not ok:
-    print('NOK'); sys.exit(12)
+    print('NOK')
+    sys.exit(12)
 print('OK')
 PY
-  rc=$?
   case $rc in
     0) ok "$display presente y exported=false" ;;
     10) fail "$display no encontrado en manifests fusionados standardRelease" ;;

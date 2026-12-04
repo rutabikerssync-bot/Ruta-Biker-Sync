@@ -12,7 +12,7 @@ ok() { echo "OK: $*"; }
 [ -f "$BACKUP_RULES" ] || fail "no existe $BACKUP_RULES"
 [ -f "$DATA_RULES" ] || fail "no existe $DATA_RULES"
 
-python - "$BACKUP_RULES" "$DATA_RULES" <<'PY'
+python3 - "$BACKUP_RULES" "$DATA_RULES" <<'PY'
 import re,sys
 backup_path,data_path=sys.argv[1],sys.argv[2]
 with open(backup_path,encoding='utf-8',errors='replace') as f: btxt=f.read()
