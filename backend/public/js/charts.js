@@ -1,253 +1,244 @@
 /**
- * Ruta Biker Sync — Motor Ligero de Gráficas Canvas
- * Diseñado con estética Clean Modern Light SaaS.
+ * Ruta Biker Sync — Canvas Charts Engine (Dark Heritage Palette)
+ * Renders ONLY real backend telemetry — never invents placeholder series.
  */
 
-window.BikerCharts = class BikerCharts {
-  /**
-   * Renderiza una gráfica de área/línea interactiva para actividad semanal de rodadas
-   */
-  static renderRidesActivityChart(canvasId, data = [14, 22, 18, 35, 48, 86, 92]) {
-    try {
-      const canvas = document.getElementById(canvasId);
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+import { clearEl, el } from './lib/dom.js';
 
-      const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
+function prepareCanvas(canvasId, minHeight = 160) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
 
-      const width = Math.max(rect.width || canvas.clientWidth || 300, 200);
-      const height = Math.max(rect.height || canvas.clientHeight || 200, 150);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(rect.width || canvas.clientWidth || 320, 220);
+  const height = Math.max(rect.height || canvas.clientHeight || minHeight, minHeight);
 
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      ctx.scale(dpr, dpr);
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  return { ctx, width, height };
+}
 
-      const padding = { top: 25, right: 20, bottom: 35, left: 40 };
-      const usableWidth = Math.max(20, width - padding.left - padding.right);
-      const usableHeight = Math.max(20, height - padding.top - padding.bottom);
+function drawEmptyState(ctx, width, height, message) {
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '500 13px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(message, width / 2, height / 2);
+}
 
-      ctx.clearRect(0, 0, width, height);
+/**
+ * Renders real club tier distribution & ride states from /v1/admin/analytics/overview.
+ */
+export function renderPlatformBreakdownChart(canvasId, { byTier, rides } = {}) {
+  const setup = prepareCanvas(canvasId, 220);
+  if (!setup) return;
+  const { ctx, width, height } = setup;
 
-      const labels = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
-      const maxVal = Math.max(...data, 100);
+  const items = [
+    { label: 'RC', val: Number(byTier?.rc ?? 0), color: '#94A3B8' },
+    { label: 'MG', val: Number(byTier?.mg ?? 0), color: '#38BDF8' },
+    { label: 'GANG', val: Number(byTier?.gang ?? 0), color: '#C084FC' },
+    { label: 'MC', val: Number(byTier?.mc ?? 0), color: '#E5B869' },
+    { label: 'Cerradas', val: Number(rides?.completed ?? 0), color: '#34D399' },
+    { label: 'Activas', val: Number(rides?.active ?? 0), color: '#C86D3B' },
+    { label: 'Plan.', val: Number(rides?.planned ?? 0), color: '#FBBF24' }
+  ];
 
-      // Eje X y cuadrícula horizontal en tono claro nítido
-      ctx.strokeStyle = '#E2E8F0';
-      ctx.lineWidth = 1;
-      ctx.fillStyle = '#64748B';
-      ctx.font = '11px Outfit, Inter, sans-serif';
+  const maxVal = Math.max(...items.map((item) => item.val), 0);
+  if (maxVal === 0) {
+    drawEmptyState(ctx, width, height, 'Sin clubes ni rodadas registradas todavía.');
+    return;
+  }
 
-      const gridLines = 4;
-      for (let i = 0; i <= gridLines; i++) {
-        const y = padding.top + (usableHeight / gridLines) * i;
-        const val = Math.round(maxVal - (maxVal / gridLines) * i);
-        ctx.beginPath();
-        ctx.moveTo(padding.left, y);
-        ctx.lineTo(width - padding.right, y);
-        ctx.stroke();
-        ctx.fillText(`${val}`, 8, y + 3);
-      }
+  const pad = { top: 24, right: 16, bottom: 34, left: 38 };
+  const plotW = Math.max(40, width - pad.left - pad.right);
+  const plotH = Math.max(40, height - pad.top - pad.bottom);
+  const scaleMax = Math.max(4, Math.ceil(maxVal * 1.2));
 
-      // Puntos de datos
-      const stepX = usableWidth / Math.max(1, data.length - 1);
-      const points = data.map((val, idx) => {
-        const x = padding.left + idx * stepX;
-        const y = height - padding.bottom - (val / maxVal) * usableHeight;
-        return { x, y, val, label: labels[idx] };
-      });
+  // Grid lines
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '11px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
 
-      // Relleno de Área con Gradiente Índigo Suave
-      const gradient = ctx.createLinearGradient(0, padding.top, 0, height - padding.bottom);
-      gradient.addColorStop(0, 'rgba(79, 70, 229, 0.25)');
-      gradient.addColorStop(0.7, 'rgba(79, 70, 229, 0.05)');
-      gradient.addColorStop(1, 'rgba(79, 70, 229, 0.0)');
+  const steps = 4;
+  for (let i = 0; i <= steps; i++) {
+    const y = pad.top + (plotH / steps) * i;
+    const labelVal = Math.round(scaleMax - (scaleMax / steps) * i);
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(width - pad.right, y);
+    ctx.stroke();
+    ctx.fillText(String(labelVal), pad.left - 8, y);
+  }
 
+  // Bars
+  const slotW = plotW / items.length;
+  const barW = Math.min(44, Math.max(16, slotW * 0.56));
+
+  items.forEach((item, idx) => {
+    const x = pad.left + slotW * idx + (slotW - barW) / 2;
+    const barH = Math.max(item.val > 0 ? 4 : 0, (item.val / scaleMax) * plotH);
+    const y = pad.top + plotH - barH;
+
+    // Bar track
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.08)';
+    ctx.fillRect(x, pad.top, barW, plotH);
+
+    // Bar fill
+    if (barH > 0) {
+      ctx.fillStyle = item.color;
       ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        const xc = (points[i].x + points[i - 1].x) / 2;
-        const yc = (points[i].y + points[i - 1].y) / 2;
-        ctx.quadraticCurveTo(points[i - 1].x, points[i - 1].y, xc, yc);
-      }
-      ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
-      ctx.lineTo(points[points.length - 1].x, height - padding.bottom);
-      ctx.lineTo(points[0].x, height - padding.bottom);
-      ctx.closePath();
-      ctx.fillStyle = gradient;
+      ctx.roundRect(x, y, barW, barH, [5, 5, 0, 0]);
       ctx.fill();
+    }
 
-      // Línea principal Índigo Cobalto
+    // Value label
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '700 11px Outfit, Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(String(item.val), x + barW / 2, Math.max(pad.top - 2, y - 4));
+
+    // Axis label
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '500 11px Inter, system-ui, sans-serif';
+    ctx.textBaseline = 'top';
+    ctx.fillText(item.label, x + barW / 2, pad.top + plotH + 10);
+  });
+}
+
+/**
+ * Renders real community rank donut chart with responsive HTML legend.
+ */
+export function renderRanksDonutChart(canvasId, legendId, ranks = null) {
+  const setup = prepareCanvas(canvasId, 190);
+  if (!setup) return;
+  const { ctx, width, height } = setup;
+
+  const segments = [
+    { label: 'Novato', val: Number(ranks?.novato ?? 0), color: '#94A3B8' },
+    { label: 'Rider', val: Number(ranks?.rider ?? 0), color: '#38BDF8' },
+    { label: 'Veterano', val: Number(ranks?.veterano ?? 0), color: '#34D399' },
+    { label: 'Élite', val: Number(ranks?.elite ?? 0), color: '#FBBF24' },
+    { label: 'Leyenda', val: Number(ranks?.leyenda ?? 0), color: '#E5B869' }
+  ];
+
+  const total = segments.reduce((sum, s) => sum + s.val, 0);
+  const legendEl = legendId ? document.getElementById(legendId) : null;
+
+  if (legendEl) {
+    clearEl(legendEl);
+    for (const seg of segments) {
+      const pct = total > 0 ? Math.round((seg.val / total) * 100) : 0;
+      legendEl.appendChild(
+        el('div', { className: 'chart-legend-item' }, [
+          el('span', { className: 'chart-legend-dot', style: { backgroundColor: seg.color } }),
+          el('span', { className: 'chart-legend-label' }, [seg.label]),
+          el('span', { className: 'chart-legend-val tabular-nums' }, [`${seg.val} (${pct}%)`])
+        ])
+      );
+    }
+  }
+
+  const centerX = width / 2;
+  const centerY = height / 2;
+  const outerR = Math.max(36, Math.min(width, height) * 0.42);
+  const innerR = outerR * 0.66;
+
+  if (total === 0) {
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, outerR, 0, Math.PI * 2);
+    ctx.arc(centerX, centerY, innerR, Math.PI * 2, 0, true);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.fill();
+  } else {
+    let startAngle = -Math.PI / 2;
+    for (const seg of segments) {
+      if (seg.val <= 0) continue;
+      const slice = (seg.val / total) * Math.PI * 2;
+      const endAngle = startAngle + slice;
       ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        const xc = (points[i].x + points[i - 1].x) / 2;
-        const yc = (points[i].y + points[i - 1].y) / 2;
-        ctx.quadraticCurveTo(points[i - 1].x, points[i - 1].y, xc, yc);
-      }
-      ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
-      ctx.strokeStyle = '#4F46E5';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-
-      // Dibujar puntos con borde blanco y centro índigo
-      points.forEach((p) => {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fill();
-        ctx.strokeStyle = '#4F46E5';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        ctx.fillStyle = '#64748B';
-        ctx.fillText(p.label, p.x - 10, height - 12);
-      });
-    } catch (err) {
-      console.warn('[BikerCharts] Error renderizando rides chart:', err);
+      ctx.arc(centerX, centerY, outerR, startAngle, endAngle);
+      ctx.arc(centerX, centerY, innerR, endAngle, startAngle, true);
+      ctx.closePath();
+      ctx.fillStyle = seg.color;
+      ctx.fill();
+      startAngle = endAngle;
     }
   }
 
-  /**
-   * Renderiza gráfica Donut de distribución de Rangos en modo claro
-   */
-  static renderRanksDonutChart(canvasId, ranks = { novato: 30, rider: 45, veterano: 20, elite: 8, leyenda: 3 }) {
-    try {
-      const canvas = document.getElementById(canvasId);
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '800 22px Outfit, Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(total.toLocaleString('es-MX'), centerX, centerY - 7);
 
-      const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '600 10px Inter, system-ui, sans-serif';
+  ctx.fillText('PILOTOS', centerX, centerY + 13);
+}
 
-      const width = Math.max(rect.width || canvas.clientWidth || 300, 200);
-      const height = Math.max(rect.height || canvas.clientHeight || 200, 150);
+/**
+ * Renders honest SOS emergency breakdown without fake fallbacks.
+ */
+export function renderSosMetricsChart(canvasId, sosData = null) {
+  const setup = prepareCanvas(canvasId, 160);
+  if (!setup) return;
+  const { ctx, width, height } = setup;
 
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, width, height);
+  const confirmed = Number(sosData?.confirmed ?? 0);
+  const cancelled = Number(sosData?.cancelled ?? 0);
+  const total = confirmed + cancelled;
 
-      const centerX = width * 0.38;
-      const centerY = height * 0.5;
-      const outerRadius = Math.max(25, Math.min(centerX, centerY) - 15);
-      const innerRadius = Math.max(12, outerRadius * 0.65);
-
-      const segments = [
-        { label: 'Novato', val: ranks?.novato ?? 30, color: '#94A3B8' },
-        { label: 'Rider', val: ranks?.rider ?? 45, color: '#0284C7' },
-        { label: 'Veterano', val: ranks?.veterano ?? 20, color: '#059669' },
-        { label: 'Élite', val: ranks?.elite ?? 8, color: '#D97706' },
-        { label: 'Leyenda', val: ranks?.leyenda ?? 3, color: '#4F46E5' }
-      ];
-
-      const total = segments.reduce((sum, s) => sum + s.val, 0) || 1;
-      let startAngle = -Math.PI / 2;
-
-      segments.forEach((seg) => {
-        const sliceAngle = (seg.val / total) * Math.PI * 2;
-        const endAngle = startAngle + sliceAngle;
-
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, outerRadius, startAngle, endAngle);
-        ctx.arc(centerX, centerY, innerRadius, endAngle, startAngle, true);
-        ctx.closePath();
-        ctx.fillStyle = seg.color;
-        ctx.fill();
-
-        startAngle = endAngle;
-      });
-
-      // Centro del donut: Total en texto oscuro nítido
-      ctx.fillStyle = '#0F172A';
-      ctx.font = 'bold 17px Outfit, Inter, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${total}`, centerX, centerY - 6);
-      ctx.fillStyle = '#64748B';
-      ctx.font = '10px Outfit, Inter, sans-serif';
-      ctx.fillText('RIDERS', centerX, centerY + 12);
-
-      // Leyenda a la derecha
-      const legendX = width * 0.68;
-      let legendY = 30;
-      ctx.textAlign = 'left';
-
-      segments.forEach((seg) => {
-        ctx.fillStyle = seg.color;
-        ctx.beginPath();
-        ctx.arc(legendX + 5, legendY + 5, 5, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#1E293B';
-        ctx.font = '11px Outfit, Inter, sans-serif';
-        const pct = Math.round((seg.val / total) * 100);
-        ctx.fillText(`${seg.label} (${pct}%)`, legendX + 16, legendY + 9);
-
-        legendY += 24;
-      });
-    } catch (err) {
-      console.warn('[BikerCharts] Error renderizando ranks donut:', err);
-    }
+  if (total === 0) {
+    drawEmptyState(ctx, width, height, 'Sin alertas SOS registradas en el periodo actual.');
+    return;
   }
 
-  /**
-   * Renderiza gráfica de barras horizontales de Efectividad SOS (Confirmadas vs Falsas Alarmas)
-   */
-  static renderSosMetricsChart(canvasId, sosData = { confirmed: 4, cancelled: 11 }) {
-    try {
-      const canvas = document.getElementById(canvasId);
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+  const cancelledPct = Math.round((cancelled / total) * 100);
+  const confirmedPct = Math.round((confirmed / total) * 100);
+  const barWidth = Math.max(60, width - 32);
 
-      const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = '600 12px Inter, system-ui, sans-serif';
 
-      const width = Math.max(rect.width || canvas.clientWidth || 300, 200);
-      const height = Math.max(rect.height || canvas.clientHeight || 180, 140);
-
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, width, height);
-
-      const confirmed = sosData?.confirmed ?? 4;
-      const cancelled = sosData?.cancelled ?? 11;
-      const total = (confirmed + cancelled) || 1;
-      const cancelledPct = Math.round((cancelled / total) * 100);
-      const confirmedPct = Math.round((confirmed / total) * 100);
-
-      const barWidth = Math.max(50, width - 30);
-
-      ctx.font = '12px Outfit, Inter, sans-serif';
-
-      // Barra 1: Canceladas en 20 s (Filtro Inteligente)
-      ctx.fillStyle = '#059669';
-      ctx.fillText(`Descartadas en 20 s (Canceladas a tiempo): ${cancelled} (${cancelledPct}%)`, 15, 30);
-
-      ctx.fillStyle = '#F1F5F9';
-      ctx.fillRect(15, 40, barWidth, 22);
-      ctx.fillStyle = '#059669';
-      ctx.fillRect(15, 40, barWidth * (cancelledPct / 100), 22);
-
-      // Barra 2: Emergencias Reales SOS
-      ctx.fillStyle = '#DC2626';
-      ctx.fillText(`Emergencias Reales Atendidas: ${confirmed} (${confirmedPct}%)`, 15, 95);
-
-      ctx.fillStyle = '#F1F5F9';
-      ctx.fillRect(15, 105, barWidth, 22);
-      ctx.fillStyle = '#DC2626';
-      ctx.fillRect(15, 105, barWidth * (confirmedPct / 100), 22);
-
-      // Resumen de efectividad
-      ctx.fillStyle = '#64748B';
-      ctx.font = '11px Outfit, Inter, sans-serif';
-      ctx.fillText(`⚡ Precisión del algoritmo de caída: ${cancelledPct}% de falsas alarmas filtradas sin molestar al convoy.`, 15, 155);
-    } catch (err) {
-      console.warn('[BikerCharts] Error renderizando sos chart:', err);
-    }
+  ctx.fillStyle = '#34D399';
+  ctx.fillText(`Canceladas en ventana de 20 s: ${cancelled} (${cancelledPct}%)`, 16, 28);
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.beginPath();
+  ctx.roundRect(16, 38, barWidth, 20, 6);
+  ctx.fill();
+  if (cancelledPct > 0) {
+    ctx.fillStyle = '#34D399';
+    ctx.beginPath();
+    ctx.roundRect(16, 38, Math.max(8, barWidth * (cancelledPct / 100)), 20, 6);
+    ctx.fill();
   }
-};
+
+  ctx.fillStyle = '#FB7185';
+  ctx.fillText(`Emergencias confirmadas: ${confirmed} (${confirmedPct}%)`, 16, 90);
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.beginPath();
+  ctx.roundRect(16, 100, barWidth, 20, 6);
+  ctx.fill();
+  if (confirmedPct > 0) {
+    ctx.fillStyle = '#FB7185';
+    ctx.beginPath();
+    ctx.roundRect(16, 100, Math.max(8, barWidth * (confirmedPct / 100)), 20, 6);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '500 11.5px Inter, system-ui, sans-serif';
+  ctx.fillText(`Total de eventos observados en auditoría: ${total}`, 16, 146);
+}

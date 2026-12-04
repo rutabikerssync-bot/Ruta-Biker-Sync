@@ -1,0 +1,413 @@
+/* =============================================================================
+   Ruta Biker Sync — Unified Design Tokens & Accessible Primitives
+   Dark Heritage / High-Contrast Executive System
+   Shared across Landing (/), Backoffice (/soportAdminrbs), and Support (/soporte)
+   ============================================================================= */
+
+:root {
+  color-scheme: dark;
+
+  /* Core Charcoal Surfaces */
+  --bg-canvas: #0b0f17;
+  --bg-core: #0b0f17;
+  --bg-main: #0b0f17;
+  --bg-sidebar: #0f1520;
+  --bg-surface: #131a26;
+  --bg-card: #131a26;
+  --bg-card-glass: rgba(19, 26, 38, 0.82);
+  --bg-card-hover: #1a2333;
+  --bg-elevated: #1a2333;
+  --bg-input: #0e141f;
+
+  /* Borders & Focus */
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-prominent: rgba(148, 163, 184, 0.30);
+  --border-accent: rgba(229, 184, 105, 0.36);
+  --border-focus: #e5b869;
+  --focus-ring: 0 0 0 3px rgba(229, 184, 105, 0.28);
+
+  /* Brand Heritage Accents */
+  --gold-primary: #e5b869;
+  --gold-founder: #e5b869;
+  --gold-bright: #f2cc84;
+  --text-gold: #e5b869;
+  --gold-glow: rgba(229, 184, 105, 0.28);
+
+  --copper-heritage: #c86d3b;
+  --copper-light: #e59363;
+  --copper-glow: rgba(200, 109, 59, 0.34);
+
+  --primary-accent: #e5b869;
+  --primary-hover: #f2cc84;
+  --primary-light: rgba(229, 184, 105, 0.14);
+  --primary-glow: rgba(229, 184, 105, 0.22);
+
+  /* Semantic Status (WCAG AA >= 4.5:1 on #0B0F17 & #131A26) */
+  --emerald-success: #34d399;
+  --emerald-mesh: #34d399;
+  --emerald-bg: rgba(16, 185, 129, 0.14);
+  --emerald-border: rgba(52, 211, 153, 0.36);
+  --emerald-glow: rgba(16, 185, 129, 0.30);
+
+  --amber-warning: #fbbf24;
+  --amber-bg: rgba(245, 158, 11, 0.14);
+  --amber-border: rgba(251, 191, 36, 0.38);
+
+  --crimson-danger: #fb7185;
+  --crimson-bg: rgba(244, 63, 94, 0.15);
+  --crimson-border: rgba(251, 113, 133, 0.40);
+
+  --cyan-accent: #38bdf8;
+  --cyan-route: #38bdf8;
+  --cyan-bg: rgba(56, 189, 248, 0.14);
+  --cyan-border: rgba(56, 189, 248, 0.36);
+  --cyan-glow: rgba(56, 189, 248, 0.30);
+
+  --violet-accent: #c084fc;
+  --violet-bg: rgba(192, 132, 252, 0.14);
+  --violet-border: rgba(192, 132, 252, 0.36);
+
+  /* Typography Scale (WCAG AA Verified on #0B0F17 & #131A26) */
+  --text-main: #f8fafc;
+  --text-muted: #cbd5e1;
+  --text-subtle: #94a3b8;
+  --text-dim: #94a3b8;
+  --text-on-accent: #0b0f17;
+
+  --font-heading: 'Outfit', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-family: var(--font-body);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Geometry & Elevation */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 8px 28px -6px rgba(0, 0, 0, 0.55);
+  --shadow-card-hover: 0 14px 36px -8px rgba(0, 0, 0, 0.68);
+  --shadow-modal: 0 28px 64px -12px rgba(0, 0, 0, 0.78);
+  --shadow-glow: 0 0 28px rgba(200, 109, 59, 0.24);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold-primary);
+  outline-offset: 2px;
+}
+
+/* Shimmer loading skeleton */
+.skeleton-block {
+  display: inline-block;
+  min-width: 72px;
+  height: 1.1em;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.12) 25%,
+    rgba(229, 184, 105, 0.16) 50%,
+    rgba(148, 163, 184, 0.12) 75%
+  );
+  background-size: 200% 100%;
+  animation: rbs-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes rbs-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* =============================================================================
+   Accessible Native <dialog> Modals (.rbs-dialog)
+   ============================================================================= */
+dialog.rbs-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(92vw, 480px);
+  max-height: 90vh;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-prominent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+  font-family: var(--font-body);
+}
+
+dialog.rbs-dialog::backdrop {
+  background: rgba(5, 8, 14, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+.rbs-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.rbs-dialog-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.rbs-dialog-close {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rbs-dialog-close:hover {
+  background: var(--bg-card-hover);
+  color: var(--text-main);
+}
+
+.rbs-dialog-body {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  max-height: 62vh;
+}
+
+.rbs-dialog-message {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.rbs-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rbs-dialog-field label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.3px;
+}
+
+.rbs-dialog-field input,
+.rbs-dialog-field textarea,
+.rbs-dialog-field select {
+  width: 100%;
+  background: var(--bg-input);
+  color: var(--text-main);
+  border: 1px solid var(--border-prominent);
+  border-radius: var(--radius-sm);
+  padding: 11px 14px;
+  font-size: 0.92rem;
+  font-family: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rbs-dialog-field input::placeholder,
+.rbs-dialog-field textarea::placeholder {
+  color: var(--text-subtle);
+}
+
+.rbs-dialog-field input:focus,
+.rbs-dialog-field textarea:focus,
+.rbs-dialog-field select:focus {
+  border-color: var(--gold-primary);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.rbs-dialog-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--crimson-bg);
+  border: 1px solid var(--crimson-border);
+  color: var(--crimson-danger);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.rbs-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 22px;
+  background: rgba(11, 15, 23, 0.55);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rbs-btn-confirm {
+  background: linear-gradient(135deg, var(--gold-primary) 0%, var(--copper-heritage) 100%);
+  color: var(--text-on-accent);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 10px 18px;
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+.rbs-btn-confirm:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.rbs-btn-confirm.is-danger {
+  background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%);
+  color: #ffffff;
+}
+
+.rbs-btn-confirm:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.rbs-btn-cancel {
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  border: 1px solid var(--border-prominent);
+  border-radius: var(--radius-sm);
+  padding: 10px 16px;
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.rbs-btn-cancel:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--gold-primary);
+}
+
+/* =============================================================================
+   Non-Blocking Toast Stack
+   ============================================================================= */
+.rbs-toast-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(92vw, 380px);
+  pointer-events: none;
+}
+
+.rbs-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  border: 1px solid var(--border-prominent);
+  box-shadow: var(--shadow-card);
+  font-size: 0.86rem;
+  line-height: 1.45;
+  animation: rbs-toast-in 0.2s ease-out;
+}
+
+.rbs-toast.tone-success {
+  border-color: var(--emerald-border);
+  border-left: 4px solid var(--emerald-success);
+}
+
+.rbs-toast.tone-warning {
+  border-color: var(--amber-border);
+  border-left: 4px solid var(--amber-warning);
+}
+
+.rbs-toast.tone-error {
+  border-color: var(--crimson-border);
+  border-left: 4px solid var(--crimson-danger);
+}
+
+.rbs-toast.tone-info {
+  border-color: var(--cyan-border);
+  border-left: 4px solid var(--cyan-accent);
+}
+
+.rbs-toast-close {
+  background: transparent;
+  border: none;
+  color: var(--text-subtle);
+  font-size: 1rem;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+}
+
+.rbs-toast-close:hover {
+  color: var(--text-main);
+}
+
+@keyframes rbs-toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* =============================================================================
+   Reduced Motion Preference
+   ============================================================================= */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
