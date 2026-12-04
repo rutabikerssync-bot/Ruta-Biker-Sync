@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import admin from 'firebase-admin';
-import { getMessaging } from 'firebase-admin/messaging';
+import type { App as FirebaseApp } from 'firebase-admin/app';
+import { getMessaging, type MulticastMessage } from 'firebase-admin/messaging';
 import type { DbExecutor } from '../db/pool.js';
 import {
   NOTIFICATION_CHANNEL_ID,
@@ -9,6 +10,7 @@ import {
 } from './notificationTypes.js';
 
 export type FcmNotificationType = NotificationType;
+export const FCM_MULTICAST_BATCH_SIZE = 500;
 
 export interface SendResult {
   successCount: number;
@@ -16,8 +18,17 @@ export interface SendResult {
   messageIds: string[];
 }
 
+interface FirebaseAdminCompat {
+  credential?: { cert?: (serviceAccount: Record<string, unknown>) => unknown };
+  cert?: (serviceAccount: Record<string, unknown>) => unknown;
+  initializeApp?: (options: { credential: unknown }) => FirebaseApp;
+  getApps?: () => FirebaseApp[];
+  apps?: FirebaseApp[];
+  default?: FirebaseAdminCompat;
+}
+
 export class FcmService {
-  private app: any = null;
+  private app: FirebaseApp | null = null;
   private isLiveFirebase = false;
 
   constructor(serviceAccountPath?: string) {
@@ -36,31 +47,27 @@ export class FcmService {
     }
 
     try {
-      const json = JSON.parse(fs.readFileSync(resolvedPath, 'utf8'));
-      if (!json.private_key || json.private_key.includes('REPLACE_WITH_FIREBASE')) {
+      const json = JSON.parse(fs.readFileSync(resolvedPath, 'utf8')) as Record<string, unknown>;
+      if (typeof json.private_key !== 'string' || json.private_key.includes('REPLACE_WITH_FIREBASE')) {
         console.info('ℹ️ Firebase service_account.json es una plantilla. Usando modo FcmService Stub/Test.');
         return;
       }
 
-      // firebase-admin v14 expone `cert` directamente en el default import;
-      // versiones anteriores lo exponen como `credential.cert`. Soportamos ambas.
-      const adminAny = admin as any;
+      const adminCompat = admin as unknown as FirebaseAdminCompat;
       const certFn =
-        adminAny.credential?.cert ??
-        adminAny.cert ??
-        adminAny.default?.credential?.cert ??
-        adminAny.default?.cert;
-      const initFn = adminAny.initializeApp ?? adminAny.default?.initializeApp;
+        adminCompat.credential?.cert ??
+        adminCompat.cert ??
+        adminCompat.default?.credential?.cert ??
+        adminCompat.default?.cert;
+      const initFn = adminCompat.initializeApp ?? adminCompat.default?.initializeApp;
       if (typeof certFn !== 'function' || typeof initFn !== 'function') {
         console.info('ℹ️ Firebase admin cert/initializeApp no disponible. Usando modo Stub/Test.');
         return;
       }
 
-      // Reutiliza la app por defecto si el módulo ya fue inicializado (evita
-      // 'default app already exists' cuando se inyectan servicios en tests).
-      const apps = typeof adminAny.getApps === 'function'
-        ? adminAny.getApps()
-        : adminAny.apps ?? [];
+      const apps = typeof adminCompat.getApps === 'function'
+        ? adminCompat.getApps()
+        : adminCompat.apps ?? [];
       this.app = apps[0] ?? initFn({
         credential: certFn(json)
       });
@@ -130,9 +137,10 @@ export class FcmService {
   /**
    * P3 — Una sola consulta para N usuarios.
    *
-   * Conserva la regla R15 original: se ignora el último consentimiento si fue
-   * revocado (`revoked_at IS NOT NULL`); si no hay registro o el último es
-   * `granted = true`, se envía; si el último es `granted = false`, no se envía.
+   * Regla GDPR/R15 corregida: se inspecciona el registro más reciente de
+   * consentimiento `notifications` del usuario (incluidos los revocados).
+   * - Sin registro previo -> permitido por defecto.
+   * - Último registro con `granted = false` o `revoked_at IS NOT NULL` -> DENEGADO.
    */
   public async getActiveTokensByUsers(
     db: DbExecutor,
@@ -146,17 +154,17 @@ export class FcmService {
          SELECT DISTINCT unnest($1::uuid[]) AS user_id
        ),
        latest_consent AS (
-         SELECT DISTINCT ON (c.user_id) c.user_id, c.granted
+         SELECT DISTINCT ON (c.user_id) c.user_id, c.granted, c.revoked_at
          FROM consents c
          JOIN requested r ON r.user_id = c.user_id
-         WHERE c.kind = 'notifications' AND c.revoked_at IS NULL
+         WHERE c.kind = 'notifications'
          ORDER BY c.user_id, c.created_at DESC
        ),
        allowed AS (
          SELECT r.user_id
          FROM requested r
          LEFT JOIN latest_consent c ON c.user_id = r.user_id
-         WHERE c.user_id IS NULL OR c.granted = TRUE
+         WHERE c.user_id IS NULL OR (c.granted = TRUE AND c.revoked_at IS NULL)
        )
        SELECT t.user_id::text AS user_id, t.token
        FROM fcm_tokens t
@@ -169,30 +177,29 @@ export class FcmService {
   }
 
   /**
-   * Tokens activos de TODOS los usuarios, respetando la misma regla R15 que
-   * `getActiveTokensByUsers`: se respeta el último consentimiento no revocado;
-   * si no hay registro de consentimiento, se envía.
-   * Se usa sólo para avisos globales (configuración / nueva versión).
+   * Tokens activos de TODOS los usuarios respetando la regla GDPR/R15:
+   * si el último consentimiento fue revocado o `granted = false`, se excluye.
    */
   public async getAllActiveTokens(db: DbExecutor): Promise<string[]> {
     const res = await db.query<{ token: string }>(
       `WITH latest_consent AS (
-         SELECT DISTINCT ON (c.user_id) c.user_id, c.granted
+         SELECT DISTINCT ON (c.user_id) c.user_id, c.granted, c.revoked_at
          FROM consents c
-         WHERE c.kind = 'notifications' AND c.revoked_at IS NULL
+         WHERE c.kind = 'notifications'
          ORDER BY c.user_id, c.created_at DESC
        )
        SELECT t.token
        FROM fcm_tokens t
        LEFT JOIN latest_consent c ON c.user_id = t.user_id
-       WHERE c.user_id IS NULL OR c.granted = TRUE
+       WHERE c.user_id IS NULL OR (c.granted = TRUE AND c.revoked_at IS NULL)
        ORDER BY t.token`
     );
     return res.rows.map((row) => String(row.token));
   }
 
   /**
-   * Envía una notificación multicast a una lista de tokens FCM
+   * Envía una notificación multicast a una lista de tokens FCM, dividiendo
+   * automáticamente en lotes de máximo 500 tokens (límite estricto de FCM).
    */
   public async sendMulticast(
     tokens: string[],
@@ -214,34 +221,41 @@ export class FcmService {
       };
     }
 
-    const message: any = {
-      tokens,
-      notification: {
-        title: notification.title,
-        body: notification.body
-      },
-      data,
-      android: {
-        priority: priority === 'high' ? 'high' : 'normal',
-        notification: {
-          channelId,
-          sound: channelId === NOTIFICATION_CHANNEL_ID.SOS_PROXIMITY ? 'sos_alarm' : 'default',
-          priority: priority === 'high' ? 'max' : 'default'
-        }
-      }
-    };
-
-    // firebase-admin v14: messaging vive en el subpaquete modular.
     const messaging = getMessaging(this.app);
-    const response = await messaging.sendEachForMulticast(message);
+    let totalSuccess = 0;
+    let totalFailure = 0;
     const messageIds: string[] = [];
-    response.responses.forEach((res: any) => {
-      if (res.messageId) messageIds.push(res.messageId);
-    });
+
+    for (let offset = 0; offset < tokens.length; offset += FCM_MULTICAST_BATCH_SIZE) {
+      const batch = tokens.slice(offset, offset + FCM_MULTICAST_BATCH_SIZE);
+      const message: MulticastMessage = {
+        tokens: batch,
+        notification: {
+          title: notification.title,
+          body: notification.body
+        },
+        data,
+        android: {
+          priority: priority === 'high' ? 'high' : 'normal',
+          notification: {
+            channelId,
+            sound: channelId === NOTIFICATION_CHANNEL_ID.SOS_PROXIMITY ? 'sos_alarm' : 'default',
+            priority: priority === 'high' ? 'max' : 'default'
+          }
+        }
+      };
+
+      const response = await messaging.sendEachForMulticast(message);
+      totalSuccess += response.successCount;
+      totalFailure += response.failureCount;
+      for (const res of response.responses) {
+        if (res.messageId) messageIds.push(res.messageId);
+      }
+    }
 
     return {
-      successCount: response.successCount,
-      failureCount: response.failureCount,
+      successCount: totalSuccess,
+      failureCount: totalFailure,
       messageIds
     };
   }

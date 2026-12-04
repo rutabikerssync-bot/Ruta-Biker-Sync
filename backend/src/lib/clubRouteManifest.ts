@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { DbExecutor } from '../db/pool.js';
+import { parseBytea } from '../db/bytea.js';
 import { parseListLimit } from './pagination.js';
 import {
   issueRideManifest,
@@ -7,20 +8,6 @@ import {
   type RideManifestParticipant,
   type SignedRideManifest
 } from './credentials.js';
-
-function parseBytea(val: unknown): Buffer | null {
-  if (!val) return null;
-  if (Buffer.isBuffer(val)) return val;
-  if (val instanceof Uint8Array) return Buffer.from(val);
-  if (typeof val === 'string') {
-    const clean = val.startsWith('\\x') ? val.slice(2) : val;
-    if (/^[0-9a-fA-F]+$/.test(clean) && clean.length % 2 === 0) {
-      return Buffer.from(clean, 'hex');
-    }
-    return Buffer.from(val, 'base64');
-  }
-  return null;
-}
 
 export type ClubRouteManifestResult =
   | { kind: 'not_found' }
@@ -42,8 +29,9 @@ export async function resolveClubRouteManifest(
     status: string;
     completed_at: string | null;
     manifest_ride_secret_key_hex: string | null;
+    manifest_issued_at: string | null;
   }>(
-    `SELECT id, group_id, created_by, status, completed_at, manifest_ride_secret_key_hex
+    `SELECT id, group_id, created_by, status, completed_at, manifest_ride_secret_key_hex, manifest_issued_at
      FROM club_routes
      WHERE id = $1`,
     [routeId]
@@ -51,12 +39,36 @@ export async function resolveClubRouteManifest(
   const route = routeRes.rows[0];
   if (!route) return { kind: 'not_found' };
 
+  // Autorización ANTES de generar o escribir cualquier secreto en BD
+  const [groupRes, membershipRes] = await Promise.all([
+    db.query<{ principal_leader: string | null }>(
+      `SELECT principal_leader FROM groups WHERE id = $1`,
+      [route.group_id]
+    ),
+    db.query(
+      `SELECT 1 FROM group_leaders WHERE group_id = $2 AND user_id = $3
+       UNION
+       SELECT 1 FROM club_route_rsvps WHERE route_id = $1 AND user_id = $3 AND status IN ('confirmed', 'en_route')
+       UNION
+       SELECT 1 FROM memberships WHERE group_id = $2 AND user_id = $3 AND invite_state = 'accepted'
+       LIMIT 1`,
+      [routeId, route.group_id, uid]
+    )
+  ]);
+
+  const hostLeaderId = String(groupRes.rows[0]?.principal_leader ?? route.created_by);
+  const isParticipant = membershipRes.rows.length > 0;
+  if (!isParticipant && hostLeaderId !== uid) {
+    return { kind: 'forbidden' };
+  }
+
   let rideSecretKeyHex =
     typeof route.manifest_ride_secret_key_hex === 'string' &&
     /^[0-9a-fA-F]{64}$/.test(route.manifest_ride_secret_key_hex)
       ? route.manifest_ride_secret_key_hex.toLowerCase()
       : null;
 
+  // Evita escrituras en cada GET: solo actualiza si falta el secreto o manifest_issued_at es NULL
   if (!rideSecretKeyHex) {
     const generated = randomBytes(32).toString('hex');
     const up = await db.query<{ manifest_ride_secret_key_hex: string }>(
@@ -68,13 +80,14 @@ export async function resolveClubRouteManifest(
       [routeId, generated]
     );
     rideSecretKeyHex = up.rows[0]?.manifest_ride_secret_key_hex ?? generated;
+  } else if (route.manifest_issued_at === null) {
+    await db.query(
+      `UPDATE club_routes
+       SET manifest_issued_at = now()
+       WHERE id = $1 AND manifest_issued_at IS NULL`,
+      [routeId]
+    );
   }
-
-  const groupRes = await db.query<{ principal_leader: string | null }>(
-    `SELECT principal_leader FROM groups WHERE id = $1`,
-    [route.group_id]
-  );
-  const hostLeaderId = String(groupRes.rows[0]?.principal_leader ?? route.created_by);
 
   const partRes = await db.query<{
     user_id: string;
@@ -106,22 +119,6 @@ export async function resolveClubRouteManifest(
      ORDER BY m.is_leader DESC, m.user_id ASC LIMIT $3`,
     [routeId, route.group_id, safeLimit]
   );
-
-  // La pertenencia se comprueba antes del límite: un participante fuera de la
-  // primera página no debe recibir 403.
-  const membershipRes = await db.query(
-    `SELECT 1 FROM group_leaders WHERE group_id = $2 AND user_id = $3
-     UNION
-     SELECT 1 FROM club_route_rsvps WHERE route_id = $1 AND user_id = $3 AND status IN ('confirmed', 'en_route')
-     UNION
-     SELECT 1 FROM memberships WHERE group_id = $2 AND user_id = $3 AND invite_state = 'accepted'
-     LIMIT 1`,
-    [routeId, route.group_id, uid]
-  );
-  const isParticipant = membershipRes.rows.length > 0;
-  if (!isParticipant && hostLeaderId !== uid) {
-    return { kind: 'forbidden' };
-  }
 
   const sosPublicKeys: Record<string, string> = {};
   const participants: RideManifestParticipant[] = partRes.rows.map((r) => {
@@ -160,11 +157,6 @@ export async function resolveClubRouteManifest(
       rideState
     },
     credentialKeyring
-  );
-
-  await db.query(
-    `UPDATE club_routes SET manifest_issued_at = COALESCE(manifest_issued_at, now()) WHERE id = $1`,
-    [routeId]
   );
 
   return {

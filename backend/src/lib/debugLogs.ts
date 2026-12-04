@@ -1,18 +1,20 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 /**
  * Bloque D: utilidades para el endpoint de logs de desarrollo.
  *
  * El archivo de log se elige por una fecha con formato estricto (YYYYMMDD), de modo
- * que nunca se acepta una ruta arbitraria del cliente. Antes de responder se recorta
- * el número de líneas y se redacta PII (correos, tokens, UUIDs, coordenadas y blobs).
+ * que nunca se acepta una ruta arbitraria del cliente. Se lee únicamente la cola
+ * del archivo mediante seek desde el final (`MAX_READ_BYTES`) para evitar cargar
+ * archivos grandes completos en memoria o bloquear el event loop.
  */
 
 export const DEBUG_LOG_PREFIX = 'fastify_dev_';
 export const DEFAULT_DEBUG_LOG_LINES = 200;
 export const MAX_DEBUG_LOG_LINES = 500;
-const MAX_READ_CHARS = 2_000_000;
+const MAX_READ_BYTES = 512 * 1024;
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
@@ -54,6 +56,33 @@ export function tailLogLines(raw: string, maxLines: number): string[] {
 }
 
 export function readRedactedLogTail(logPath: string, maxLines: number): string {
-  const raw = fs.readFileSync(logPath, 'utf8').slice(-MAX_READ_CHARS);
-  return tailLogLines(raw, maxLines).map(redactBackendLogLine).join('\n');
+  const fd = fs.openSync(logPath, 'r');
+  try {
+    const stat = fs.fstatSync(fd);
+    const bytesToRead = Math.min(stat.size, MAX_READ_BYTES);
+    if (bytesToRead === 0) return '';
+    const startOffset = stat.size - bytesToRead;
+    const buffer = Buffer.allocUnsafe(bytesToRead);
+    const bytesRead = fs.readSync(fd, buffer, 0, bytesToRead, startOffset);
+    const raw = buffer.subarray(0, bytesRead).toString('utf8');
+    return tailLogLines(raw, maxLines).map(redactBackendLogLine).join('\n');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export async function readRedactedLogTailAsync(logPath: string, maxLines: number): Promise<string> {
+  const handle = await fsp.open(logPath, 'r');
+  try {
+    const stat = await handle.stat();
+    const bytesToRead = Math.min(stat.size, MAX_READ_BYTES);
+    if (bytesToRead === 0) return '';
+    const startOffset = stat.size - bytesToRead;
+    const buffer = Buffer.allocUnsafe(bytesToRead);
+    const { bytesRead } = await handle.read(buffer, 0, bytesToRead, startOffset);
+    const raw = buffer.subarray(0, bytesRead).toString('utf8');
+    return tailLogLines(raw, maxLines).map(redactBackendLogLine).join('\n');
+  } finally {
+    await handle.close();
+  }
 }

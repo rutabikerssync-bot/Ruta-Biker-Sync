@@ -1,7 +1,52 @@
 import { randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import type { DbExecutor } from '../db/pool.js';
 import { parseListLimit } from './pagination.js';
+
+type Queryable = Pick<DbExecutor, 'query'>;
+
+/**
+ * Ejecuta `fn` dentro de una transacción real en un único `PoolClient` cuando
+ * `db.connect` está disponible (pg.Pool). Si `db` es un mock/cliente único sin
+ * `connect()`, hace fallback seguro sobre `db`.
+ */
+async function withDecisionTransaction<T>(
+  db: DbExecutor,
+  fn: (tx: Queryable) => Promise<T>
+): Promise<T> {
+  if (typeof db.connect === 'function') {
+    const client = (await db.connect()) as unknown as PoolClient;
+    let destroyClient = false;
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        destroyClient = true;
+      }
+      throw err;
+    } finally {
+      if (typeof client.release === 'function') {
+        client.release(destroyClient);
+      }
+    }
+  }
+
+  await db.query('BEGIN');
+  try {
+    const result = await fn(db);
+    await db.query('COMMIT');
+    return result;
+  } catch (err) {
+    await db.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  }
+}
 
 export const DECISION_AUDIENCES = ['DIRECTIVA', 'FOUNDERS', 'FULL_MEMBERS', 'PROSPECTS'] as const;
 export type DecisionAudience = (typeof DECISION_AUDIENCES)[number];
@@ -54,7 +99,7 @@ export async function isGroupLeader(
 }
 
 export async function getUserAudiencesInGroup(
-  db: DbExecutor,
+  db: Queryable,
   groupId: string,
   userId: string
 ): Promise<Set<DecisionAudience>> {
@@ -223,9 +268,8 @@ export async function createDecision(
   const closesAt = new Date(Date.now() + input.durationHours * 3600_000).toISOString();
   const uniqueAudiences = Array.from(new Set(input.allowedAudiences));
 
-  await db.query('BEGIN');
-  try {
-    await db.query(
+  await withDecisionTransaction(db, async (tx) => {
+    await tx.query(
       `INSERT INTO club_decisions
          (id, group_id, title, description, category, options, allowed_audiences, min_quorum_percent, state, created_by, closes_at)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::text[], $8, 'open', $9, $10)`,
@@ -243,16 +287,12 @@ export async function createDecision(
       ]
     );
     for (let i = 0; i < input.options.length; i += 1) {
-      await db.query(
+      await tx.query(
         `INSERT INTO club_decision_tallies (decision_id, option_index, votes_count) VALUES ($1, $2, 0)`,
         [id, i]
       );
     }
-    await db.query('COMMIT');
-  } catch (err) {
-    await db.query('ROLLBACK').catch(() => {});
-    throw err;
-  }
+  });
 
   return {
     id,
@@ -416,9 +456,8 @@ export async function castSecretVote(
   userId: string,
   optionIndex: number
 ) {
-  await db.query('BEGIN');
-  try {
-    const dRes = await db.query<{
+  return withDecisionTransaction(db, async (tx) => {
+    const dRes = await tx.query<{
       id: string;
       group_id: string;
       options: string[];
@@ -443,13 +482,13 @@ export async function castSecretVote(
       throw new ClubDecisionError(400, 'INVALID_OPTION', 'Opción de voto fuera de rango');
     }
 
-    const userAudiences = await getUserAudiencesInGroup(db, decision.group_id, userId);
+    const userAudiences = await getUserAudiencesInGroup(tx, decision.group_id, userId);
     const isEligible = decision.allowed_audiences.some((a) => userAudiences.has(a));
     if (!isEligible) {
       throw new ClubDecisionError(403, 'FORBIDDEN_AUDIENCE', 'No perteneces a la audiencia habilitada para esta votación');
     }
 
-    const receiptRes = await db.query(
+    const receiptRes = await tx.query(
       `INSERT INTO club_decision_receipts (decision_id, user_id)
        VALUES ($1, $2)
        ON CONFLICT (decision_id, user_id) DO NOTHING
@@ -460,19 +499,15 @@ export async function castSecretVote(
       throw new ClubDecisionError(409, 'ALREADY_VOTED', 'Ya ejerciste tu voto secreto en esta decisión');
     }
 
-    await db.query(
+    await tx.query(
       `UPDATE club_decision_tallies
        SET votes_count = votes_count + 1
        WHERE decision_id = $1 AND option_index = $2`,
       [decisionId, optionIndex]
     );
 
-    await db.query('COMMIT');
     return { decisionId, recorded: true };
-  } catch (err) {
-    await db.query('ROLLBACK').catch(() => {});
-    throw err;
-  }
+  });
 }
 
 export async function closeDecision(

@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DbExecutor } from '../db/pool.js';
+import { parseBytea } from '../db/bytea.js';
 import {
   issueRideManifest,
   type CredentialKeyring,
@@ -21,20 +22,6 @@ function deriveCommunitySecretHex(env: NodeJS.ProcessEnv): string {
     env.AUTH_TOKEN_SECRET?.trim() ||
     'rbs-community-free-ride-seed';
   return createHmac('sha256', seed).update('community-free-ride-v1').digest('hex');
-}
-
-function parseBytea(val: unknown): Buffer | null {
-  if (!val) return null;
-  if (Buffer.isBuffer(val)) return val;
-  if (val instanceof Uint8Array) return Buffer.from(val);
-  if (typeof val === 'string') {
-    const clean = val.startsWith('\\x') ? val.slice(2) : val;
-    if (/^[0-9a-fA-F]+$/.test(clean) && clean.length % 2 === 0) {
-      return Buffer.from(clean, 'hex');
-    }
-    return Buffer.from(val, 'base64');
-  }
-  return null;
 }
 
 export function registerCommunityManifestRoute(

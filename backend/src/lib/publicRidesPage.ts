@@ -204,9 +204,19 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
     ride.estimatedDurationMin != null ? `${ride.estimatedDurationMin} min` : null,
     ride.difficulty ? String(ride.difficulty) : null
   ].filter(Boolean);
-  const participants = Array.isArray(ride.confirmedParticipants) ? ride.confirmedParticipants : [];
+  interface PublicStopLike {
+    name?: string | null;
+    title?: string | null;
+    label?: string | null;
+  }
+  interface PublicParticipantLike {
+    alias?: string | null;
+  }
+  const participants = Array.isArray(ride.confirmedParticipants)
+    ? (ride.confirmedParticipants as PublicParticipantLike[])
+    : [];
   const namedStops = Array.isArray(ride.stops)
-    ? ride.stops.filter((stop: any) => Boolean(stop?.name || stop?.title || stop?.label))
+    ? (ride.stops as PublicStopLike[]).filter((stop) => Boolean(stop?.name || stop?.title || stop?.label))
     : [];
   const body = `<article class="ride-detail">
     <a class="ride-back" href="/rodadas">← Volver a la cartelera</a>
@@ -230,7 +240,7 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
         <h3>Salida y destino</h3>
         <p><span class="ride-dot ride-dot--green"></span>${escapeHtml(ride.meetingPointName ?? 'Punto de encuentro por definir')}</p>
         <p><span class="ride-dot ride-dot--orange"></span>${escapeHtml(ride.destinationName ?? 'Destino por definir')}</p>
-        ${namedStops.length ? `<h4>Paradas</h4><ol class="ride-stops">${namedStops.map((stop: any) =>
+        ${namedStops.length ? `<h4>Paradas</h4><ol class="ride-stops">${namedStops.map((stop) =>
           `<li>${escapeHtml(stop?.name || stop?.title || stop?.label)}</li>`
         ).join('')}</ol>` : ''}
         ${ride.maxParticipants != null ? `<p class="ride-muted">Cupo máximo: ${escapeHtml(ride.maxParticipants)}</p>` : ''}
@@ -241,7 +251,7 @@ export function renderRideDetailHtml(ride: Record<string, any>): string {
         ${socialLinks(club)}
         <h4>Participantes confirmados</h4>
         ${participants.length
-          ? `<ul class="ride-participants">${participants.map((p: any) => `<li>${escapeHtml(p?.alias ?? 'Biker')}</li>`).join('')}</ul>`
+          ? `<ul class="ride-participants">${participants.map((p) => `<li>${escapeHtml(p?.alias ?? 'Biker')}</li>`).join('')}</ul>`
           : '<p class="ride-muted">Aún no hay participantes confirmados.</p>'}
       </section>
     </div>
