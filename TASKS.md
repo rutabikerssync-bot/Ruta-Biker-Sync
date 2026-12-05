@@ -6,7 +6,7 @@ Leyenda: `[ ]` pendiente · `[~]` en curso · `[x]` hecho · **P0** bloqueante �
 ## Fase 0 — Validación
 - [~] **P0** Crear productos de prueba en Play Console y validar cupos de suscripción (P4) *(documentado y parametrizado en `docs/PLAY_CONSOLE_VALIDATION_P4.md` y `BillingPolicyConfig.kt`; pendiente ejecución en cuenta Play Console con teléfonos compatibles)*
 - [x] **P0** Construir app mínima de prueba BLE (emitir, escuchar, reenviar con TTL)
-- [~] **P0** Plan y ejecución de pruebas de campo con banco confirmado de 3 teléfonos: Redmi Note 13 Pro, Tecno Spark 10C, Huawei Nova 13 Pro *(guion y arnés listos en `field-tests/FIELD_TEST_GUIDE.md` y `docs/FIELD_TEST_PLAN.md`; pendiente salida física en moto)*
+- [~] **P0** Plan y ejecución de pruebas de campo con banco confirmado de 3 teléfonos: Redmi Note 13 Pro, Tecno Spark 10C, Huawei Nova 13 Pro *(guion y arnés listos en `field-tests/FIELD_TEST_GUIDE.md` y `FIELD_TEST_PLAN.md`; pendiente salida física en moto)*
 - [x] **P1** Decidir P1, P2 y P6 de RULES.md *(aprobado por el dueño 2026-10-23: líder en un solo grupo, sin membresías cruzadas, invitado solo por rodada; P3 parametrizado)*
 - [ ] **P1** Entrevistar 5–10 líderes de clubes
 - [ ] **P1** Revisión legal inicial (privacidad, salud, términos)

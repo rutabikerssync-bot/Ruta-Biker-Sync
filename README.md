@@ -9,7 +9,7 @@ Plataforma integral para motoclubes y pilotos con mesh Bluetooth local, mapa off
 - `android/` — Aplicación nativa Android (Kotlin, Jetpack Compose, Clean Architecture, Material 3 + Heritage Elite Theme).
 - `backend/` — Backend Fastify v5 + TypeScript + PostgreSQL 16 con defensa en profundidad de reglas de negocio (RULES.md).
 - `infra/` — Infraestructura Docker, scripts de base de datos y despliegue.
-- `docs/` — Documentación de arquitectura, reglas canónicas (`RULES.md`), checklist de fases (`CHECKLIST.md`) y bitácora técnica (`MEMORY.md`).
+- `docs/` — Especificaciones técnicas, auditorías, evidencia, planes y documentación de Google Play (los documentos canónicos `RULES.md`, `CHECKLIST.md`, `MEMORY.md`, `DESIGN.md` y afines viven en la raíz del repositorio).
 - `field-tests/` — Protocolo y métricas de pruebas de campo BLE (Fase 0).
 - `tools/` — Utilidades auxiliares (enrutamiento, cartografía, scripts de automatización).
 

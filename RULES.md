@@ -88,7 +88,7 @@ Cargos de la Mesa Directiva: **Presidente**, **Vicepresidente**, **Sargento de A
   - **Insignias de Rango y Logros:** Automáticas y personales (Novato, Rider, Veterano, Élite, Leyenda, Rodada Nocturna, 500 km, Sin Cobertura, 3 Grupos, etc.).
   - **Insignias de Honor:** Las otorga un líder del grupo y llevan el logo del grupo emisor. **SÍ son cruzables** hacia usuarios de otros grupos, con el requisito estricto de que el receptor haya participado previamente como invitado en al menos una rodada del grupo emisor (`trg_badges_honor_requires_guest_ride`). Quedan registradas en su expediente.
 - R8.5 Las insignias de honor no suman para el rango. Hay límite mensual de entrega y registro de auditoría de quién las otorgó.
-- R8.6 **Gamificación y Logros (Fase 6):** El sistema integral de logros de kilometraje acumulativo (10 km a 100.000 km), constancia (racha mensual ininterrumpida), logros de experiencia e hitos únicos, y el cálculo de rangos mediante XP se especifican en detalle en [GAMIFICATION.md](file:///d:/Ruta-Biker-Sync/docs/GAMIFICATION.md).
+- R8.6 **Gamificación y Logros (Fase 6):** El sistema integral de logros de kilometraje acumulativo (10 km a 100.000 km), constancia (racha mensual ininterrumpida), logros de experiencia e hitos únicos, y el cálculo de rangos mediante XP se especifican en detalle en [GAMIFICATION.md](GAMIFICATION.md).
 
 ## 9. Voz
 - R9.1 Solo por **clips** (máx. 15 s) y solo dentro de rodadas.
