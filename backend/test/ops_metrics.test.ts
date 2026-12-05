@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { extractDiagnosticUserIdFromToken, issueSessionToken } from '../src/lib/auth.js';
 import {
+  MAX_RECENT_ERRORS,
   OpsMetricsCollector,
+  classifyErrorCategory,
   isExpectedError,
-  isUnexpectedError
+  isUnexpectedError,
+  resolveDiagnosticUser
 } from '../src/lib/opsMetrics.js';
 
 interface Entry {
@@ -101,6 +105,82 @@ describe('Clasificación de errores en opsMetrics', () => {
       unexpectedErrors: 1,
       failed: 1,
       errorRatePct: 100
+    });
+  });
+
+  it('mantiene un buffer circular acotado de últimos errores ordenado del más reciente al más antiguo', () => {
+    const collector = new OpsMetricsCollector();
+    for (let i = 0; i < MAX_RECENT_ERRORS + 10; i += 1) {
+      const statusCode = i % 3 === 0 ? 500 : i % 3 === 1 ? 401 : 400;
+      collector.recordError({
+        at: new Date(1_700_000_000_000 + i * 1000).toISOString(),
+        method: 'GET',
+        route: `/v1/ruta-${i}`,
+        statusCode,
+        category: classifyErrorCategory(statusCode)!,
+        errorCode: statusCode === 500 ? 'INTERNAL' : 'UNAUTHORIZED',
+        userId: null,
+        userSource: 'none',
+        clientIp: '127.0.0.1',
+        durationMs: 2.5
+      });
+    }
+
+    const all = collector.getRecentErrors();
+    expect(all).toHaveLength(MAX_RECENT_ERRORS);
+    expect(all[0].route).toBe(`/v1/ruta-${MAX_RECENT_ERRORS + 9}`);
+    expect(all[all.length - 1].route).toBe('/v1/ruta-10');
+
+    const onlyUnexpected = collector.getRecentErrors({ category: 'unexpected' });
+    expect(onlyUnexpected.length).toBeGreaterThan(0);
+    expect(onlyUnexpected.every((ev) => ev.category === 'unexpected')).toBe(true);
+
+    const limited = collector.getRecentErrors({ limit: 5 });
+    expect(limited).toHaveLength(5);
+  });
+
+  it('extrae sub de tokens válidos o caducados solo si la firma HMAC verifica, y marca x-user-id como pista', () => {
+    const uid = '11111111-1111-4111-8111-111111111111';
+    const hintUid = '22222222-2222-4222-8222-222222222222';
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const active = issueSessionToken(uid, 'access', nowSec);
+    expect(extractDiagnosticUserIdFromToken(active.token, nowSec)).toEqual({
+      userId: uid,
+      expired: false
+    });
+    expect(resolveDiagnosticUser({ authorization: `Bearer ${active.token}` })).toEqual({
+      userId: uid,
+      userSource: 'token'
+    });
+
+    const expired = issueSessionToken(uid, 'access', nowSec - 7200);
+    expect(extractDiagnosticUserIdFromToken(expired.token, nowSec)).toEqual({
+      userId: uid,
+      expired: true
+    });
+    expect(resolveDiagnosticUser({ authorization: `Bearer ${expired.token}` })).toEqual({
+      userId: uid,
+      userSource: 'expired_token'
+    });
+
+    // Token con firma adulterada: jamás se confía en su `sub`.
+    const [bodyB64] = active.token.split('.');
+    const forgedToken = `${bodyB64}.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`;
+    expect(extractDiagnosticUserIdFromToken(forgedToken, nowSec)).toBeNull();
+    expect(resolveDiagnosticUser({ authorization: `Bearer ${forgedToken}` })).toEqual({
+      userId: null,
+      userSource: 'none'
+    });
+
+    // Sin token válido, x-user-id solo entra como pista no verificada (`hint`).
+    expect(resolveDiagnosticUser({ 'x-user-id': hintUid })).toEqual({
+      userId: hintUid,
+      userSource: 'hint'
+    });
+    expect(resolveDiagnosticUser({ 'x-user-id': 'no-es-uuid' })).toEqual({
+      userId: null,
+      userSource: 'none'
     });
   });
 });

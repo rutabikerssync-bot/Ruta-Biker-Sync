@@ -404,6 +404,64 @@ export function verifySessionToken(
   return parsed;
 }
 
+export interface DiagnosticTokenIdentity {
+  userId: string;
+  expired: boolean;
+}
+
+/**
+ * SOLO PARA DIAGNÓSTICO Y TELEMETRÍA (/v1/ops/errors/recent).
+ * NUNCA usar para autenticar, autorizar ni decidir permisos.
+ *
+ * Verifica la firma HMAC-SHA256 del token en tiempo constante, pero permite
+ * leer el `sub` aunque el token haya caducado (`expired: true`). Si el token
+ * está malformado o la firma no verifica, devuelve `null`.
+ */
+export function extractDiagnosticUserIdFromToken(
+  token: string,
+  nowSec: number = Math.floor(Date.now() / 1000),
+  keyring: SessionKeyring = currentKeyring
+): DiagnosticTokenIdentity | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [bodyB64, sigB64] = parts;
+  if (!bodyB64 || !sigB64) return null;
+
+  let parsed: SignedSessionTokenPayload;
+  try {
+    parsed = JSON.parse(
+      Buffer.from(bodyB64, 'base64url').toString('utf8')
+    ) as SignedSessionTokenPayload;
+  } catch {
+    return null;
+  }
+
+  if (!parsed || parsed.alg !== AUTH_POLICY.TOKEN_ALGORITHM) return null;
+  if (parsed.kind !== 'access' && parsed.kind !== 'refresh') return null;
+  if (typeof parsed.sub !== 'string' || !parsed.sub) return null;
+  if (typeof parsed.exp !== 'number' || !Number.isFinite(parsed.exp)) return null;
+  if (typeof parsed.kid !== 'string' || !parsed.kid) return null;
+  if (!Object.hasOwn(keyring.keys, parsed.kid)) return null;
+
+  const secret = keyring.keys[parsed.kid];
+  if (typeof secret !== 'string' || !secret) return null;
+
+  let actualSigBuf: Buffer;
+  try {
+    actualSigBuf = Buffer.from(sigB64, 'base64url');
+  } catch {
+    return null;
+  }
+  const expectedSigBuf = createHmac('sha256', secret).update(bodyB64).digest();
+  if (actualSigBuf.length !== expectedSigBuf.length) return null;
+  if (!timingSafeEqual(actualSigBuf, expectedSigBuf)) return null;
+
+  return {
+    userId: parsed.sub,
+    expired: parsed.exp <= nowSec
+  };
+}
+
 const DEFAULT_MAX_TRACKER_ENTRIES = 10_000;
 
 export class LoginAttemptTracker {

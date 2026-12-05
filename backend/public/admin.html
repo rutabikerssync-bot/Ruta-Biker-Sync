@@ -409,6 +409,30 @@
           </table>
         </div>
 
+        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin: 32px 0 12px; display: flex; align-items: center; gap: 8px;">
+          <span>🔎</span> Últimos eventos de error (4xx / 5xx)
+          <span class="pill pill-grace" id="ops-errors-count">—</span>
+        </h3>
+        <div class="table-card">
+          <div class="table-toolbar">
+            <span class="section-desc">Últimos 50 eventos en memoria de este proceso (se reinicia al redeployar · también en logs de Render)</span>
+            <div class="filter-group">
+              <select id="ops-errors-filter" class="filter-select" aria-label="Filtrar eventos de error">
+                <option value="">Todos (4xx y 5xx)</option>
+                <option value="expected">Esperados (401 / 403 / 404)</option>
+                <option value="unexpected">Inesperados (5xx)</option>
+                <option value="client">Cliente (otros 4xx)</option>
+              </select>
+            </div>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr><th>Hora</th><th>Piloto</th><th>Ruta</th><th>HTTP</th><th>Motivo</th><th>Latencia</th></tr>
+            </thead>
+            <tbody id="ops-errors-body"></tbody>
+          </table>
+        </div>
+
         <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
           <span>⚖️</span> Reportes UGC pendientes
           <span class="pill pill-grace" id="ops-reports-count">—</span>

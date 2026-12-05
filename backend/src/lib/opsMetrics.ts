@@ -15,11 +15,44 @@
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { extractDiagnosticUserIdFromToken } from './auth.js';
 
 export const OPS_METRICS_WINDOW_MS = 5 * 60 * 1000;
 const MAX_SAMPLES = 20_000;
 const MAX_ROUTE_SAMPLES = 2_000;
 const MAX_ROUTES = 200;
+export const MAX_RECENT_ERRORS = 50;
+const UUID_V4_LOOSE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type OpsErrorCategory = 'expected' | 'unexpected' | 'client';
+export type OpsErrorUserSource = 'token' | 'expired_token' | 'hint' | 'none';
+
+export interface OpsErrorEvent {
+  at: string;
+  method: string;
+  route: string;
+  statusCode: number;
+  category: OpsErrorCategory;
+  errorCode: string | null;
+  userId: string | null;
+  /**
+   * Origen de `userId` para diagnóstico:
+   * - `token`: token Bearer con firma válida y vigente.
+   * - `expired_token`: token Bearer con firma válida pero caducado (solo diagnóstico).
+   * - `hint`: cabecera `x-user-id` NO verificada (spoofable, nunca usar para permisos).
+   * - `none`: sin identidad disponible.
+   */
+  userSource: OpsErrorUserSource;
+  clientIp: string | null;
+  durationMs: number;
+}
+
+export function classifyErrorCategory(statusCode: number): OpsErrorCategory | null {
+  if (statusCode < 400) return null;
+  if (isExpectedError(statusCode)) return 'expected';
+  if (isUnexpectedError(statusCode)) return 'unexpected';
+  return 'client';
+}
 
 export function isExpectedError(statusCode: number): boolean {
   return statusCode === 401 || statusCode === 403 || statusCode === 404;
@@ -119,7 +152,31 @@ export class OpsMetricsCollector {
   private readonly routes = new Map<string, RouteStat>();
   private readonly globalScratch = new Float64Array(MAX_SAMPLES);
   private readonly routeScratch = new Float64Array(MAX_ROUTE_SAMPLES);
+  private readonly recentErrors: (OpsErrorEvent | undefined)[] = new Array(MAX_RECENT_ERRORS);
+  private recentErrWriteIdx = 0;
+  private recentErrSize = 0;
   private total = 0;
+
+  recordError(event: OpsErrorEvent): void {
+    this.recentErrors[this.recentErrWriteIdx] = event;
+    this.recentErrWriteIdx = (this.recentErrWriteIdx + 1) % MAX_RECENT_ERRORS;
+    if (this.recentErrSize < MAX_RECENT_ERRORS) {
+      this.recentErrSize += 1;
+    }
+  }
+
+  getRecentErrors(opts: { category?: OpsErrorCategory; limit?: number } = {}): OpsErrorEvent[] {
+    const max = Math.max(1, Math.min(MAX_RECENT_ERRORS, opts.limit ?? MAX_RECENT_ERRORS));
+    const result: OpsErrorEvent[] = [];
+    for (let i = 0; i < this.recentErrSize && result.length < max; i += 1) {
+      const idx = (this.recentErrWriteIdx - 1 - i + MAX_RECENT_ERRORS) % MAX_RECENT_ERRORS;
+      const item = this.recentErrors[idx];
+      if (!item) continue;
+      if (opts.category && item.category !== opts.category) continue;
+      result.push(item);
+    }
+    return result;
+  }
 
   record(durationMs: number, statusCode: number, route = 'unknown', at = Date.now()): void {
     this.total += 1;
@@ -243,22 +300,104 @@ export class OpsMetricsCollector {
   }
 }
 
+function extractErrorCodeFromPayload(payload: unknown): string | null {
+  if (!payload) return null;
+  let obj: unknown = payload;
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    if (!trimmed.startsWith('{') || trimmed.length > 4096) return null;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (obj && typeof obj === 'object' && 'error' in obj) {
+    const code = (obj as { error?: unknown }).error;
+    if (typeof code === 'string' && code.trim()) {
+      return code.trim().slice(0, 80);
+    }
+  }
+  return null;
+}
+
+/**
+ * Resuelve identidad SOLO para diagnóstico de errores (>=400).
+ * NUNCA debe usarse para autenticar o autorizar peticiones.
+ */
+export function resolveDiagnosticUser(headers: FastifyRequest['headers']): {
+  userId: string | null;
+  userSource: OpsErrorUserSource;
+} {
+  const authHeader = headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const rawToken = authHeader.slice(7).trim();
+    const diag = extractDiagnosticUserIdFromToken(rawToken);
+    if (diag) {
+      return {
+        userId: diag.userId,
+        userSource: diag.expired ? 'expired_token' : 'token'
+      };
+    }
+  }
+  const rawHint = headers['x-user-id'];
+  const hint = Array.isArray(rawHint) ? rawHint[0] : rawHint;
+  if (typeof hint === 'string' && UUID_V4_LOOSE_RE.test(hint.trim())) {
+    return {
+      userId: hint.trim(),
+      userSource: 'hint'
+    };
+  }
+  return { userId: null, userSource: 'none' };
+}
+
 /** Registra los hooks globales que alimentan el colector. Se llama desde buildApp. */
 export function registerOpsMetrics(app: FastifyInstance): OpsMetricsCollector {
   const collector = new OpsMetricsCollector();
   const startedAt = new WeakMap<FastifyRequest, bigint>();
+  const errorCodes = new WeakMap<FastifyRequest, string>();
 
   app.addHook('onRequest', async (req) => {
     startedAt.set(req, process.hrtime.bigint());
   });
 
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (reply.statusCode >= 400) {
+      const code = extractErrorCodeFromPayload(payload);
+      if (code) errorCodes.set(req, code);
+    }
+    return payload;
+  });
+
   app.addHook('onResponse', async (req, reply: FastifyReply) => {
     const begin = startedAt.get(req);
     startedAt.delete(req);
+    const errorCode = errorCodes.get(req) ?? null;
+    errorCodes.delete(req);
     if (begin === undefined) return;
-    const durationMs = Number(process.hrtime.bigint() - begin) / 1_000_000;
+    const durationMs = Math.round((Number(process.hrtime.bigint() - begin) / 1_000_000) * 100) / 100;
     const route = req.routeOptions?.url ?? req.url.split('?')[0] ?? 'unknown';
     collector.record(durationMs, reply.statusCode, route);
+
+    const category = classifyErrorCategory(reply.statusCode);
+    if (category) {
+      const { userId, userSource } = resolveDiagnosticUser(req.headers);
+      const event: OpsErrorEvent = {
+        at: new Date().toISOString(),
+        method: req.method,
+        route,
+        statusCode: reply.statusCode,
+        category,
+        errorCode,
+        userId,
+        userSource,
+        clientIp: req.ip ?? null,
+        durationMs
+      };
+      collector.recordError(event);
+      // Log estructurado a stdout para retención en Render (sin tokens ni secretos).
+      req.log.warn({ opsError: event }, 'ops_http_error');
+    }
   });
 
   return collector;

@@ -3,6 +3,7 @@ import { createContext, runInContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { issueSessionToken } from '../src/lib/auth.js';
 import type { DbExecutor } from '../src/db/pool.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -22,6 +23,9 @@ describe('Panel unificado de Operaciones', () => {
     expect(html).toContain('id="ops-alerts-kpis"');
     expect(html).toContain('id="ops-alerts-updated"');
     expect(html).toContain('id="ops-routes-body"');
+    expect(html).toContain('id="ops-errors-body"');
+    expect(html).toContain('id="ops-errors-count"');
+    expect(html).toContain('id="ops-errors-filter"');
     expect(html).toContain('Señales de riesgo');
     expect(html).toContain('id="ops-reports-body"');
     expect(html).toContain('id="ops-blocked-body"');
@@ -44,6 +48,7 @@ describe('Panel unificado de Operaciones', () => {
     expect(js).toContain('/v1/ops/health');
     expect(js).toContain('/v1/ops/metrics');
     expect(js).toContain('/v1/ops/alerts');
+    expect(js).toContain('/v1/ops/errors/recent');
     expect(js).toContain('function renderAlerts(data)');
     expect(js).toContain('/v1/ops/ugc/reports');
     expect(js).toContain('/v1/ops/ugc/blocked');
@@ -140,6 +145,159 @@ describe('Panel unificado de Operaciones', () => {
       expect(redirect.body).toContain('/soportAdminrbs?tab=ops');
       expect((await app.inject({ method: 'GET', url: '/admin' })).statusCode).toBe(404);
       expect((await app.inject({ method: 'GET', url: '/admin.html' })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('renderiza la tabla de últimos eventos de error diferenciando token caducado y pista no verificada', () => {
+    const js = readPublicFile('js/ops.js');
+    const sandbox: Record<string, unknown> = {};
+    sandbox.window = sandbox;
+    sandbox.document = {};
+    sandbox.localStorage = { getItem: () => '' };
+    sandbox.setInterval = () => 0;
+    createContext(sandbox);
+    runInContext(js, sandbox);
+
+    const panel = (sandbox.window as {
+      OpsPanel: { renderRecentErrorsHtml: (data: unknown) => string };
+    }).OpsPanel;
+    const html = panel.renderRecentErrorsHtml({
+      errors: [
+        {
+          at: '2026-12-04T22:15:00.000Z',
+          method: 'GET',
+          route: '/v1/invitations/me',
+          statusCode: 401,
+          category: 'expected',
+          errorCode: 'UNAUTHORIZED',
+          userId: '11111111-1111-4111-8111-111111111111',
+          userSource: 'expired_token',
+          userDisplayName: 'Rutero Bikers',
+          userEmail: 'omartinezpaz@gmail.com',
+          clientIp: '10.0.0.1',
+          durationMs: 3
+        },
+        {
+          at: '2026-12-04T22:14:00.000Z',
+          method: 'GET',
+          route: '/v1/groups',
+          statusCode: 401,
+          category: 'expected',
+          errorCode: 'UNAUTHORIZED',
+          userId: '22222222-2222-4222-8222-222222222222',
+          userSource: 'hint',
+          userDisplayName: null,
+          userEmail: null,
+          clientIp: '10.0.0.2',
+          durationMs: 2
+        }
+      ]
+    });
+
+    expect(html).toContain('Rutero Bikers');
+    expect(html).toContain('omartinezpaz@gmail.com');
+    expect(html).toContain('token caducado');
+    expect(html).toContain('pista no verificada');
+    expect(html).toContain('/v1/invitations/me');
+    expect(html).toContain('UNAUTHORIZED');
+  });
+
+  it('GET /v1/ops/errors/recent exige ADMIN_API_KEY, captura 401 con token caducado/pista y enriquece piloto', async () => {
+    const expiredUid = '11111111-1111-4111-8111-111111111111';
+    const hintUid = '22222222-2222-4222-8222-222222222222';
+    const db: DbExecutor = {
+      async query(sql: string) {
+        if (sql.includes('FROM users WHERE id = ANY')) {
+          return {
+            rows: [
+              { id: expiredUid, display_name: 'Rutero Bikers', email: 'omartinezpaz@gmail.com' }
+            ],
+            command: 'SELECT',
+            rowCount: 1,
+            oid: 0,
+            fields: []
+          };
+        }
+        return { rows: [], command: '', rowCount: 0, oid: 0, fields: [] };
+      },
+      async end() {}
+    };
+
+    const app = await buildApp({
+      db,
+      env: { AUTH_ALLOW_HEADER_FALLBACK: 'false', ADMIN_API_KEY: TEST_ADMIN_KEY }
+    });
+    await app.ready();
+    try {
+      // Sin clave admin -> 401
+      const unauth = await app.inject({ method: 'GET', url: '/v1/ops/errors/recent' });
+      expect(unauth.statusCode).toBe(401);
+
+      // Disparamos un 401 real con token caducado (firma válida)
+      const nowSec = Math.floor(Date.now() / 1000);
+      const expired = issueSessionToken(expiredUid, 'access', nowSec - 7200);
+      const r1 = await app.inject({
+        method: 'GET',
+        url: '/v1/invitations/me',
+        headers: { authorization: `Bearer ${expired.token}` }
+      });
+      expect(r1.statusCode).toBe(401);
+
+      // Disparamos un 401 real con token inválido + cabecera pista x-user-id
+      const r2 = await app.inject({
+        method: 'GET',
+        url: '/v1/groups',
+        headers: {
+          authorization: 'Bearer invalid.signature',
+          'x-user-id': hintUid
+        }
+      });
+      expect(r2.statusCode).toBe(401);
+
+      // Consultamos /v1/ops/errors/recent con ADMIN_API_KEY
+      const res = await app.inject({
+        method: 'GET',
+        url: '/v1/ops/errors/recent?category=expected',
+        headers: { 'x-admin-key': TEST_ADMIN_KEY }
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.capacity).toBe(50);
+
+      const evExpired = body.errors.find((e: { route: string }) => e.route === '/v1/invitations/me');
+      expect(evExpired).toMatchObject({
+        method: 'GET',
+        statusCode: 401,
+        category: 'expected',
+        errorCode: 'UNAUTHORIZED',
+        userId: expiredUid,
+        userSource: 'expired_token',
+        userDisplayName: 'Rutero Bikers',
+        userEmail: 'omartinezpaz@gmail.com'
+      });
+
+      const evHint = body.errors.find((e: { route: string }) => e.route === '/v1/groups');
+      expect(evHint).toMatchObject({
+        method: 'GET',
+        statusCode: 401,
+        category: 'expected',
+        errorCode: 'UNAUTHORIZED',
+        userId: hintUid,
+        userSource: 'hint',
+        userDisplayName: null,
+        userEmail: null
+      });
+
+      // Filtro unexpected no incluye los 401
+      const unexpectedRes = await app.inject({
+        method: 'GET',
+        url: '/v1/ops/errors/recent?category=unexpected',
+        headers: { 'x-admin-key': TEST_ADMIN_KEY }
+      });
+      expect(unexpectedRes.statusCode).toBe(200);
+      expect(unexpectedRes.json().errors).toHaveLength(0);
     } finally {
       await app.close();
     }

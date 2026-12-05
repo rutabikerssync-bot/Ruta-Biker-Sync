@@ -14,7 +14,13 @@ import type { DbExecutor } from '../db/pool.js';
 import { logAdminAction, verifyAdminAccess } from './admin.js';
 import { parseListLimit } from './pagination.js';
 import { containsObjectionableContent } from './ugcFilter.js';
-import { OpsMetricsCollector, type OpsMetricsSnapshot, type OpsRouteSnapshot } from './opsMetrics.js';
+import {
+  MAX_RECENT_ERRORS,
+  OpsMetricsCollector,
+  type OpsErrorCategory,
+  type OpsMetricsSnapshot,
+  type OpsRouteSnapshot
+} from './opsMetrics.js';
 
 const PENDING_REPORT_STATES = ['open', 'reviewing', 'escalated'] as const;
 const DEFAULT_POOL_MAX = 20; // debe coincidir con `max` por defecto en src/db/pool.ts
@@ -551,6 +557,58 @@ export function registerOpsRoutes(
       support,
       routes: snapshot.byRoute
     } satisfies OpsAlertsSnapshot);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Últimos eventos de error (4xx / 5xx) en memoria, enriquecidos con piloto.
+  // ---------------------------------------------------------------------------
+  app.get('/v1/ops/errors/recent', { preHandler: requireOpsAuth }, async (req, reply) => {
+    const query = (req.query as { category?: unknown; limit?: unknown } | undefined) ?? {};
+    const rawCat = typeof query.category === 'string' ? query.category.trim() : '';
+    const category: OpsErrorCategory | undefined =
+      rawCat === 'expected' || rawCat === 'unexpected' || rawCat === 'client' ? rawCat : undefined;
+    const rawLimit = Number(query.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(MAX_RECENT_ERRORS, Math.floor(rawLimit))
+      : MAX_RECENT_ERRORS;
+
+    const events = metrics.getRecentErrors({ category, limit });
+    const uniqueUserIds = Array.from(
+      new Set(events.map((e) => e.userId).filter((id): id is string => Boolean(id)))
+    );
+
+    const userMap = new Map<string, { displayName: string | null; email: string | null }>();
+    if (uniqueUserIds.length > 0) {
+      try {
+        const res = await db.query(
+          `SELECT id, display_name, email FROM users WHERE id = ANY($1::uuid[])`,
+          [uniqueUserIds]
+        );
+        for (const row of res.rows) {
+          userMap.set(String(row.id), {
+            displayName: typeof row.display_name === 'string' ? row.display_name : null,
+            email: typeof row.email === 'string' ? row.email : null
+          });
+        }
+      } catch {
+        // Si la BD no está disponible, devolvemos igual los eventos en memoria sin romper el diagnóstico.
+      }
+    }
+
+    reply.header('Cache-Control', 'no-store');
+    return reply.send({
+      generatedAt: new Date().toISOString(),
+      capacity: MAX_RECENT_ERRORS,
+      note: 'Buffer circular en memoria de este proceso (se reinicia al redeployar). También se registra en stdout para retención en Render.',
+      errors: events.map((ev) => {
+        const user = ev.userId ? userMap.get(ev.userId) : undefined;
+        return {
+          ...ev,
+          userDisplayName: user?.displayName ?? null,
+          userEmail: user?.email ?? null
+        };
+      })
+    });
   });
 
   // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@
   let refs = null;
   let timer = null;
   let actionsBound = false;
+  let errorFilterCategory = '';
 
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
@@ -215,6 +216,53 @@
     }).join('');
   }
 
+  function renderRecentErrorsHtml(data) {
+    const errors = (data && data.errors) || [];
+    if (!errors.length) {
+      return '<tr><td colspan="6">Sin eventos de error recientes en este proceso.</td></tr>';
+    }
+    return errors.map((ev) => {
+      const tone = ev.category === 'unexpected'
+        ? 'pill-suspended'
+        : ev.category === 'expected'
+          ? 'pill-grace'
+          : 'pill-rc';
+      const sourceBadge = ev.userSource === 'expired_token'
+        ? ' <span class="pill pill-grace">token caducado</span>'
+        : ev.userSource === 'hint'
+          ? ' <span class="pill pill-rc">pista no verificada</span>'
+          : '';
+      const pilotMain = ev.userDisplayName || ev.userEmail || ev.userId || 'Anónimo';
+      const pilotSubParts = [];
+      if (ev.userDisplayName && ev.userEmail) pilotSubParts.push(ev.userEmail);
+      if (ev.clientIp) pilotSubParts.push(ev.clientIp);
+      const pilotSub = pilotSubParts.length
+        ? `<div class="kpi-sub">${esc(pilotSubParts.join(' · '))}</div>`
+        : '';
+      return `<tr>
+        <td>${esc(fmtDate(ev.at))}</td>
+        <td><strong>${esc(pilotMain)}</strong>${sourceBadge}${pilotSub}</td>
+        <td><strong>${esc(ev.method)}</strong> ${esc(ev.route)}</td>
+        <td><span class="pill ${tone}">${esc(ev.statusCode)}</span></td>
+        <td>${esc(ev.errorCode || '—')}</td>
+        <td>${esc(fmtMs(ev.durationMs))}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function renderRecentErrors(data) {
+    const errors = (data && data.errors) || [];
+    if (refs.errorsCount) refs.errorsCount.textContent = String(errors.length);
+    if (refs.errors) refs.errors.innerHTML = renderRecentErrorsHtml(data);
+  }
+
+  function loadRecentErrors() {
+    const qs = errorFilterCategory ? `?category=${encodeURIComponent(errorFilterCategory)}&limit=50` : '?limit=50';
+    return load(`/v1/ops/errors/recent${qs}`, renderRecentErrors, (msg) => {
+      if (refs.errors) refs.errors.innerHTML = `<tr><td colspan="6">${esc(msg)}</td></tr>`;
+    });
+  }
+
   function load(path, render, fallback) {
     return requestJson(path).then(render).catch((err) => fail(path, err, fallback));
   }
@@ -230,6 +278,7 @@
       refs.alerts.innerHTML = kpiCard('Sin datos', '—', msg, 'crimson', '⚠️');
       refs.routes.innerHTML = `<tr><td colspan="6">${esc(msg)}</td></tr>`;
     });
+    loadRecentErrors();
     load('/v1/ops/ugc/reports?limit=50', renderReports, (msg) => {
       refs.reports.innerHTML = `<tr><td colspan="6">${esc(msg)}</td></tr>`;
     });
@@ -271,10 +320,18 @@
     });
     const refresh = document.getElementById('btn-ops-refresh');
     if (refresh) refresh.addEventListener('click', refreshAll);
+    const filter = document.getElementById('ops-errors-filter');
+    if (filter) {
+      filter.addEventListener('change', (event) => {
+        errorFilterCategory = event.target.value || '';
+        loadRecentErrors();
+      });
+    }
   }
 
   window.OpsPanel = {
     renderMetricsHtml,
+    renderRecentErrorsHtml,
     mount() {
       if (!refs) {
         refs = {
@@ -283,6 +340,8 @@
           alerts: document.getElementById('ops-alerts-kpis'),
           alertsUpdated: document.getElementById('ops-alerts-updated'),
           routes: document.getElementById('ops-routes-body'),
+          errors: document.getElementById('ops-errors-body'),
+          errorsCount: document.getElementById('ops-errors-count'),
           reports: document.getElementById('ops-reports-body'),
           reportsCount: document.getElementById('ops-reports-count'),
           blocked: document.getElementById('ops-blocked-body'),
