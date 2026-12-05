@@ -2349,7 +2349,9 @@ class RideService : Service() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 controllerToStop.stopAll()
-                _sharedState.value = controllerToStop.state.value
+                if (activeController == null) {
+                    _sharedState.value = controllerToStop.state.value
+                }
             } finally {
                 scopeToCancel.cancel()
             }
