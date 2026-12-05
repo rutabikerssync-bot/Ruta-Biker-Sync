@@ -43,7 +43,11 @@ object CockpitHudStyle {
     const val MIN_GLOVE_CONTROL_DP = 56
     const val MIN_TOUCH_TARGET_DP = 48
     const val TABULAR_NUMERALS_FEATURE = "tnum"
+    const val TRANSLUCENT_HUD_SURFACE_ALPHA = 0.68f
+    const val TRANSLUCENT_HUD_ACTIVE_ALPHA = 0.80f
     val HighContrastDarkSurface = Color(0xFF0D1117).copy(alpha = HIGH_CONTRAST_SURFACE_ALPHA)
+    val TranslucentMapSurface = Color(0xFF141B24).copy(alpha = TRANSLUCENT_HUD_SURFACE_ALPHA)
+    val TranslucentMapBorder = Color(0xFFE2E8F0).copy(alpha = 0.16f)
 }
 
 /**
@@ -66,10 +70,10 @@ fun CockpitCompassButton(
         modifier = modifier
             .size(CockpitHudStyle.MIN_GLOVE_CONTROL_DP.dp)
             .clip(CircleShape)
-            .background(CockpitHudStyle.HighContrastDarkSurface)
+            .background(CockpitHudStyle.TranslucentMapSurface)
             .border(
-                1.5.dp,
-                if (isNorthLocked) Color(0xFFD92D35) else Color(0xFFC5A059),
+                1.dp,
+                if (isNorthLocked) Color(0xFFD92D35).copy(alpha = 0.65f) else CockpitHudStyle.TranslucentMapBorder,
                 CircleShape
             )
             .semantics { contentDescription = a11yLabel }
@@ -117,10 +121,10 @@ fun CockpitOfflineCorridorPill(
         modifier = modifier
             .heightIn(min = CockpitHudStyle.MIN_TOUCH_TARGET_DP.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(CockpitHudStyle.HighContrastDarkSurface)
+            .background(CockpitHudStyle.TranslucentMapSurface)
             .border(
-                1.2.dp,
-                if (hasCorridor) EmeraldMesh else Color(0xFF475569),
+                1.dp,
+                if (hasCorridor) EmeraldMesh.copy(alpha = 0.55f) else CockpitHudStyle.TranslucentMapBorder,
                 RoundedCornerShape(24.dp)
             )
             .semantics {

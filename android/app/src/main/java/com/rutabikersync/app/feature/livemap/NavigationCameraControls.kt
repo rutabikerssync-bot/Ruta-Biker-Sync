@@ -81,11 +81,12 @@ private fun NavCameraChip(
             .heightIn(min = CockpitHudStyle.MIN_GLOVE_CONTROL_DP.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(
-                if (active) HeritageCopper else CockpitHudStyle.HighContrastDarkSurface
+                if (active) HeritageCopper.copy(alpha = CockpitHudStyle.TRANSLUCENT_HUD_ACTIVE_ALPHA)
+                else CockpitHudStyle.TranslucentMapSurface
             )
             .border(
-                1.5.dp,
-                if (active) Color(0xFFFFEEBA) else Color(0xFFC5A059),
+                1.dp,
+                if (active) Color(0xFFFFEEBA).copy(alpha = 0.35f) else CockpitHudStyle.TranslucentMapBorder,
                 RoundedCornerShape(14.dp)
             )
             .semantics { contentDescription = a11yLabel }

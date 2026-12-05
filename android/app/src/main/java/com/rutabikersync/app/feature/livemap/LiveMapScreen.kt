@@ -1731,10 +1731,10 @@ fun LiveMapScreen(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(DarkCardElevated.copy(alpha = 0.78f))
+                    .background(CockpitHudStyle.TranslucentMapSurface)
                     .border(
                         1.dp,
-                        if (isBottomCockpitExpanded) HeritageCopper else DarkBorderSubtle,
+                        if (isBottomCockpitExpanded) HeritageCopper.copy(alpha = 0.75f) else CockpitHudStyle.TranslucentMapBorder,
                         RoundedCornerShape(12.dp)
                     )
                     .clickable { isBottomCockpitExpanded = !isBottomCockpitExpanded }

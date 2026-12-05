@@ -239,14 +239,41 @@ fun VaultScreen(
                     iconSize = 24.dp,
                     glowColor = Color(0xFFE5B869)
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.vault_title),
-                        color = HeritageTheme.colors.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.5.sp
-                    )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.vault_title),
+                            color = HeritageTheme.colors.textPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.5.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        val isBrightHeader = HeritageTheme.isBrightRider
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isBrightHeader) Color(0xFFFEF3C7) else Color(0xFFF59E0B).copy(alpha = 0.15f))
+                                .border(1.dp, if (isBrightHeader) Color(0xFFFDE68A) else Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "\uD83D\uDD12 Huella",
+                                color = if (isBrightHeader) Color(0xFFD97706) else Color(0xFFFBBF24),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -262,29 +289,18 @@ fun VaultScreen(
                             Text(
                                 text = stringResource(R.string.vault_local_aes),
                                 color = if (isBright) Color(0xFF059669) else Color(0xFF34D399),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (isBright) Color(0xFFFEF3C7) else Color(0xFFF59E0B).copy(alpha = 0.15f))
-                                .border(1.dp, if (isBright) Color(0xFFFDE68A) else Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "\uD83D\uDD12 Huella",
-                                color = if (isBright) Color(0xFFD97706) else Color(0xFFFBBF24),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         Text(
                             text = "R10.1 Personal",
                             color = HeritageTheme.colors.textSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

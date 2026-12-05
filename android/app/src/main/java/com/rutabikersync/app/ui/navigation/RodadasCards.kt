@@ -168,34 +168,37 @@ fun RodadasHeaderBar(
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             HeritageEmblemBadge(
                 painter = painterResource(id = R.drawable.ic_logo_ruta_biker_sync),
                 contentDescription = "Escudo Ruta Biker Sync",
-                badgeSize = 58.dp,
-                iconSize = 46.dp,
+                badgeSize = 50.dp,
+                iconSize = 40.dp,
                 glowColor = Color(0xFFC5A059)
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     color = Color.White,
-                    fontSize = 20.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 0.5.sp
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = statusSubtitle,
                     color = Color(0xFFCBD5E1),
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
         Box(
             modifier = Modifier
@@ -212,19 +215,19 @@ fun RodadasHeaderBar(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenRideHistory()
                 }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text("📖", fontSize = 14.sp)
+                Text("📖", fontSize = 13.sp)
                 Text(
                     text = historyButtonLabel,
                     color = Color(0xFFFFEEBA),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     softWrap = false
                 )

@@ -202,8 +202,8 @@ fun HudStatusChip(
         modifier = modifier
             .heightIn(min = CockpitHudStyle.MIN_TOUCH_TARGET_DP.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(CockpitHudStyle.HighContrastDarkSurface)
-            .border(1.2.dp, Color(0xFFC5A059), RoundedCornerShape(24.dp))
+            .background(CockpitHudStyle.TranslucentMapSurface)
+            .border(1.dp, CockpitHudStyle.TranslucentMapBorder, RoundedCornerShape(24.dp))
             .then(
                 if (onClick != null) {
                     Modifier.clickable {
