@@ -83,7 +83,7 @@ import {
   verifyRideSummarySignature,
   type RideSummaryData
 } from './lib/credentials.js';
-import { mapRideRosterRows } from './lib/rideRoster.js';
+import { mapRideRosterRows, type RideRosterRow } from './lib/rideRoster.js';
 import {
   FakePlayBillingVerifier,
   defaultFakePlayVerifier,
@@ -5465,7 +5465,7 @@ export async function buildApp({
     const ride = rideRes.rows[0];
     if (!ride) return reply.code(404).send({ error: 'RIDE_NOT_FOUND' });
 
-    const partRes = await db.query(
+    const partRes = await db.query<RideRosterRow>(
       `SELECT rp.user_id, rp.group_id, rp.status_kind, rp.ride_role,
               u.display_name, u.photo_url, u.map_color, u.bike_model
        FROM ride_participants rp
