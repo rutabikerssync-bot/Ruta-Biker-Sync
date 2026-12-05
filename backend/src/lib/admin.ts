@@ -114,6 +114,9 @@ export interface AppSupportReportItem {
   message: string;
   status: string;
   hasScreenshot: boolean;
+  adminReply: string | null;
+  repliedBy: string | null;
+  repliedAt: string | null;
   createdAt: string;
 }
 
@@ -989,6 +992,9 @@ export async function listAppSupportReports(
        sr.subject,
        sr.message,
        sr.status,
+       sr.admin_reply,
+       sr.replied_by,
+       sr.replied_at,
        sr.created_at,
        (sr.screenshot_blob IS NOT NULL) AS has_screenshot,
        u.display_name AS user_name,
@@ -1010,6 +1016,9 @@ export async function listAppSupportReports(
     message: r.message,
     status: r.status,
     hasScreenshot: Boolean(r.has_screenshot),
+    adminReply: r.admin_reply ?? null,
+    repliedBy: r.replied_by ?? null,
+    repliedAt: r.replied_at ?? null,
     createdAt: r.created_at
   }));
 
@@ -1055,6 +1064,40 @@ export async function updateAppSupportReportStatus(
     [status, reportId]
   );
   return (res.rowCount ?? 0) > 0;
+}
+
+/**
+ * Registra una respuesta oficial de soporte sobre un reporte enviado desde la app.
+ */
+export async function replyToAppSupportReport(
+  db: DbExecutor,
+  reportId: string,
+  replyText: string,
+  adminEmail: string,
+  nextStatus?: string
+): Promise<{ id: string; status: string; adminReply: string; repliedAt: string } | null> {
+  const res = await db.query(
+    `UPDATE support_reports
+     SET admin_reply = $1,
+         replied_by = $2,
+         replied_at = NOW(),
+         status = CASE
+           WHEN $3::text IS NOT NULL THEN $3::text
+           WHEN status = 'open' THEN 'in_progress'
+           ELSE status
+         END
+     WHERE id = $4
+     RETURNING id, status, admin_reply, replied_at`,
+    [replyText, adminEmail, nextStatus ?? null, reportId]
+  );
+  if (res.rows.length === 0) return null;
+  const row = res.rows[0];
+  return {
+    id: String(row.id),
+    status: String(row.status),
+    adminReply: String(row.admin_reply),
+    repliedAt: String(row.replied_at)
+  };
 }
 
 /**

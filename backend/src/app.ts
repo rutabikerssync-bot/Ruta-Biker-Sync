@@ -115,6 +115,7 @@ import {
   listAppSupportReports,
   getAppSupportReportScreenshot,
   updateAppSupportReportStatus,
+  replyToAppSupportReport,
   listSosAccessAudit,
   listAdminAuditLogs
 } from './lib/admin.js';
@@ -1661,7 +1662,7 @@ export async function buildApp({
     const listLimit = parseListLimit((req.query as { limit?: string }).limit);
 
     const res = await db.query(
-      `SELECT id, subject, message, status, created_at,
+      `SELECT id, subject, message, status, admin_reply, replied_at, created_at,
               CASE WHEN screenshot_blob IS NOT NULL THEN true ELSE false END AS has_screenshot
        FROM support_reports
        WHERE user_id = $1
@@ -6202,6 +6203,34 @@ export async function buildApp({
       details: { status: body.status }
     });
     return { success: true, reportId: id, status: body.status };
+  });
+
+  app.post('/v1/admin/support/reports/app/:id/reply', { preHandler: requireAdminAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { reply?: string; status?: string; adminEmail?: string };
+    const replyText = typeof body.reply === 'string' ? body.reply.trim() : '';
+    if (replyText.length < 2 || replyText.length > 3000) {
+      return reply.code(400).send({ error: 'INVALID_REPLY' });
+    }
+    const allowed = ['open', 'in_progress', 'resolved', 'closed'];
+    const nextStatus = body.status && allowed.includes(body.status) ? body.status : undefined;
+    const adminEmail = body.adminEmail ?? 'admin@rutabikersync.com';
+    const updated = await replyToAppSupportReport(db, id, replyText, adminEmail, nextStatus);
+    if (!updated) return reply.code(404).send({ error: 'REPORT_NOT_FOUND' });
+    await logAdminAction(db, {
+      adminEmail,
+      action: 'APP_SUPPORT_REPORT_REPLIED',
+      targetType: 'support_report',
+      targetId: id,
+      details: { status: updated.status }
+    });
+    return {
+      success: true,
+      reportId: updated.id,
+      status: updated.status,
+      adminReply: updated.adminReply,
+      repliedAt: updated.repliedAt
+    };
   });
 
   // 17.5 Tickets de Soporte

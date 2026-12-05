@@ -370,14 +370,45 @@ async function loadAppSupportReports() {
         <span><strong>Usuario:</strong> ${escapeHtml(r.userName || r.userEmail || r.userId || 'Anónimo')}</span>
         <span><strong>ID:</strong> ${escapeHtml(r.id)}</span>
       </div>
-      <div style="display:flex; gap:8px; margin-top:6px; align-items:center;">
+      <div style="display:flex; gap:8px; margin-top:6px; align-items:center; flex-wrap:wrap;">
         ${r.hasScreenshot ? `<button class="btn-secondary btn-download-app-report" data-id="${escapeHtml(r.id)}">📎 Descargar captura</button>` : ''}
         <label style="font-size:0.8rem; color:var(--text-subtle);">Estado:
           <select class="app-report-status" data-id="${escapeHtml(r.id)}">${statusOptions}</select>
         </label>
       </div>
+      ${r.adminReply ? `
+        <div style="margin-top:8px; padding:10px; border-radius:6px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); font-size:0.82rem; color:var(--text-main);">
+          <div style="font-weight:700; color:#34D399; margin-bottom:4px;">💬 Respuesta oficial enviada ${r.repliedAt ? `(${new Date(r.repliedAt).toLocaleString()})` : ''}</div>
+          <div style="white-space:pre-wrap;">${escapeHtml(r.adminReply)}</div>
+        </div>
+      ` : ''}
+      <div style="display:flex; gap:8px; margin-top:8px;">
+        <input type="text" class="app-report-reply-input" data-id="${escapeHtml(r.id)}" placeholder="Responder al piloto (visible en Soporte de su app)..." style="flex:1; padding:8px 10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-main); color:var(--text-main); font-size:0.82rem;">
+        <button class="btn-primary btn-reply-app-report" data-id="${escapeHtml(r.id)}" style="padding:8px 12px; font-size:0.8rem;">Responder</button>
+      </div>
     `;
     container.appendChild(card);
+  });
+
+  container.querySelectorAll('.btn-reply-app-report').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      const button = e.currentTarget;
+      const reportId = button.dataset.id;
+      const input = container.querySelector(`.app-report-reply-input[data-id="${reportId}"]`);
+      const text = (input?.value || '').trim();
+      if (text.length < 2) {
+        alert('Escribe una respuesta de al menos 2 caracteres.');
+        return;
+      }
+      button.disabled = true;
+      const result = await api.replyToAppSupportReport(reportId, text);
+      button.disabled = false;
+      if (result?.success) {
+        loadAppSupportReports();
+      } else {
+        alert('No se pudo enviar la respuesta al piloto.');
+      }
+    });
   });
 
   container.querySelectorAll('.btn-download-app-report').forEach((btn) => {

@@ -136,6 +136,15 @@ window.AdminApi = class AdminApi {
     }, { success: false, reportId, status });
   }
 
+  async replyToAppSupportReport(reportId, reply, status) {
+    const payload = { reply, adminEmail: 'admin@rutabikersync.com' };
+    if (status) payload.status = status;
+    return await this.fetchWithFallback(`/v1/admin/support/reports/app/${reportId}/reply`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }, { success: false, reportId });
+  }
+
   async downloadAppSupportReportScreenshot(reportId) {
     const res = await fetch(`${this.baseUrl}/v1/admin/support/reports/app/${reportId}/screenshot`, {
       method: 'GET',
