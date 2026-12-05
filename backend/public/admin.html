@@ -4,233 +4,224 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title>Ruta Biker Sync — Centro de Comando, Administración & Soporte</title>
-  <link rel="icon" href="./favicon.ico" sizes="any">
-  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png">
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="manifest" href="./site.webmanifest">
-  <meta name="theme-color" content="#07090e">
-  <!-- Google Fonts: Outfit & Inter -->
+  <title>Ruta Biker Sync — Centro de Comando, Administración &amp; Soporte</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#0b0f17">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261102">
-  <script>
-    function switchTab(targetTab) {
-      document.querySelectorAll('.nav-item').forEach(function(n) {
-        if (n.getAttribute('data-tab') === targetTab) n.classList.add('active');
-        else n.classList.remove('active');
-      });
-      document.querySelectorAll('.tab-pane').forEach(function(p) {
-        if (p.id === 'tab-' + targetTab) p.classList.add('active');
-        else p.classList.remove('active');
-      });
-      if (window.loadTabContent) {
-        window.loadTabContent(targetTab);
-      }
-    }
-  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/tokens.css?v=20261205">
+  <link rel="stylesheet" href="/css/admin.css?v=20261205">
 </head>
 <body>
 
-  <!-- Cabecera Superior -->
   <header class="admin-header">
-    <div class="brand-section">
-      <div class="brand-crest">🏍️</div>
-      <div class="brand-titles">
-        <h1>RUTA BIKER <span>SYNC</span></h1>
-        <div class="brand-subtitle">CENTRO DE COMANDO &middot; BACKOFFICE &middot; SOPORTE &middot; ANALÍTICA V1.0</div>
+    <div class="header-left">
+      <button type="button" class="mobile-menu-btn" id="btn-mobile-sidebar" aria-label="Abrir menú de navegación" aria-expanded="false" aria-controls="admin-sidebar">
+        ☰
+      </button>
+      <div class="brand-section">
+        <div class="brand-crest" aria-hidden="true">🏍️</div>
+        <div class="brand-titles">
+          <h1>RUTA BIKER <span>SYNC</span></h1>
+          <div class="brand-subtitle">CENTRO DE COMANDO · BACKOFFICE · OPERACIONES · SOPORTE</div>
+        </div>
       </div>
     </div>
 
     <div class="header-actions">
-      <div class="status-badge" id="live-indicator">
-        <div class="pulse-dot"></div>
-        <span>NODO CENTRAL ACTIVO</span>
+      <div class="status-badge" id="live-indicator" role="status" aria-live="polite">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span id="live-indicator-text">VERIFICANDO SESIÓN…</span>
       </div>
-      <button class="btn-primary" onclick="switchTab('settings')">
-        ⚙️ Configurar API
-      </button>
+      <button type="button" class="btn-secondary" id="btn-open-settings">⚙️ Sesión</button>
+      <button type="button" class="btn-secondary is-danger-outline" id="btn-logout-session" hidden>Salir</button>
     </div>
   </header>
 
-  <!-- Contenedor Principal con Sidebar y Paneles -->
   <div class="admin-container">
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
 
-    <!-- Barra Lateral de Navegación -->
-    <aside class="admin-sidebar">
-      <div class="nav-item active" data-tab="analytics" onclick="switchTab('analytics')">
-        <span class="nav-icon">📊</span>
-        <span>Métricas & Comportamiento</span>
-      </div>
-      <div class="nav-item" data-tab="groups" onclick="switchTab('groups')">
-        <span class="nav-icon">🛡️</span>
-        <span>Clubes & Mesa Directiva</span>
-      </div>
-      <div class="nav-item" data-tab="users" onclick="switchTab('users')">
-        <span class="nav-icon">👥</span>
-        <span>Pilotos & Membresías</span>
-      </div>
-      <div class="nav-item" data-tab="support" onclick="switchTab('support')">
-        <span class="nav-icon">🎧</span>
-        <span>Soporte & Moderación</span>
-        <span class="nav-badge" id="badge-escalated-count">2</span>
-      </div>
-      <div class="nav-item" data-tab="ops" onclick="switchTab('ops')">
-        <span class="nav-icon">🛰️</span>
-        <span>Operaciones & Monitoreo</span>
-        <span class="nav-badge" id="badge-ops-status" style="background: var(--emerald-success)">LIVE</span>
-      </div>
-      <div class="nav-item" data-tab="audit" onclick="switchTab('audit')">
-        <span class="nav-icon">🚨</span>
-        <span>Auditoría de Rescate SOS</span>
-      </div>
-      <div class="nav-item" data-tab="settings" onclick="switchTab('settings')">
-        <span class="nav-icon">⚙️</span>
-        <span>Ajustes & Conexión API</span>
+    <aside class="admin-sidebar" id="admin-sidebar" aria-label="Navegación del panel administrativo">
+      <div class="sidebar-section-label">Analítica &amp; Comunidad</div>
+      <div role="tablist" aria-orientation="vertical">
+        <button type="button" role="tab" id="nav-tab-overview" class="nav-item active" data-tab="overview" aria-selected="true" aria-controls="tab-overview">
+          <span class="nav-icon" aria-hidden="true">📊</span>
+          <span>Resumen &amp; Métricas</span>
+        </button>
+        <button type="button" role="tab" id="nav-tab-groups" class="nav-item" data-tab="groups" aria-selected="false" aria-controls="tab-groups">
+          <span class="nav-icon" aria-hidden="true">🛡️</span>
+          <span>Clubes &amp; Mesa Directiva</span>
+        </button>
+        <button type="button" role="tab" id="nav-tab-users" class="nav-item" data-tab="users" aria-selected="false" aria-controls="tab-users">
+          <span class="nav-icon" aria-hidden="true">👥</span>
+          <span>Pilotos &amp; Membresías</span>
+        </button>
+
+        <div class="sidebar-section-label">Operación &amp; Soporte</div>
+        <button type="button" role="tab" id="nav-tab-support" class="nav-item" data-tab="support" aria-selected="false" aria-controls="tab-support">
+          <span class="nav-icon" aria-hidden="true">🎧</span>
+          <span>Soporte &amp; Moderación</span>
+          <span class="nav-badge" id="badge-escalated-count" hidden>0</span>
+        </button>
+        <button type="button" role="tab" id="nav-tab-ops" class="nav-item" data-tab="ops" aria-selected="false" aria-controls="tab-ops">
+          <span class="nav-icon" aria-hidden="true">🛰️</span>
+          <span>Operaciones &amp; Monitoreo</span>
+          <span class="nav-badge is-ok" id="badge-ops-status">OPS</span>
+        </button>
+        <button type="button" role="tab" id="nav-tab-devices" class="nav-item" data-tab="devices" aria-selected="false" aria-controls="tab-devices">
+          <span class="nav-icon" aria-hidden="true">📱</span>
+          <span>Dispositivos Piloto</span>
+        </button>
+        <button type="button" role="tab" id="nav-tab-sos" class="nav-item" data-tab="sos" aria-selected="false" aria-controls="tab-sos">
+          <span class="nav-icon" aria-hidden="true">🚨</span>
+          <span>Auditoría Forense SOS</span>
+        </button>
+
+        <div class="sidebar-section-label">Sistema</div>
+        <button type="button" role="tab" id="nav-tab-settings" class="nav-item" data-tab="settings" aria-selected="false" aria-controls="tab-settings">
+          <span class="nav-icon" aria-hidden="true">⚙️</span>
+          <span>Sesión &amp; Seguridad</span>
+        </button>
       </div>
 
-      <div style="margin-top: auto; padding: 20px; font-size: 0.72rem; color: var(--text-subtle); border-top: 1px solid var(--border-subtle);">
-        <div>🔒 <strong>Privacidad RGPD/CCPA</strong></div>
-        <div style="margin-top: 4px;">Sin almacenamiento de audio en nube ni rastreo GPS continuo.</div>
+      <div class="sidebar-footer">
+        <div><strong>Privacidad RGPD / LGPD</strong></div>
+        <div>Sin almacenamiento de audio en nube ni historial GPS continuo.</div>
+        <div><a href="/soporte">Portal Público de Soporte →</a></div>
       </div>
     </aside>
 
-    <!-- Área de Contenido Principal -->
     <main class="admin-content">
 
-      <!-- PESTAÑA 1: ANALÍTICA Y COMPORTAMIENTO -->
-      <section id="tab-analytics" class="tab-pane active">
+      <!-- TAB 1: OVERVIEW -->
+      <section id="tab-overview" class="tab-pane active" role="tabpanel" aria-labelledby="nav-tab-overview">
         <div class="section-header">
           <div>
-            <h2 class="section-title">📊 Comportamiento de Usuarios & KPIs en Vivo</h2>
-            <p class="section-desc">Métricas agregadas anónimas y telemetría de carretera conforme al protocolo de privacidad.</p>
+            <h2 class="section-title">Resumen Operativo &amp; KPIs en Vivo</h2>
+            <p class="section-desc">Telemetría agregada directamente desde PostgreSQL sin métricas estimadas ni simuladas.</p>
           </div>
-          <button class="btn-secondary" onclick="window.location.reload()">🔄 Refrescar Métricas</button>
+          <div class="section-actions">
+            <span class="ops-poll-pill tabular-nums" id="overview-last-updated">Esperando sincronización…</span>
+            <button type="button" class="btn-secondary" id="btn-overview-refresh">🔄 Refrescar Métricas</button>
+          </div>
         </div>
 
-        <!-- Rejilla de KPIs -->
         <div class="kpi-grid">
           <div class="kpi-card gold">
             <div class="kpi-top">
               <span class="kpi-label">Pilotos Registrados</span>
-              <div class="kpi-icon">👥</div>
+              <div class="kpi-icon" aria-hidden="true">👥</div>
             </div>
-            <div class="kpi-value" id="kpi-total-users">1,420</div>
-            <div class="kpi-sub">
-              <span class="trend-up" id="kpi-active-riders">1,388 en ruta</span> &middot; 97.7% activos
-            </div>
+            <div class="kpi-value tabular-nums" id="kpi-total-users">—</div>
+            <div class="kpi-sub tabular-nums" id="kpi-total-users-sub">Cargando datos reales…</div>
           </div>
 
           <div class="kpi-card emerald">
             <div class="kpi-top">
               <span class="kpi-label">Clubes Oficiales</span>
-              <div class="kpi-icon">🛡️</div>
+              <div class="kpi-icon" aria-hidden="true">🛡️</div>
             </div>
-            <div class="kpi-value" id="kpi-total-groups">84</div>
-            <div class="kpi-sub">
-              <span class="trend-up">4 MCs</span> &middot; 10 Gangs &middot; 24 MGs &middot; 46 RCs
-            </div>
+            <div class="kpi-value tabular-nums" id="kpi-total-groups">—</div>
+            <div class="kpi-sub tabular-nums" id="kpi-total-groups-sub">Cargando datos reales…</div>
           </div>
 
           <div class="kpi-card cyan">
             <div class="kpi-top">
               <span class="kpi-label">Kilómetros Rodados</span>
-              <div class="kpi-icon">🛣️</div>
+              <div class="kpi-icon" aria-hidden="true">🛣️</div>
             </div>
-            <div class="kpi-value" id="kpi-total-km">148,560 km</div>
-            <div class="kpi-sub">
-              <span class="trend-neutral">96% rodadas completadas</span>
-            </div>
+            <div class="kpi-value tabular-nums" id="kpi-total-km">—</div>
+            <div class="kpi-sub tabular-nums" id="kpi-total-km-sub">Cargando datos reales…</div>
           </div>
 
           <div class="kpi-card gold">
             <div class="kpi-top">
-              <span class="kpi-label">Ingresos Mensuales</span>
-              <div class="kpi-icon">💳</div>
+              <span class="kpi-label">Ingresos Mensuales Est.</span>
+              <div class="kpi-icon" aria-hidden="true">💳</div>
             </div>
-            <div class="kpi-value" id="kpi-monthly-revenue">$2,960 USD</div>
-            <div class="kpi-sub">
-              <span class="trend-up">84 líderes</span> &middot; 680 cupos miembros
-            </div>
+            <div class="kpi-value tabular-nums" id="kpi-monthly-revenue">—</div>
+            <div class="kpi-sub tabular-nums" id="kpi-monthly-revenue-sub">Cargando datos reales…</div>
           </div>
 
           <div class="kpi-card crimson">
             <div class="kpi-top">
-              <span class="kpi-label">Precisión Caída SOS</span>
-              <div class="kpi-icon">🚨</div>
+              <span class="kpi-label">Filtro Falsas Alarmas SOS</span>
+              <div class="kpi-icon" aria-hidden="true">🚨</div>
             </div>
-            <div class="kpi-value" id="kpi-sos-accuracy">76%</div>
-            <div class="kpi-sub">
-              <span>Canceladas en 20 s (falsas alarmas evitadas)</span>
-            </div>
+            <div class="kpi-value tabular-nums" id="kpi-sos-accuracy">—</div>
+            <div class="kpi-sub tabular-nums" id="kpi-sos-accuracy-sub">Cargando datos reales…</div>
           </div>
 
           <div class="kpi-card cyan">
             <div class="kpi-top">
               <span class="kpi-label">Adopción Mesh Offline</span>
-              <div class="kpi-icon">📡</div>
+              <div class="kpi-icon" aria-hidden="true">📡</div>
             </div>
-            <div class="kpi-value" id="kpi-mesh-ratio">42%</div>
-            <div class="kpi-sub">
-              <span class="trend-neutral">914 rodadas en zonas sin señal</span>
-            </div>
+            <div class="kpi-value tabular-nums" id="kpi-mesh-ratio">—</div>
+            <div class="kpi-sub tabular-nums" id="kpi-mesh-ratio-sub">Cargando datos reales…</div>
           </div>
         </div>
 
-        <!-- Rejilla de Gráficos -->
         <div class="charts-grid">
           <div class="chart-card">
             <div class="chart-card-header">
-              <div class="chart-card-title">📈 Actividad Semanal de Rodadas en Convoy</div>
-              <span class="pill pill-mg">PICO: FINES DE SEMANA</span>
+              <div class="chart-card-title">Clubes por Jerarquía &amp; Estado de Rodadas</div>
+              <span class="pill pill-mg">DATOS REALES BD</span>
             </div>
             <div class="chart-container">
-              <canvas id="chart-rides-activity"></canvas>
+              <canvas id="chart-rides-activity" aria-label="Gráfica de barras de clubes por tier y estado de rodadas"></canvas>
             </div>
           </div>
 
           <div class="chart-card">
             <div class="chart-card-header">
-              <div class="chart-card-title">🏆 Distribución de Rangos</div>
+              <div class="chart-card-title">Distribución de Rangos</div>
               <span class="pill pill-mc">XP COMUNITARIA</span>
             </div>
-            <div class="chart-container">
-              <canvas id="chart-ranks-donut"></canvas>
+            <div class="donut-layout">
+              <div class="donut-canvas-wrap">
+                <canvas id="chart-ranks-donut" aria-label="Gráfica circular de distribución de rangos de pilotos"></canvas>
+              </div>
+              <div class="chart-legend" id="chart-ranks-legend"></div>
             </div>
           </div>
         </div>
 
-        <!-- Gráfico Horizontal SOS -->
         <div class="chart-card">
           <div class="chart-card-header">
-            <div class="chart-card-title">🚨 Eficiencia del Sensor de Caídas & Rescate SOS</div>
-            <span class="pill pill-active">VENTANA TÁCTIL DE 20S OPERATIVA</span>
+            <div class="chart-card-title">Eficiencia del Sensor de Caídas &amp; Rescate SOS</div>
+            <span class="pill pill-active">VENTANA TÁCTIL DE 20 S</span>
           </div>
-          <div class="chart-container" style="height: 180px;">
-            <canvas id="chart-sos-metrics"></canvas>
+          <div class="chart-container chart-container-sm">
+            <canvas id="chart-sos-metrics" aria-label="Gráfica horizontal de alertas SOS confirmadas y canceladas"></canvas>
           </div>
         </div>
       </section>
 
-      <!-- PESTAÑA 2: GESTIÓN DE CLUBES -->
-      <section id="tab-groups" class="tab-pane">
+      <!-- TAB 2: GROUPS -->
+      <section id="tab-groups" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-groups" hidden>
         <div class="section-header">
           <div>
-            <h2 class="section-title">🛡️ Administración de Clubes & Mesa Directiva</h2>
-            <p class="section-desc">Auditoría de jerarquía (RC ➔ MG ➔ Gang ➔ MC), semáforo de suscripciones y prórrogas.</p>
+            <h2 class="section-title">Administración de Clubes &amp; Mesa Directiva</h2>
+            <p class="section-desc">Auditoría de jerarquía (RC → MG → Gang → MC), estado de suscripción y prórrogas.</p>
           </div>
+          <span class="ops-poll-pill tabular-nums" id="groups-total-count">—</span>
         </div>
 
         <div class="table-card">
           <div class="table-toolbar">
             <div class="search-box">
-              <span class="search-icon">🔍</span>
-              <input type="text" id="search-groups" placeholder="Buscar por nombre de club o email de líder...">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="search-groups" aria-label="Buscar clubes por nombre o correo de líder" placeholder="Buscar por nombre de club o email de líder…">
             </div>
             <div class="filter-group">
-              <select id="filter-group-tier" class="filter-select">
+              <span class="cell-secondary" id="groups-loading" hidden>Buscando…</span>
+              <select id="filter-group-tier" class="filter-select" aria-label="Filtrar por jerarquía de club">
                 <option value="">Todos los Tiers</option>
                 <option value="RC">Riding Club (RC)</option>
                 <option value="MG">Moto Group (MG)</option>
@@ -239,183 +230,207 @@
               </select>
             </div>
           </div>
-
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Club & País</th>
-                <th>Jerarquía</th>
-                <th>Presidente (Líder)</th>
-                <th>Miembros</th>
-                <th>Semáforo Pago</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody id="groups-table-body">
-              <!-- Se puebla dinámicamente con JavaScript -->
-            </tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Club &amp; País</th>
+                  <th>Jerarquía</th>
+                  <th>Presidente (Líder)</th>
+                  <th>Miembros</th>
+                  <th>Estado Pago</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="groups-table-body"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
-      <!-- PESTAÑA 3: PILOTOS Y MEMBRESÍAS -->
-      <section id="tab-users" class="tab-pane">
+      <!-- TAB 3: USERS -->
+      <section id="tab-users" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-users" hidden>
         <div class="section-header">
           <div>
-            <h2 class="section-title">👥 Directorio de Pilotos & Membresías</h2>
-            <p class="section-desc">Historial de kilometraje, rangos de experiencia, club actual y cargos oficiales.</p>
+            <h2 class="section-title">Directorio de Pilotos &amp; Membresías</h2>
+            <p class="section-desc">Kilometraje acumulado, rango de experiencia, club actual y control de acceso.</p>
           </div>
+          <span class="ops-poll-pill tabular-nums" id="users-total-count">—</span>
         </div>
 
         <div class="table-card">
           <div class="table-toolbar">
             <div class="search-box">
-              <span class="search-icon">🔍</span>
-              <input type="text" id="search-users" placeholder="Buscar por nombre o correo de piloto...">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="search-users" aria-label="Buscar pilotos por nombre o correo" placeholder="Buscar por nombre o correo de piloto…">
+            </div>
+            <div class="toolbar-meta">
+              <span id="users-loading" hidden>Buscando…</span>
             </div>
           </div>
-
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Piloto & Email</th>
-                <th>País</th>
-                <th>Rango & XP</th>
-                <th>Club & Cargo</th>
-                <th>Km Totales</th>
-                <th>Acción</th>
-              </tr>
-            </thead>
-            <tbody id="users-table-body">
-              <!-- Se puebla dinámicamente con JavaScript -->
-            </tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Piloto &amp; Email</th>
+                  <th>País</th>
+                  <th>Rango &amp; XP</th>
+                  <th>Club &amp; Cargo</th>
+                  <th>Km Totales</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="users-table-body"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
-      <!-- PESTAÑA 4: SOPORTE Y MODERACIÓN (HELPDESK) -->
-      <section id="tab-support" class="tab-pane">
+      <!-- TAB 4: SUPPORT -->
+      <section id="tab-support" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-support" hidden>
         <div class="section-header">
           <div>
-            <h2 class="section-title">🎧 Soporte al Cliente & Moderación Escalada</h2>
-            <p class="section-desc">Atención de tickets para líderes y resolución de reportes de convivencia (Regla R13.5).</p>
+            <h2 class="section-title">Soporte al Cliente &amp; Moderación Escalada</h2>
+            <p class="section-desc">Reportes públicos de /soporte, reportes de la app Android, convivencia (R13.5), tickets y banners.</p>
           </div>
         </div>
 
-        <h3 style="font-size: 1.1rem; color: var(--gold-primary); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-          <span>🐞</span> Reportes de Bugs de la App
-        </h3>
-        <div id="app-support-reports-list" style="margin-bottom: 30px;">
-          <!-- Reportes enviados desde la app (support_reports) -->
-        </div>
+        <h3 class="subsection-title">🐞 Reportes de Bugs (App &amp; Portal /soporte)</h3>
+        <div id="app-support-reports-list" class="stack-list"></div>
 
-        <h3 style="font-size: 1.1rem; color: var(--gold-primary); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-          <span>⚖️</span> Reportes de Convivencia Escalados a Soporte (R13.5)
-        </h3>
-        <div id="escalated-reports-list" style="margin-bottom: 30px;">
-          <!-- Lista de reportes escalados -->
-        </div>
+        <h3 class="subsection-title">⚖️ Reportes de Convivencia Escalados (R13.5)</h3>
+        <div id="escalated-reports-list" class="stack-list"></div>
 
-        <h3 style="font-size: 1.1rem; color: var(--gold-primary); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-          <span>💬</span> Mesa de Ayuda (Tickets de Asistencia Técnica y Pagos)
-        </h3>
-
+        <h3 class="subsection-title">💬 Mesa de Ayuda (Tickets)</h3>
         <div class="tickets-grid">
-          <!-- Columna Izquierda: Lista de Tickets -->
-          <div style="display: flex; flex-direction: column; gap: 12px;" id="support-tickets-list">
-            <!-- Items de tickets -->
-          </div>
-
-          <!-- Columna Derecha: Chat del Ticket Seleccionado -->
+          <div id="support-tickets-list" class="stack-list"></div>
           <div class="ticket-chat-card">
             <div class="ticket-chat-header">
-              <div>
-                <div style="font-weight: 700; color: var(--text-main);" id="chat-ticket-subject">Selecciona un ticket</div>
-                <div style="font-size: 0.75rem; color: var(--text-subtle);" id="chat-ticket-meta">Detalles del caso</div>
-              </div>
+              <div class="cell-primary" id="chat-ticket-subject">Selecciona un ticket</div>
+              <div class="cell-secondary" id="chat-ticket-meta">Detalles del caso</div>
             </div>
-
             <div class="chat-messages" id="chat-messages-container">
-              <div style="text-align: center; color: var(--text-subtle); margin-top: 50px;">
-                Selecciona una consulta de la lista para ver el hilo y responder al piloto o líder.
-              </div>
+              <div class="chat-empty">Selecciona una consulta de la lista para ver el hilo y responder.</div>
             </div>
-
-            <div class="chat-input-area">
-              <input type="text" id="input-ticket-reply" placeholder="Escribe tu respuesta oficial como soporte de Ruta Biker Sync...">
-              <button class="btn-primary" id="btn-send-reply">Enviar Respuesta</button>
-            </div>
+            <form class="chat-input-area" id="ticket-reply-form">
+              <label for="input-ticket-reply" class="sr-only">Respuesta de soporte</label>
+              <input type="text" id="input-ticket-reply" placeholder="Escribe tu respuesta oficial como soporte de Ruta Biker Sync…">
+              <button type="submit" class="btn-primary" id="btn-send-reply">Enviar Respuesta</button>
+            </form>
           </div>
         </div>
 
-        <h3 style="font-size: 1.1rem; color: var(--gold-primary); margin: 32px 0 12px; display: flex; align-items: center; gap: 8px;">
-          <span>📢</span> Banners y Modales Promocionales (App Android)
-        </h3>
-        <div class="table-card" style="padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+        <h3 class="subsection-title">📢 Banners y Modales Promocionales (App Android)</h3>
+        <form id="promo-banner-form" class="table-card promo-form-card" novalidate>
           <input type="hidden" id="promo-banner-id" value="">
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;">
-            <input type="text" id="promo-title" placeholder="Título principal (ej. Rodada Aniversario)">
-            <input type="text" id="promo-badge" placeholder="Badge (ej. OFICIAL · BLACK FRIDAY)">
-            <input type="text" id="promo-subtitle" placeholder="Subtítulo / vigencia (ej. Del 26 al 30 de noviembre)">
-            <input type="text" id="promo-image-url" placeholder="URL de imagen (opcional)">
-            <input type="text" id="promo-color" value="#E5B869" placeholder="Color acento (#E5B869)">
-            <input type="text" id="promo-cta-label" value="Ver más" placeholder="Texto botón CTA">
-            <input type="text" id="promo-cta-target" placeholder="Destino o URL al tocar (opcional)">
-            <select id="promo-frequency">
-              <option value="once_per_day">1 vez por día</option>
-              <option value="once_per_campaign">1 vez por campaña</option>
-            </select>
-            <input type="number" id="promo-priority" value="10" placeholder="Prioridad">
+          <div class="form-grid">
+            <div class="field-group">
+              <label for="promo-title">Título principal *</label>
+              <input type="text" id="promo-title" required placeholder="Ej. Rodada Aniversario">
+            </div>
+            <div class="field-group">
+              <label for="promo-badge">Badge</label>
+              <input type="text" id="promo-badge" placeholder="Ej. OFICIAL · BETA">
+            </div>
+            <div class="field-group">
+              <label for="promo-subtitle">Subtítulo / vigencia</label>
+              <input type="text" id="promo-subtitle" placeholder="Ej. Del 26 al 30 de noviembre">
+            </div>
+            <div class="field-group">
+              <label for="promo-image-url">URL de imagen (https://)</label>
+              <input type="url" id="promo-image-url" placeholder="https://...">
+            </div>
+            <div class="field-group">
+              <label for="promo-color">Color acento (#RRGGBB)</label>
+              <input type="text" id="promo-color" value="#E5B869" placeholder="#E5B869">
+            </div>
+            <div class="field-group">
+              <label for="promo-cta-label">Texto botón CTA</label>
+              <input type="text" id="promo-cta-label" value="Ver más" placeholder="Ver más">
+            </div>
+            <div class="field-group">
+              <label for="promo-cta-target">Destino o URL CTA</label>
+              <input type="text" id="promo-cta-target" placeholder="/rodadas o https://...">
+            </div>
+            <div class="field-group">
+              <label for="promo-frequency">Frecuencia</label>
+              <select id="promo-frequency">
+                <option value="once_per_day">1 vez por día</option>
+                <option value="once_per_campaign">1 vez por campaña</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="promo-priority">Prioridad</label>
+              <input type="number" id="promo-priority" value="10" min="0" max="100">
+            </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-main);">
-              <input type="checkbox" id="promo-active" checked> Activo inmediatamente
+
+          <p id="promo-form-error" class="form-error-banner" role="alert" hidden></p>
+
+          <div class="action-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="promo-active" checked>
+              <span>Activo inmediatamente</span>
             </label>
-            <button class="btn-primary" id="btn-save-promo-banner">Guardar Banner</button>
-            <button class="btn-secondary" id="btn-reset-promo-banner">Nuevo / Limpiar</button>
+            <button type="submit" class="btn-primary" id="btn-save-promo-banner">Guardar Banner</button>
+            <button type="button" class="btn-secondary" id="btn-reset-promo-banner">Nuevo / Limpiar</button>
           </div>
-          <div id="promo-banners-list" style="display: flex; flex-direction: column; gap: 10px; margin-top: 8px;"></div>
-        </div>
+        </form>
+        <div id="promo-banners-list" class="stack-list"></div>
       </section>
 
-      <!-- PESTAÑA 5: OPERACIONES Y MONITOREO (módulo /v1/ops) -->
-      <section id="tab-ops" class="tab-pane">
+      <!-- TAB 5: OPS -->
+      <section id="tab-ops" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-ops" hidden>
         <div class="section-header">
           <div>
-            <h2 class="section-title">🛰️ Operaciones & Monitoreo en Vivo</h2>
-            <p class="section-desc">Salud, métricas reales y moderación UGC del mismo backend. Actualización automática cada 30 s.</p>
+            <h2 class="section-title">Operaciones &amp; Monitoreo en Vivo</h2>
+            <p class="section-desc">Snapshot consolidado (/v1/ops/snapshot) con validación ETag/304, últimos errores (/v1/ops/errors/recent) y pausa automática al salir de la pestaña.</p>
           </div>
-          <button class="btn-secondary" id="btn-ops-refresh" type="button">🔄 Actualizar ahora</button>
+          <div class="section-actions">
+            <span class="ops-poll-pill tabular-nums" id="ops-poll-countdown">Siguiente sondeo en 30 s</span>
+            <button type="button" class="btn-secondary" id="btn-ops-toggle-poll" aria-pressed="false">⏸ Pausar</button>
+            <button type="button" class="btn-secondary" id="btn-ops-refresh">🔄 Actualizar ahora</button>
+          </div>
         </div>
 
         <div class="kpi-grid" id="ops-health-kpis"></div>
         <div class="kpi-grid" id="ops-metrics-kpis"></div>
 
-        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin: 32px 0 12px; display: flex; align-items: center; gap: 8px;">
-          <span>🚨</span> Señales de riesgo
-          <span class="pill pill-grace" id="ops-alerts-updated">—</span>
+        <h3 class="subsection-title">
+          <span>🚨 Señales de riesgo</span>
+          <span class="pill pill-grace tabular-nums" id="ops-alerts-updated">—</span>
         </h3>
         <div class="kpi-grid" id="ops-alerts-kpis"></div>
+
         <div class="table-card">
           <div class="table-toolbar">
             <strong>Rutas con más respuestas inesperadas / latencia (ventana de 5 min)</strong>
-            <span class="section-desc" id="ops-routes-note">p95 observado en este proceso · error rate = 5xx</span>
+            <span class="cell-secondary" id="ops-routes-note">p95 observado en este proceso · error rate = 5xx</span>
           </div>
-          <table class="data-table">
-            <thead>
-              <tr><th>Ruta</th><th>Peticiones</th><th>Esperados</th><th>Inesperados</th><th>Error rate 5xx</th><th>p95</th></tr>
-            </thead>
-            <tbody id="ops-routes-body"></tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ruta</th>
+                  <th>Peticiones</th>
+                  <th>Esperados</th>
+                  <th>Inesperados</th>
+                  <th>Error rate 5xx</th>
+                  <th>p95</th>
+                </tr>
+              </thead>
+              <tbody id="ops-routes-body"></tbody>
+            </table>
+          </div>
         </div>
 
-        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin: 32px 0 12px; display: flex; align-items: center; gap: 8px;">
-          <span>🔎</span> Últimos eventos de error (4xx / 5xx)
-          <span class="pill pill-grace" id="ops-errors-count">—</span>
+        <h3 class="subsection-title">
+          <span>🔎 Últimos eventos de error (4xx / 5xx)</span>
+          <span class="pill pill-grace tabular-nums" id="ops-errors-count">—</span>
         </h3>
         <div class="table-card">
           <div class="table-toolbar">
-            <span class="section-desc">Últimos 50 eventos en memoria de este proceso (se reinicia al redeployar · también en logs de Render)</span>
+            <span class="cell-secondary" id="ops-errors-note">Últimos 50 eventos en memoria de este proceso (se reinicia al redeployar · también en logs de Render)</span>
             <div class="filter-group">
               <select id="ops-errors-filter" class="filter-select" aria-label="Filtrar eventos de error">
                 <option value="">Todos (4xx y 5xx)</option>
@@ -425,108 +440,174 @@
               </select>
             </div>
           </div>
-          <table class="data-table">
-            <thead>
-              <tr><th>Hora</th><th>Piloto</th><th>Ruta</th><th>HTTP</th><th>Motivo</th><th>Latencia</th></tr>
-            </thead>
-            <tbody id="ops-errors-body"></tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Hora</th>
+                  <th>Piloto</th>
+                  <th>Ruta</th>
+                  <th>HTTP</th>
+                  <th>Motivo</th>
+                  <th>Latencia</th>
+                </tr>
+              </thead>
+              <tbody id="ops-errors-body"></tbody>
+            </table>
+          </div>
         </div>
 
-        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-          <span>⚖️</span> Reportes UGC pendientes
-          <span class="pill pill-grace" id="ops-reports-count">—</span>
+        <h3 class="subsection-title">
+          <span>⚖️ Reportes UGC pendientes</span>
+          <span class="pill pill-grace tabular-nums" id="ops-reports-count">—</span>
         </h3>
         <div class="table-card">
-          <table class="data-table">
-            <thead>
-              <tr><th>Reportado</th><th>Motivo</th><th>Grupo</th><th>Antigüedad</th><th>Estado</th><th>Acciones</th></tr>
-            </thead>
-            <tbody id="ops-reports-body"></tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Reportado</th>
+                  <th>Motivo</th>
+                  <th>Grupo</th>
+                  <th>Antigüedad</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="ops-reports-body"></tbody>
+            </table>
+          </div>
         </div>
 
-        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-          <span>🚫</span> Usuarios bloqueados
-          <span class="pill pill-suspended" id="ops-blocked-count">—</span>
+        <h3 class="subsection-title">
+          <span>🚫 Usuarios bloqueados</span>
+          <span class="pill pill-suspended tabular-nums" id="ops-blocked-count">—</span>
         </h3>
         <div class="table-card">
-          <table class="data-table">
-            <thead>
-              <tr><th>Piloto</th><th>Estado</th><th>Razón</th><th>Bloqueado por</th><th>Fecha</th><th>Acciones</th></tr>
-            </thead>
-            <tbody id="ops-blocked-body"></tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Piloto</th>
+                  <th>Estado</th>
+                  <th>Razón</th>
+                  <th>Bloqueado por</th>
+                  <th>Fecha</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="ops-blocked-body"></tbody>
+            </table>
+          </div>
         </div>
 
-        <h3 style="font-size: 1.1rem; color: var(--primary-accent); margin: 32px 0 12px; display: flex; align-items: center; gap: 8px;">
-          <span>🛣️</span> Rodadas públicas para revisión
-          <span class="pill pill-grace" id="ops-rides-count">—</span>
+        <h3 class="subsection-title">
+          <span>🛣️ Rodadas públicas para revisión</span>
+          <span class="pill pill-grace tabular-nums" id="ops-rides-count">—</span>
         </h3>
         <div class="table-card">
-          <table class="data-table">
-            <thead>
-              <tr><th>Rodada</th><th>Club</th><th>Inicia</th><th>Estado</th><th>Revisión</th></tr>
-            </thead>
-            <tbody id="ops-rides-body"></tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Rodada</th>
+                  <th>Club</th>
+                  <th>Inicia</th>
+                  <th>Estado</th>
+                  <th>Revisión</th>
+                </tr>
+              </thead>
+              <tbody id="ops-rides-body"></tbody>
+            </table>
+          </div>
         </div>
 
-        <p class="section-desc" id="ops-updated">Datos reales del backend · actualización cada 30 s</p>
+        <p class="section-desc tabular-nums" id="ops-updated">Esperando snapshot de /v1/ops/snapshot…</p>
       </section>
 
-      <!-- PESTAÑA 6: AUDITORÍA DE SEGURIDAD SOS -->
-      <section id="tab-audit" class="tab-pane">
+      <!-- TAB 6: PILOT DEVICES -->
+      <section id="tab-devices" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-devices" hidden>
         <div class="section-header">
           <div>
-            <h2 class="section-title">🚨 Trazabilidad & Auditoría Forense de Rescate SOS</h2>
-            <p class="section-desc">Bitácora inmutable de cada ocasión en que se abrió la ficha médica y contactos ICE durante una emergencia (R10.3, R10.4).</p>
+            <h2 class="section-title">Dispositivos Piloto &amp; Telemetría</h2>
+            <p class="section-desc">Estado en campo de terminales Android registrados en el programa piloto (/v1/support/devices).</p>
+          </div>
+          <div class="section-actions">
+            <span class="ops-poll-pill tabular-nums" id="devices-total-count">—</span>
+            <button type="button" class="btn-secondary" id="btn-devices-refresh">🔄 Actualizar</button>
           </div>
         </div>
 
         <div class="table-card">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Fecha y Hora</th>
-                <th>Rodada Convocada</th>
-                <th>Piloto Auxiliado</th>
-                <th>Líder / Auxiliador que Accedió</th>
-                <th>Motivo de Apertura</th>
-              </tr>
-            </thead>
-            <tbody id="sos-audit-table-body">
-              <!-- Se puebla dinámicamente con JavaScript -->
-            </tbody>
-          </table>
+          <div class="table-toolbar">
+            <div class="search-box">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="search-devices" aria-label="Filtrar dispositivos piloto" placeholder="Filtrar por modelo, fingerprint, versión o estado mesh…">
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Dispositivo &amp; Huella</th>
+                  <th>Compilación</th>
+                  <th>Batería</th>
+                  <th>Malla BLE</th>
+                  <th>Salud</th>
+                  <th>Último reporte</th>
+                  <th>Eventos</th>
+                </tr>
+              </thead>
+              <tbody id="devices-table-body"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
-      <!-- PESTAÑA 6: AJUSTES Y CONEXIÓN API -->
-      <section id="tab-settings" class="tab-pane">
+      <!-- TAB 7: SOS AUDIT -->
+      <section id="tab-sos" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-sos" hidden>
         <div class="section-header">
           <div>
-            <h2 class="section-title">⚙️ Ajustes del Sistema & Conexión de Servidor</h2>
-            <p class="section-desc">Configuración de credenciales del Backoffice y enlace con el backend de producción.</p>
+            <h2 class="section-title">Auditoría Forense de Rescate SOS</h2>
+            <p class="section-desc">Bitácora inmutable de accesos a ficha médica y contactos ICE durante emergencias (R10.3, R10.4).</p>
           </div>
         </div>
 
-        <div class="table-card" style="padding: 24px; max-width: 650px;">
-          <div class="form-group">
-            <label>Clave Maestra de Administrador (x-admin-key)</label>
-            <input type="password" id="input-admin-key" value="" placeholder="Ingresa ADMIN_API_KEY">
-            <p style="font-size: 0.75rem; color: var(--text-subtle); margin-top: 4px;">
-              Configurada en la variable de entorno <code>ADMIN_API_KEY</code> de tu servidor Node.js.
-            </p>
+        <div class="table-card">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Fecha y Hora</th>
+                  <th>Rodada Convocada</th>
+                  <th>Piloto Auxiliado</th>
+                  <th>Auxiliador que Accedió</th>
+                  <th>Motivo de Apertura</th>
+                </tr>
+              </thead>
+              <tbody id="sos-audit-table-body"></tbody>
+            </table>
           </div>
+        </div>
+      </section>
 
-          <div style="display: flex; gap: 12px; margin-top: 20px;">
-            <button class="btn-primary" id="btn-save-key">Guardar Clave</button>
-            <button class="btn-secondary" id="btn-test-connection">Probar Enlace en Vivo</button>
+      <!-- TAB 8: SETTINGS & SESSION -->
+      <section id="tab-settings" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-settings" hidden>
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Sesión Administrativa &amp; Seguridad</h2>
+            <p class="section-desc">Autenticación basada en cookie HttpOnly (SameSite=Strict) y token CSRF por sesión (nunca almacena ADMIN_API_KEY).</p>
           </div>
+        </div>
 
-          <div style="margin-top: 20px; font-size: 0.85rem;" id="connection-status-text">
-            🟢 Enlace en vivo activo.
+        <div class="table-card settings-card">
+          <div id="connection-status-text" class="status-note">Verificando estado de sesión…</div>
+          <div id="session-expiry-text" class="cell-secondary">Cookie HttpOnly administrada por el servidor.</div>
+
+          <div class="action-row">
+            <button type="button" class="btn-primary" id="btn-test-connection">Probar Enlace en Vivo</button>
+            <button type="button" class="btn-secondary" id="btn-open-login">Cambiar / Renovar Sesión</button>
+            <button type="button" class="btn-secondary is-danger-outline" id="btn-settings-logout">Cerrar Sesión (Revocar Cookie)</button>
           </div>
         </div>
       </section>
@@ -534,10 +615,6 @@
     </main>
   </div>
 
-  <!-- Scripts -->
-  <script src="./js/charts.js?v=20261102"></script>
-  <script src="./js/api.js?v=20261205"></script>
-  <script src="./js/ops.js?v=20261205"></script>
-  <script src="./js/admin.js?v=20261205"></script>
+  <script type="module" src="/js/admin/main.js?v=20261205"></script>
 </body>
 </html>

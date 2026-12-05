@@ -8,43 +8,40 @@
   <meta name="keywords" content="motociclistas, motoclub, mesh bluetooth, intercomunicador moto, rodadas, mapas offline, SOS biker, MC, MG, RC">
   <meta name="robots" content="index, follow, max-image-preview:large, max-video-preview:-1">
   <link rel="canonical" href="https://ruta-biker-sync.onrender.com/">
-  
-  <!-- Open Graph / Redes Sociales -->
+
   <meta property="og:type" content="website">
   <meta property="og:title" content="Ruta Biker Sync — Sistema Operativo para Rodadas y Motoclubes">
   <meta property="og:description" content="Rueda conectado sin internet. Malla Bluetooth entre motos, radar de convoy en tiempo real, radio PTT y ficha médica de rescate.">
   <meta property="og:image" content="https://ruta-biker-sync.onrender.com/images/logo-patch.webp">
-  
+
   <link rel="icon" href="./favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="manifest" href="./site.webmanifest">
-  <meta name="theme-color" content="#07090e">
-  
-  <!-- Google Fonts: Outfit & Inter -->
+  <meta name="theme-color" content="#0b0f17">
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  
-  <link rel="stylesheet" href="./css/landing.css?v=20261129_3">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="./css/tokens.css?v=20261205">
+  <link rel="stylesheet" href="./css/landing.css?v=20261205">
 </head>
 <body>
 
-  <!-- ========================================================================
-       1. NAVEGACIÓN SUPERIOR
-       ======================================================================== -->
+  <!-- 1. NAVEGACIÓN SUPERIOR -->
   <header class="site-header" id="mainHeader">
     <div class="container nav-container">
-      <a href="#" class="brand-link" id="navBrand">
-        <img src="./images/logo-patch.webp" alt="Ruta Biker Sync Logo" class="brand-logo-img">
+      <a href="#hero" class="brand-link" id="navBrand">
+        <img src="./images/logo-patch.webp" alt="Ruta Biker Sync Logo" width="46" height="46" class="brand-logo-img">
         <div class="brand-text">
-          <h1>RUTA BIKER <span>SYNC</span></h1>
+          <span class="brand-name">RUTA BIKER <span>SYNC</span></span>
           <div class="brand-badge">● MESH OFF-GRID V1.0</div>
         </div>
       </a>
 
-      <nav>
+      <nav aria-label="Navegación principal">
         <ul class="nav-links">
           <li><a href="#features">Tecnología</a></li>
           <li><a href="#demos">Videos</a></li>
@@ -52,31 +49,55 @@
           <li><a href="#safety">Seguridad</a></li>
           <li><a href="#pricing">Beta Gratis</a></li>
           <li><a href="#rodadas-abiertas">Rodadas</a></li>
+          <li><a href="/soporte">Soporte</a></li>
           <li><a href="#faq">FAQ</a></li>
         </ul>
       </nav>
 
       <div class="nav-actions">
-        <a href="#tutorial" class="btn btn-glass" title="Cómo instalar la Beta en Android">
+        <a href="#tutorial" class="btn btn-glass nav-install-btn">
           📖 Cómo Instalar
         </a>
         <a href="#download" class="btn btn-primary" id="btnNavDownload">
-          📲 Probar Beta Gratis
+          📲 Probar Beta
         </a>
+        <button type="button" class="nav-toggle" id="btnMobileMenu" aria-label="Abrir menú de navegación" aria-expanded="false" aria-controls="mobileDrawer">
+          ☰
+        </button>
       </div>
     </div>
   </header>
 
+  <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" hidden></div>
+  <nav class="mobile-drawer" id="mobileDrawer" aria-label="Menú móvil" hidden>
+    <div class="mobile-drawer-head">
+      <span class="brand-name">RUTA BIKER <span>SYNC</span></span>
+      <button type="button" class="mobile-drawer-close" id="btnCloseMobileMenu" aria-label="Cerrar menú">×</button>
+    </div>
+    <ul class="mobile-drawer-links">
+      <li><a href="#features">Tecnología Off-Grid</a></li>
+      <li><a href="#demos">Videos de la App</a></li>
+      <li><a href="#simulator">Simulador Mesh BLE</a></li>
+      <li><a href="#safety">Bóveda Médica SOS</a></li>
+      <li><a href="#pricing">Beta Abierta Gratis</a></li>
+      <li><a href="#rodadas-abiertas">Rodadas Abiertas</a></li>
+      <li><a href="/soporte">Portal de Soporte</a></li>
+      <li><a href="#faq">Preguntas Frecuentes</a></li>
+    </ul>
+    <div class="mobile-drawer-actions">
+      <a href="#download" class="btn btn-primary">📲 Descargar Beta Gratis</a>
+      <a href="#tutorial" class="btn btn-glass">📖 Guía de Instalación</a>
+    </div>
+  </nav>
+
   <main>
-    <!-- ========================================================================
-         2. HERO SECTION
-         ======================================================================== -->
+    <!-- 2. HERO SECTION -->
     <section class="hero-section" id="hero">
       <div class="container">
         <div class="hero-grid">
           <div class="hero-content">
             <div class="live-pill" id="heroLivePill">
-              <span class="pulse-dot"></span>
+              <span class="pulse-dot" aria-hidden="true"></span>
               RED MESH BLE 100% OFF-GRID · SIN SEÑAL CELULAR REQUERIDA
             </div>
 
@@ -99,26 +120,36 @@
 
             <div class="badge-strip">
               <div class="badge-item">
-                <span>🛡️</span>
+                <span aria-hidden="true">🛡️</span>
                 <span>Cifrado ChaCha20 + Ed25519</span>
               </div>
               <div class="badge-item">
-                <span>⛰️</span>
+                <span aria-hidden="true">⛰️</span>
                 <span>100% Sin Cobertura Móvil</span>
               </div>
               <div class="badge-item">
-                <span>🔧</span>
-                <span>Garage Inteligente & Clubes</span>
+                <span aria-hidden="true">🔧</span>
+                <span>Garage Inteligente &amp; Clubes</span>
               </div>
             </div>
           </div>
 
-          <!-- MOCKUP DEL SMARTPHONE EN RUTA (CAPTURA REAL) -->
           <div class="mockup-container">
-            <div class="mockup-glow"></div>
+            <div class="mockup-glow" aria-hidden="true"></div>
             <div class="phone-frame">
               <div class="phone-screen">
-                <img src="./images/app-cabina-real.png" alt="Cabina en vivo de Ruta Biker Sync: mapa offline, convoy de 2 riders, PTT y SOS" class="phone-real-screenshot">
+                <picture>
+                  <source type="image/webp" srcset="./images/app-cabina-real.webp">
+                  <img
+                    src="./images/app-cabina-real.png"
+                    alt="Cabina en vivo de Ruta Biker Sync: mapa offline, convoy de riders, PTT y SOS"
+                    width="560"
+                    height="1254"
+                    fetchpriority="high"
+                    decoding="async"
+                    class="phone-real-screenshot"
+                  >
+                </picture>
               </div>
             </div>
           </div>
@@ -126,35 +157,31 @@
       </div>
     </section>
 
-    <!-- ========================================================================
-         3. LIVE METRICS TICKER
-         ======================================================================== -->
+    <!-- 3. METRICS STRIP -->
     <section class="metrics-section" id="metrics">
       <div class="container">
         <div class="metrics-grid">
           <div class="metric-item">
-            <div class="metric-val">100%</div>
+            <div class="metric-val tabular-nums">100%</div>
             <div class="metric-label">Autónomo sin internet ni datos móviles</div>
           </div>
           <div class="metric-item">
-            <div class="metric-val">15 pts</div>
+            <div class="metric-val tabular-nums">15 pts</div>
             <div class="metric-label">Control de mantenimiento en tu Garage</div>
           </div>
           <div class="metric-item">
-            <div class="metric-val">3 Vías</div>
+            <div class="metric-val tabular-nums">3 Vías</div>
             <div class="metric-label">Cálculo de calzada principal y alternas</div>
           </div>
           <div class="metric-item">
-            <div class="metric-val">256-bit</div>
+            <div class="metric-val tabular-nums">256-bit</div>
             <div class="metric-label">ChaCha20-Poly1305 + Ed25519 + Shamir</div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ========================================================================
-         4. CARACTERÍSTICAS CLAVE (PILARES)
-         ======================================================================== -->
+    <!-- 4. FEATURES -->
     <section class="features-section" id="features">
       <div class="container">
         <div class="section-header">
@@ -166,55 +193,49 @@
         </div>
 
         <div class="features-grid">
-          <!-- Card 1 -->
           <article class="feature-card">
-            <div class="feature-icon-wrap">📡</div>
+            <div class="feature-icon-wrap" aria-hidden="true">📡</div>
             <h3>Malla Bluetooth Off-Grid</h3>
             <p>
               Rueda en <strong>Ruta Libre</strong> o con tu club sin depender de cobertura celular. Cada moto retransmite telemetría y alertas por BLE/GATT con manifiestos firmados y protección anti-replay.
             </p>
           </article>
 
-          <!-- Card 2 -->
           <article class="feature-card">
-            <div class="feature-icon-wrap">🗺️</div>
-            <h3>Mapas Offline, Convoy & Desvíos</h3>
+            <div class="feature-icon-wrap" aria-hidden="true">🗺️</div>
+            <h3>Mapas Offline, Convoy &amp; Desvíos</h3>
             <p>
               Mapas vectoriales descargables (MapLibre), trazado de ruta de ida y retorno, enfoque de cámara en el convoy y alertas inmediatas cuando un rider se desvía o pierde enlace.
             </p>
           </article>
 
-          <!-- Card 3 -->
           <article class="feature-card">
-            <div class="feature-icon-wrap">🎙️</div>
-            <h3>Radio PTT sobre GATT & Señales</h3>
+            <div class="feature-icon-wrap" aria-hidden="true">🎙️</div>
+            <h3>Radio PTT sobre GATT &amp; Señales</h3>
             <p>
               Voz Opus en tiempo real cifrada sobre canal GATT dedicado, compatible con intercomunicadores de casco y botones físicos, más señales rápidas de convoy con tonos audibles.
             </p>
           </article>
 
-          <!-- Card 4 -->
           <article class="feature-card" id="safety">
-            <div class="feature-icon-wrap">🛡️</div>
-            <h3>Bóveda Médica SOS & Privacidad</h3>
+            <div class="feature-icon-wrap" aria-hidden="true">🛡️</div>
+            <h3>Bóveda Médica SOS &amp; Privacidad</h3>
             <p>
               Ficha médica cifrada (grupo sanguíneo, alergias, contactos) visible en pantalla bloqueada durante un SOS. Sin historial GPS en servidores: el control de tus datos es local-first.
             </p>
           </article>
 
-          <!-- Card 5 -->
           <article class="feature-card">
-            <div class="feature-icon-wrap">🦅</div>
-            <h3>Clubes (MC/MG/RC) & RSVP Offline</h3>
+            <div class="feature-icon-wrap" aria-hidden="true">🦅</div>
+            <h3>Clubes (MC/MG/RC) &amp; RSVP Offline</h3>
             <p>
               Roles personalizados, mesa directiva, decisiones por votación secreta, rutas oficiales y confirmación de asistencia (RSVP) que se sincroniza automáticamente al recuperar red.
             </p>
           </article>
 
-          <!-- Card 6 -->
           <article class="feature-card">
-            <div class="feature-icon-wrap">🔧</div>
-            <h3>Garage Inteligente, Odómetro & Bitácora</h3>
+            <div class="feature-icon-wrap" aria-hidden="true">🔧</div>
+            <h3>Garage Inteligente, Odómetro &amp; Bitácora</h3>
             <p>
               Odómetro sincronizado tras cada rodada, semáforo de 15 puntos de mantenimiento (neumáticos, frenos, aceite, cadena, batería), bitácora de averías, costo/km, logros e insignias.
             </p>
@@ -223,149 +244,167 @@
       </div>
     </section>
 
-    <!-- ========================================================================
-         4B. DEMOS EN VIDEO DE LA APP (TOURS 16:9)
-         ======================================================================== -->
+    <!-- 4B. DEMOS EN VIDEO (CLICK-TO-PLAY POSTERS — ZERO EAGER VIDEO DOWNLOAD) -->
     <section class="demos-section" id="demos">
       <div class="container">
         <div class="section-header">
           <div class="section-tag">LA APP EN ACCIÓN</div>
           <h2 class="section-title">Recorrido Real por Cada Módulo</h2>
           <p class="section-subtitle">
-            Explora cómo funcionan las rodadas en convoy, la bóveda cifrada, el garage inteligente y la gestión de tu motoclub.
+            Explora cómo funcionan las rodadas en convoy, la bóveda cifrada, el garage inteligente y la gestión de tu motoclub. Pulsa cualquier tarjeta para reproducir el video bajo demanda.
           </p>
         </div>
 
         <div class="videos-grid">
           <article class="video-card">
-            <video class="video-frame" controls preload="metadata" playsinline>
-              <source src="./videos/rodadas-convoy-mesh.mp4" type="video/mp4">
-            </video>
+            <div class="video-poster-wrap" data-video-src="./videos/rodadas-convoy-mesh.mp4" data-video-title="Rodadas, Convoy y Malla BLE">
+              <img src="./images/posters/rodadas-convoy-mesh.webp" alt="Vista previa: Rodadas, Convoy y Malla BLE" width="640" height="360" loading="lazy" decoding="async" class="video-poster-img">
+              <button type="button" class="video-play-btn" aria-label="Reproducir demo: Rodadas, Convoy y Malla BLE">
+                <span class="play-triangle" aria-hidden="true">▶</span>
+                <span>Ver demo (0:20)</span>
+              </button>
+            </div>
             <div class="video-card-body">
               <div class="video-card-top">
-                <h3>📡 Rodadas, Convoy & Malla BLE</h3>
-                <span class="video-duration">0:20</span>
+                <h3>📡 Rodadas, Convoy &amp; Malla BLE</h3>
+                <span class="video-duration tabular-nums">0:20</span>
               </div>
               <p>Acepta la rodada, confirma en el sitio, abre el mapa en vivo con enlace Bluetooth entre motos y marca tu llegada en casa.</p>
             </div>
           </article>
 
           <article class="video-card">
-            <video class="video-frame" controls preload="metadata" playsinline>
-              <source src="./videos/boveda-e2ee-ficha-medica.mp4" type="video/mp4">
-            </video>
+            <div class="video-poster-wrap" data-video-src="./videos/boveda-e2ee-ficha-medica.mp4" data-video-title="Bóveda E2EE y Ficha Médica SOS">
+              <img src="./images/posters/boveda-e2ee-ficha-medica.webp" alt="Vista previa: Bóveda E2EE y Ficha Médica SOS" width="640" height="360" loading="lazy" decoding="async" class="video-poster-img">
+              <button type="button" class="video-play-btn" aria-label="Reproducir demo: Bóveda E2EE y Ficha Médica SOS">
+                <span class="play-triangle" aria-hidden="true">▶</span>
+                <span>Ver demo (0:18)</span>
+              </button>
+            </div>
             <div class="video-card-body">
               <div class="video-card-top">
-                <h3>🛡️ Bóveda E2EE & Ficha Médica SOS</h3>
-                <span class="video-duration">0:18</span>
+                <h3>🛡️ Bóveda E2EE &amp; Ficha Médica SOS</h3>
+                <span class="video-duration tabular-nums">0:18</span>
               </div>
               <p>Documentos con semáforo de vencimientos, biometría, respaldo BIP-39 y ficha médica de emergencia en pantalla bloqueada.</p>
             </div>
           </article>
 
           <article class="video-card">
-            <video class="video-frame" controls preload="metadata" playsinline>
-              <source src="./videos/mi-club-y-editar-grupo.mp4" type="video/mp4">
-            </video>
+            <div class="video-poster-wrap" data-video-src="./videos/mi-club-y-editar-grupo.mp4" data-video-title="Mi Club, Roles y Decisiones">
+              <img src="./images/posters/mi-club-y-editar-grupo.webp" alt="Vista previa: Mi Club, Roles y Decisiones" width="640" height="360" loading="lazy" decoding="async" class="video-poster-img">
+              <button type="button" class="video-play-btn" aria-label="Reproducir demo: Mi Club, Roles y Decisiones">
+                <span class="play-triangle" aria-hidden="true">▶</span>
+                <span>Ver demo (0:15)</span>
+              </button>
+            </div>
             <div class="video-card-body">
               <div class="video-card-top">
-                <h3>🦅 Mi Club, Roles & Decisiones</h3>
-                <span class="video-duration">0:15</span>
+                <h3>🦅 Mi Club, Roles &amp; Decisiones</h3>
+                <span class="video-duration tabular-nums">0:15</span>
               </div>
               <p>Mesa directiva, miembros, invitaciones, votaciones secretas del club y coordinación de rodadas oficiales.</p>
             </div>
           </article>
 
           <article class="video-card">
-            <video class="video-frame" controls preload="metadata" playsinline>
-              <source src="./videos/editar-grupo-identidad.mp4" type="video/mp4">
-            </video>
+            <div class="video-poster-wrap" data-video-src="./videos/editar-grupo-identidad.mp4" data-video-title="Identidad y Perfil del Club">
+              <img src="./images/posters/editar-grupo-identidad.webp" alt="Vista previa: Identidad y Perfil del Club" width="640" height="360" loading="lazy" decoding="async" class="video-poster-img">
+              <button type="button" class="video-play-btn" aria-label="Reproducir demo: Identidad y Perfil del Club">
+                <span class="play-triangle" aria-hidden="true">▶</span>
+                <span>Ver demo (0:12)</span>
+              </button>
+            </div>
             <div class="video-card-body">
               <div class="video-card-top">
                 <h3>🎨 Identidad y Perfil del Club</h3>
-                <span class="video-duration">0:12</span>
+                <span class="video-duration tabular-nums">0:12</span>
               </div>
               <p>Personaliza colores, tradición (MC, MG, RC), lema, alcance territorial y escudo oficial de tu hermandad.</p>
             </div>
           </article>
 
           <article class="video-card">
-            <video class="video-frame" controls preload="metadata" playsinline>
-              <source src="./videos/garage-y-mantenimiento.mp4" type="video/mp4">
-            </video>
+            <div class="video-poster-wrap" data-video-src="./videos/garage-y-mantenimiento.mp4" data-video-title="Garage Inteligente y Mantenimiento">
+              <img src="./images/posters/garage-y-mantenimiento.webp" alt="Vista previa: Garage Inteligente y Mantenimiento" width="640" height="360" loading="lazy" decoding="async" class="video-poster-img">
+              <button type="button" class="video-play-btn" aria-label="Reproducir demo: Garage Inteligente y Mantenimiento">
+                <span class="play-triangle" aria-hidden="true">▶</span>
+                <span>Ver demo (0:08)</span>
+              </button>
+            </div>
             <div class="video-card-body">
               <div class="video-card-top">
-                <h3>🔧 Garage Inteligente & Mantenimiento</h3>
-                <span class="video-duration">0:08</span>
+                <h3>🔧 Garage Inteligente &amp; Mantenimiento</h3>
+                <span class="video-duration tabular-nums">0:08</span>
               </div>
               <p>Odómetro sincronizado, 15 puntos críticos semaforizados (neumáticos, frenos, aceite, cadena) y bitácora de averías.</p>
             </div>
           </article>
 
           <article class="video-card">
-            <video class="video-frame" controls preload="metadata" playsinline>
-              <source src="./videos/piloto-y-progreso.mp4" type="video/mp4">
-            </video>
+            <div class="video-poster-wrap" data-video-src="./videos/piloto-y-progreso.mp4" data-video-title="Piloto, XP, Logros e Insignias">
+              <img src="./images/posters/piloto-y-progreso.webp" alt="Vista previa: Piloto, XP, Logros e Insignias" width="640" height="360" loading="lazy" decoding="async" class="video-poster-img">
+              <button type="button" class="video-play-btn" aria-label="Reproducir demo: Piloto, XP, Logros e Insignias">
+                <span class="play-triangle" aria-hidden="true">▶</span>
+                <span>Ver demo (0:08)</span>
+              </button>
+            </div>
             <div class="video-card-body">
               <div class="video-card-top">
-                <h3>🏆 Piloto, XP, Logros & Insignias</h3>
-                <span class="video-duration">0:08</span>
+                <h3>🏆 Piloto, XP, Logros &amp; Insignias</h3>
+                <span class="video-duration tabular-nums">0:08</span>
               </div>
               <p>Sube de rango con cada kilómetro rodado, desbloquea hitos y colecciona las insignias de tus clubes.</p>
             </div>
           </article>
         </div>
 
-        <div style="text-align: center; margin-top: 32px;">
-          <a href="https://ruta-biker-sync.onrender.com/downloads/ruta-biker-sync.apk" class="btn btn-primary" style="padding: 14px 32px; font-size: 16px;">
-            📥 Descargar APK 0.2.6 (Canal Render)
+        <div class="apk-download-block">
+          <a href="/downloads/ruta-biker-sync.apk" class="btn btn-primary btn-lg" id="btnDirectApk">
+            📥 Descargar APK Oficial (Android)
           </a>
-          <p style="margin-top: 12px; font-size: 13px; color: var(--text-muted);">
-            La actualización automática conserva la bitácora y las rodadas. Si venías de la versión de Firebase (0.2.0) y tienes conflicto de firma, desinstala una vez y reinstala este APK.
+          <p class="apk-release-note" id="apkReleaseNotes">
+            La actualización automática conserva tu bitácora y tus rodadas.
           </p>
         </div>
       </div>
     </section>
 
-    <!-- ========================================================================
-         5. SIMULADOR INTERACTIVO DE MALLA BLE
-         ======================================================================== -->
+    <!-- 5. SIMULADOR INTERACTIVO DE MALLA BLE -->
     <section class="sim-section" id="simulator">
       <div class="container">
         <div class="sim-box">
           <div class="sim-header">
             <div>
               <div class="section-tag">EXPERIENCIA INTERACTIVA</div>
-              <h2 style="font-size: 26px; color: #fff;">Simulador de Saltos Mesh Bluetooth</h2>
-              <p style="color: var(--text-muted); font-size: 14px;">
+              <h2 class="sim-title">Simulador de Saltos Mesh Bluetooth</h2>
+              <p class="sim-desc">
                 Observa cómo los paquetes de datos y voz saltan entre las motos en una carretera sin señal celular.
               </p>
             </div>
             <div class="sim-controls">
-              <button class="btn btn-glass" id="btnSimulatePtt" style="padding: 8px 16px; font-size: 13px;">
+              <button type="button" class="btn btn-glass btn-sm" id="btnSimulatePtt">
                 🎙️ Simular Voz PTT
               </button>
-              <button class="btn btn-primary" id="btnSimulateSos" style="padding: 8px 16px; font-size: 13px;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnSimulateSos">
                 🚨 Simular Alerta SOS
               </button>
             </div>
           </div>
 
           <div class="sim-canvas-wrapper">
-            <canvas id="meshCanvas" class="sim-canvas"></canvas>
+            <canvas id="meshCanvas" class="sim-canvas" aria-label="Simulación visual de 5 motos conectadas en malla Bluetooth"></canvas>
           </div>
 
           <div class="sim-status-bar">
             <span id="simStatusText">● 5 Nodos Conectados en Formación (Hop-to-Hop)</span>
-            <span>⚡ Latencia de salto: ~15ms · Cobertura: 100% Off-Grid</span>
+            <span class="tabular-nums">⚡ Latencia de salto: ~15 ms · Cobertura: 100% Off-Grid</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ========================================================================
-         6. ACCESO LIBRE — BETA ABIERTA FUNDADORES
-         ======================================================================== -->
+    <!-- 6. ACCESO LIBRE — BETA ABIERTA FUNDADORES -->
     <section class="pricing-section" id="pricing">
       <div class="container">
         <div class="section-header">
@@ -380,33 +419,33 @@
           <div class="calc-breakdown">
             <div class="breakdown-item">
               <h4>Pilotos (Ruta Libre)</h4>
-              <div class="price">$0 / mes</div>
-              <small style="color: var(--text-dim); font-size: 12px;">Mapa offline, malla BLE comunitaria, radio PTT, SOS y Garage Inteligente</small>
+              <div class="price tabular-nums">$0 / mes</div>
+              <small>Mapa offline, malla BLE comunitaria, radio PTT, SOS y Garage Inteligente</small>
             </div>
             <div class="breakdown-item">
               <h4>Motoclubes (MC / MG / RC)</h4>
-              <div class="price">$0 / mes</div>
-              <small style="color: var(--text-dim); font-size: 12px;">Rodadas oficiales, RSVP offline, mesa directiva, roles y votaciones secretas</small>
+              <div class="price tabular-nums">$0 / mes</div>
+              <small>Rodadas oficiales, RSVP offline, mesa directiva, roles y votaciones secretas</small>
             </div>
           </div>
 
           <div class="total-bar">
             <div>
               <div class="total-label">Beta Abierta en Firebase App Distribution</div>
-              <div style="font-size: 13px; color: var(--emerald-mesh); font-weight: 600;">Sin tarjeta de crédito · Sin anuncios · Registro inmediato</div>
+              <div class="total-sub">Sin tarjeta de crédito · Sin anuncios · Registro inmediato</div>
             </div>
             <div class="total-amount">GRATIS</div>
           </div>
 
-          <div style="margin-top: 24px; text-align: center;">
-            <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
-              💡 <em>Únete hoy con tu cuenta o motoclub: los testers fundadores ayudan a validar la app antes del lanzamiento oficial en Google Play.</em>
+          <div class="pricing-cta-footer">
+            <p class="pricing-note">
+              Únete hoy con tu cuenta o motoclub: los testers fundadores ayudan a validar la app antes del lanzamiento oficial en Google Play.
             </p>
-            <div style="display: flex; justify-content: center; gap: 12px; flex-wrap: wrap;">
-              <a href="https://appdistribution.firebase.dev/i/254523fbd014d81d" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="padding: 12px 32px;">
+            <div class="pricing-btn-row">
+              <a href="https://appdistribution.firebase.dev/i/254523fbd014d81d" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
                 📲 Unirme a la Beta Gratis en Firebase
               </a>
-              <a href="#rodadas-abiertas" class="btn btn-glass" style="padding: 12px 24px;">
+              <a href="#rodadas-abiertas" class="btn btn-glass">
                 🗺️ Ver Rodadas Abiertas
               </a>
             </div>
@@ -415,9 +454,7 @@
       </div>
     </section>
 
-    <!-- ========================================================================
-         6B. RODADAS ABIERTAS DE MOTOCLUBES (EN VIVO DESDE LA APP)
-         ======================================================================== -->
+    <!-- 6B. RODADAS ABIERTAS DE MOTOCLUBES -->
     <section class="open-rides-section" id="rodadas-abiertas">
       <div class="container">
         <div class="section-header">
@@ -431,23 +468,21 @@
         <div id="publicRidesCountryFilter" class="public-rides-filters" aria-label="Filtrar rodadas por país"></div>
 
         <div id="publicRidesGrid" class="public-rides-grid" aria-live="polite">
-          <div class="public-ride-empty">Cargando rodadas abiertas...</div>
+          <div class="public-ride-empty">Cargando rodadas abiertas…</div>
         </div>
 
         <div class="open-rides-actions">
-          <a href="/rodadas" class="btn btn-primary" style="padding: 12px 28px;">
+          <a href="/rodadas" class="btn btn-primary">
             🧭 Explorar Cartelera Completa
           </a>
-          <a href="#tutorial" class="btn btn-glass" style="padding: 12px 24px;">
+          <a href="#tutorial" class="btn btn-glass">
             📲 Publicar la rodada de mi club
           </a>
         </div>
       </div>
     </section>
 
-    <!-- ========================================================================
-         7. PREGUNTAS FRECUENTES (FAQ)
-         ======================================================================== -->
+    <!-- 7. PREGUNTAS FRECUENTES (FAQ ACCESIBLE CON NATIVE <button aria-expanded>) -->
     <section class="faq-section" id="faq">
       <div class="container">
         <div class="section-header">
@@ -456,42 +491,50 @@
         </div>
 
         <div class="faq-list">
-          <div class="faq-item active">
-            <div class="faq-question">
-              <span>¿Realmente funciona en carreteras donde no hay señal celular?</span>
-              <span class="faq-toggle-icon">▼</span>
-            </div>
-            <div class="faq-answer">
+          <div class="faq-item">
+            <h3>
+              <button type="button" class="faq-question" aria-expanded="true" aria-controls="faq-panel-1" id="faq-btn-1">
+                <span>¿Realmente funciona en carreteras donde no hay señal celular?</span>
+                <span class="faq-toggle-icon" aria-hidden="true">▾</span>
+              </button>
+            </h3>
+            <div class="faq-answer" id="faq-panel-1" role="region" aria-labelledby="faq-btn-1">
               <strong>Sí, absolutamente.</strong> La tecnología principal de Ruta Biker Sync se basa en radio Bluetooth Low Energy (BLE) y mapas vectoriales locales descargados en el teléfono. Los paquetes de posición y voz saltan directamente de un teléfono a otro en la carretera sin requerir antenas telefónicas ni internet.
             </div>
           </div>
 
           <div class="faq-item">
-            <div class="faq-question">
-              <span>¿Qué distancia cubre la red entre motocicletas?</span>
-              <span class="faq-toggle-icon">▼</span>
-            </div>
-            <div class="faq-answer">
+            <h3>
+              <button type="button" class="faq-question" aria-expanded="false" aria-controls="faq-panel-2" id="faq-btn-2">
+                <span>¿Qué distancia cubre la red entre motocicletas?</span>
+                <span class="faq-toggle-icon" aria-hidden="true">▾</span>
+              </button>
+            </h3>
+            <div class="faq-answer" id="faq-panel-2" role="region" aria-labelledby="faq-btn-2" hidden>
               La conexión directa entre dos motos suele alcanzar entre 80 y 200 metros en línea visual directa. Sin embargo, gracias a la topología de malla multi-salto (multi-hop mesh), un convoy de 10 o 20 motos distribuidas a lo largo de la calzada puede extender la red durante varios kilómetros continuos.
             </div>
           </div>
 
           <div class="faq-item">
-            <div class="faq-question">
-              <span>¿Cómo protege la Bóveda Médica mis datos personales?</span>
-              <span class="faq-toggle-icon">▼</span>
-            </div>
-            <div class="faq-answer">
+            <h3>
+              <button type="button" class="faq-question" aria-expanded="false" aria-controls="faq-panel-3" id="faq-btn-3">
+                <span>¿Cómo protege la Bóveda Médica mis datos personales?</span>
+                <span class="faq-toggle-icon" aria-hidden="true">▾</span>
+              </button>
+            </h3>
+            <div class="faq-answer" id="faq-panel-3" role="region" aria-labelledby="faq-btn-3" hidden>
               Utilizamos el esquema criptográfico de Shamir's Secret Sharing. Tu información de emergencia (grupo sanguíneo, alergias, contactos de rescate) está cifrada localmente. Solo en caso de un incidente de caída o activación SOS verificada, los fragmentos clave permiten a tus compañeros de ruta acceder a tu ficha de rescate para brindarte auxilio inmediato.
             </div>
           </div>
 
           <div class="faq-item">
-            <div class="faq-question">
-              <span>¿Es compatible con intercomunicadores de casco (Cardo, Sena, etc.)?</span>
-              <span class="faq-toggle-icon">▼</span>
-            </div>
-            <div class="faq-answer">
+            <h3>
+              <button type="button" class="faq-question" aria-expanded="false" aria-controls="faq-panel-4" id="faq-btn-4">
+                <span>¿Es compatible con intercomunicadores de casco (Cardo, Sena, etc.)?</span>
+                <span class="faq-toggle-icon" aria-hidden="true">▾</span>
+              </button>
+            </h3>
+            <div class="faq-answer" id="faq-panel-4" role="region" aria-labelledby="faq-btn-4" hidden>
               Sí. Cualquier auricular o intercomunicador Bluetooth conectado a tu teléfono Android sirve como micrófono y altavoz para el canal PTT de la app, permitiéndote hablar sin soltar las manos del manillar.
             </div>
           </div>
@@ -499,9 +542,7 @@
       </div>
     </section>
 
-    <!-- ========================================================================
-         8. TUTORIAL DE DESCARGA Y CTA FINAL
-         ======================================================================== -->
+    <!-- 8. TUTORIAL DE DESCARGA Y CTA FINAL -->
     <section class="cta-banner-section" id="download">
       <div class="container">
         <div class="cta-banner" id="tutorial">
@@ -510,50 +551,39 @@
             Sigue estos 4 pasos para unirte gratis a la Beta Abierta en Firebase App Distribution e instalar la app en tu teléfono:
           </p>
 
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; text-align: left; margin: 28px 0 32px;">
-            <div style="background: rgba(15, 23, 42, 0.72); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px;">
-              <div style="color: var(--copper-light); font-weight: 800; font-size: 13px; margin-bottom: 6px;">PASO 1 · REGISTRO</div>
-              <div style="color: #fff; font-weight: 700; font-size: 15px; margin-bottom: 6px;">Ingresa a la Beta</div>
-              <p style="font-size: 13px; color: var(--text-muted); margin: 0; line-height: 1.5;">
-                Pulsa el botón <strong>Unirse a la Beta Gratis</strong>, escribe tu correo de Gmail/Android y haz clic en <strong>Registrarse</strong>.
-              </p>
+          <div class="steps-grid">
+            <div class="step-card">
+              <div class="step-label">PASO 1 · REGISTRO</div>
+              <div class="step-title">Ingresa a la Beta</div>
+              <p>Pulsa el botón <strong>Unirse a la Beta Gratis</strong>, escribe tu correo de Gmail/Android y haz clic en <strong>Registrarse</strong>.</p>
             </div>
-
-            <div style="background: rgba(15, 23, 42, 0.72); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px;">
-              <div style="color: var(--copper-light); font-weight: 800; font-size: 13px; margin-bottom: 6px;">PASO 2 · INVITACIÓN</div>
-              <div style="color: #fff; font-weight: 700; font-size: 15px; margin-bottom: 6px;">Revisa tu correo</div>
-              <p style="font-size: 13px; color: var(--text-muted); margin: 0; line-height: 1.5;">
-                Verás el aviso <em>«¡Recibiste una invitación!»</em>. Abre el correo de Firebase desde tu teléfono móvil y pulsa <strong>Comenzar / Get Started</strong>.
-              </p>
+            <div class="step-card">
+              <div class="step-label">PASO 2 · INVITACIÓN</div>
+              <div class="step-title">Revisa tu correo</div>
+              <p>Verás el aviso <em>«¡Recibiste una invitación!»</em>. Abre el correo de Firebase desde tu teléfono móvil y pulsa <strong>Comenzar / Get Started</strong>.</p>
             </div>
-
-            <div style="background: rgba(15, 23, 42, 0.72); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px;">
-              <div style="color: var(--copper-light); font-weight: 800; font-size: 13px; margin-bottom: 6px;">PASO 3 · DESCARGA</div>
-              <div style="color: #fff; font-weight: 700; font-size: 15px; margin-bottom: 6px;">Baja el APK oficial</div>
-              <p style="font-size: 13px; color: var(--text-muted); margin: 0; line-height: 1.5;">
-                Acepta las condiciones de tester en Firebase App Distribution y pulsa <strong>Descargar</strong> para obtener la última versión compilada.
-              </p>
+            <div class="step-card">
+              <div class="step-label">PASO 3 · DESCARGA</div>
+              <div class="step-title">Baja el APK oficial</div>
+              <p>Acepta las condiciones de tester en Firebase App Distribution y pulsa <strong>Descargar</strong> para obtener la última versión compilada.</p>
             </div>
-
-            <div style="background: rgba(15, 23, 42, 0.72); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px;">
-              <div style="color: var(--copper-light); font-weight: 800; font-size: 13px; margin-bottom: 6px;">PASO 4 · INSTALACIÓN</div>
-              <div style="color: #fff; font-weight: 700; font-size: 15px; margin-bottom: 6px;">Instala y rueda</div>
-              <p style="font-size: 13px; color: var(--text-muted); margin: 0; line-height: 1.5;">
-                Abre el APK descargado (permite <em>Instalar apps desconocidas</em> si Android lo pide), crea tu cuenta y configura tu moto.
-              </p>
+            <div class="step-card">
+              <div class="step-label">PASO 4 · INSTALACIÓN</div>
+              <div class="step-title">Instala y rueda</div>
+              <p>Abre el APK descargado (permite <em>Instalar apps desconocidas</em> si Android lo pide), crea tu cuenta y configura tu moto.</p>
             </div>
           </div>
 
           <div class="cta-buttons">
-            <a href="https://appdistribution.firebase.dev/i/254523fbd014d81d" target="_blank" rel="noopener noreferrer" class="btn btn-primary" id="btnDownloadApkFinal" style="padding: 16px 36px; font-size: 16px;">
+            <a href="https://appdistribution.firebase.dev/i/254523fbd014d81d" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg" id="btnDownloadApkFinal">
               📲 Unirse a la Beta Gratis (Firebase)
             </a>
-            <a href="mailto:soporte@rutabikersync.com" class="btn btn-glass" style="padding: 16px 28px; font-size: 15px;">
-              🎧 ¿Necesitas ayuda? Soporte Técnico
+            <a href="/soporte" class="btn btn-glass btn-lg">
+              🎧 Portal de Soporte Técnico
             </a>
           </div>
 
-          <div style="margin-top: 24px; font-size: 12px; color: var(--text-dim);">
+          <div class="compat-note">
             Compatible con Android 8.0 hasta Android 16 (API 36) · Bluetooth LE recomendado · Sin anuncios
           </div>
         </div>
@@ -561,18 +591,14 @@
     </section>
   </main>
 
-  <!-- ========================================================================
-       9. FOOTER CORPORATIVO
-       ======================================================================== -->
+  <!-- 9. FOOTER CORPORATIVO -->
   <footer class="site-footer">
     <div class="container">
       <div class="footer-grid">
         <div class="footer-brand">
           <div class="brand-link">
-            <div class="brand-logo-icon" style="width: 36px; height: 36px; font-size: 18px;">🏍️</div>
-            <strong style="color: #fff; font-size: 18px; font-family: var(--font-heading);">
-              RUTA BIKER <span style="color: var(--copper-heritage);">SYNC</span>
-            </strong>
+            <span class="footer-icon" aria-hidden="true">🏍️</span>
+            <strong class="brand-name">RUTA BIKER <span>SYNC</span></strong>
           </div>
           <p>
             Plataforma local-first de conectividad para motociclistas. Navegación, radio mesh, seguridad médica y administración de clubes.
@@ -583,15 +609,15 @@
           <h4>Producto</h4>
           <ul>
             <li><a href="#features">Red Mesh Off-Grid</a></li>
-            <li><a href="#features">Planificador de Rutas</a></li>
+            <li><a href="#demos">Recorrido en Video</a></li>
             <li><a href="/rodadas">Rodadas Abiertas</a></li>
             <li><a href="#simulator">Simulador en Vivo</a></li>
-            <li><a href="#pricing">Planes para Clubes</a></li>
+            <li><a href="#pricing">Beta Abierta Fundadores</a></li>
           </ul>
         </div>
 
         <div class="footer-col">
-          <h4>Seguridad & Ley</h4>
+          <h4>Seguridad &amp; Ley</h4>
           <ul>
             <li><a href="#safety">Bóveda Shamir SOS</a></li>
             <li><a href="/privacy.html">Privacidad Local-First</a></li>
@@ -602,12 +628,12 @@
         </div>
 
         <div class="footer-col">
-          <h4>Gestión & Soporte</h4>
+          <h4>Gestión &amp; Soporte</h4>
           <ul>
             <li><a href="#tutorial">Cómo Descargar e Instalar</a></li>
-            <li><a href="#pricing">Beta Abierta Fundadores</a></li>
+            <li><a href="/soporte">Portal de Soporte y Bugs</a></li>
             <li><a href="/terms.html">Reglas y Convivencia</a></li>
-            <li><a href="mailto:soporte@rutabikersync.com">Soporte Técnico</a></li>
+            <li><a href="mailto:soporte@rutabikersync.com">Soporte Técnico (Correo)</a></li>
           </ul>
         </div>
       </div>
@@ -619,6 +645,6 @@
     </div>
   </footer>
 
-  <script src="./js/landing.js?v=20261129_2"></script>
+  <script type="module" src="./js/landing.js?v=20261205"></script>
 </body>
 </html>
