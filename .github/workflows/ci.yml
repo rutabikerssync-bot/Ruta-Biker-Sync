@@ -46,6 +46,7 @@ jobs:
           psql -h 127.0.0.1 -p 5433 -U postgres -d rbs_test -v ON_ERROR_STOP=1 -c "CREATE ROLE rbs LOGIN PASSWORD 'rbs_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
           psql -h 127.0.0.1 -p 5433 -U postgres -d rbs_test -v ON_ERROR_STOP=1 -c "ALTER DATABASE rbs_test OWNER TO rbs"
       - run: npm run typecheck
+      - run: npm run build
       - run: npm test --if-present
         env:
           DATABASE_URL: postgres://rbs:rbs_dev_password@127.0.0.1:5433/rbs_test

@@ -1,4 +1,10 @@
-import { escapeHtml, jsonForScript } from './publicRides.js';
+import {
+  escapeHtml,
+  jsonForScript,
+  type PublicRideCard,
+  type PublicRideClubView,
+  type PublicRideProjection
+} from './publicRides.js';
 
 const SITE_URL = 'https://ruta-biker-sync.onrender.com';
 
@@ -139,7 +145,7 @@ function formatCountryLabel(code: unknown): string {
   return `${flag} ${name}`;
 }
 
-function cardHtml(ride: Record<string, any>): string {
+function cardHtml(ride: PublicRideCard): string {
   const url = `/rodadas/${encodeURIComponent(String(ride.slug))}`;
   const countryLabel = formatCountryLabel(ride.countryCode);
   return `<a class="ride-card" href="${escapeHtml(url)}">
@@ -152,7 +158,7 @@ function cardHtml(ride: Record<string, any>): string {
 }
 
 export function renderRidesBoardHtml(
-  rides: Array<Record<string, any>>,
+  rides: readonly PublicRideCard[],
   options: { countries?: string[]; selectedCountry?: string | null } = {}
 ): string {
   const countries = options.countries ?? [];
@@ -183,19 +189,29 @@ export function renderRidesBoardHtml(
   });
 }
 
-function socialLinks(club: Record<string, any>): string {
-  const links: Array<[string, string, string]> = [
+function isSafeHttpUrl(url: string | null | undefined): url is string {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
+
+function socialLinks(club: Partial<PublicRideClubView>): string {
+  const candidates: Array<[string, string | null | undefined, string]> = [
     ['Facebook', club.facebookUrl, 'f'],
     ['Instagram', club.instagramUrl, 'ig'],
     ['WhatsApp', club.whatsappGroupUrl, 'wa']
-  ].filter(([, url]) => Boolean(url)) as Array<[string, string, string]>;
+  ];
+  const links: Array<[string, string, string]> = [];
+  for (const [label, url, code] of candidates) {
+    if (isSafeHttpUrl(url)) {
+      links.push([label, url.trim(), code]);
+    }
+  }
   if (links.length === 0) return '<p class="ride-muted">El club aún no ha publicado sus redes.</p>';
   return `<ul class="ride-socials">${links.map(([label, url, code]) =>
     `<li><a href="${escapeHtml(url)}" rel="noopener noreferrer" target="_blank"><span class="ride-social-icon">${code}</span>${escapeHtml(label)}</a></li>`
   ).join('')}</ul>`;
 }
 
-export function renderRideDetailHtml(ride: Record<string, any>): string {
+export function renderRideDetailHtml(ride: PublicRideProjection): string {
   const canonical = `${SITE_URL}/rodadas/${encodeURIComponent(String(ride.slug))}`;
   const club = ride.club ?? {};
   const captain = ride.captain ?? {};

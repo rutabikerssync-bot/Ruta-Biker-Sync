@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { issueSessionToken } from '../src/lib/auth.js';
 import { replyToAppSupportReport } from '../src/lib/admin.js';
+import { toEd25519PublicKey } from '../src/lib/credentials.js';
+import { renderRideDetailHtml } from '../src/lib/publicRidesPage.js';
 import { computeSosBoundingBoxDeltas } from '../src/lib/sosRoutes.js';
 
 const TEST_DB_URL =
@@ -347,5 +349,43 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
     });
     expect(invalidCoords.statusCode).toBe(400);
     expect(invalidCoords.json().error).toBe('INVALID_COORDINATES');
+  });
+
+  it('renderRideDetailHtml blocks javascript: social URLs and toEd25519PublicKey accepts PEM format', () => {
+    const html = renderRideDetailHtml({
+      slug: 'rodada-segura',
+      title: 'Rodada Segura',
+      description: 'Prueba XSS',
+      startsAt: '2026-12-10T10:00:00.000Z',
+      endsAt: null,
+      status: 'planned',
+      club: {
+        name: 'Club Seguro',
+        logoUrl: null,
+        facebookUrl: 'javascript:alert(1)',
+        instagramUrl: 'https://instagram.com/clubseguro',
+        whatsappGroupUrl: 'data:text/html,<script>alert(1)</script>'
+      },
+      captain: { alias: 'Capitan' },
+      meetingPointName: 'Plaza',
+      destinationName: 'Playa',
+      difficulty: 'media',
+      maxParticipants: 30,
+      requirements: null,
+      estimatedDistanceKm: 45,
+      estimatedDurationMin: 60,
+      routeGeojson: null,
+      stops: [],
+      confirmedParticipants: [],
+      joinPath: '/rodadas/rodada-segura/join'
+    });
+    expect(html).not.toContain('href="javascript:');
+    expect(html).not.toContain('href="data:');
+    expect(html).toContain('href="https://instagram.com/clubseguro"');
+
+    const { publicKey } = generateKeyPairSync('ed25519');
+    const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const parsed = toEd25519PublicKey(pem);
+    expect(parsed.asymmetricKeyType).toBe('ed25519');
   });
 });
