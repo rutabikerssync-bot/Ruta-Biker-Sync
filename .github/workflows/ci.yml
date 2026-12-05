@@ -90,4 +90,4 @@ jobs:
             "configuration_version": "1"
           }
           EOF
-      - run: ./gradlew :app:testStandardDebugUnitTest
+      - run: ./gradlew :app:testStandardDebugUnitTest :app:compileStandardReleaseKotlin
