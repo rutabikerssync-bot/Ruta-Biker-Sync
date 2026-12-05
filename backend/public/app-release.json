@@ -1,7 +1,7 @@
 {
-  "versionCode": 8,
-  "versionName": "0.2.6",
+  "versionCode": 9,
+  "versionName": "0.2.7",
   "apkFile": "ruta-biker-sync.apk",
-  "releaseNotes": "Mejoras de rendimiento y ergonomia en mapa, rodadas, clubes y chat; desbloqueo de la Boveda con huella/PIN del dispositivo; actualizacion automatica mas robusta. Conserva bitacora y rodadas.",
+  "releaseNotes": "Velocimetro HUD transparente desplegable al tocar km/h; etiquetas translucidas en el mapa; kilometraje real en solitario y convoy sincronizado con Soporte; respuestas oficiales de Soporte visibles en la app; cabeceras corregidas en Rodadas y Boveda (~62 MB).",
   "mandatory": false
 }
