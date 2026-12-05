@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,44 @@ import com.rutabikersync.app.R
 import com.rutabikersync.app.core.network.ClubApiClient
 import com.rutabikersync.app.core.util.ImageCompressor
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+private data class UserSupportReportItem(
+    val id: String,
+    val subject: String,
+    val message: String,
+    val status: String,
+    val adminReply: String?,
+    val repliedAt: String?,
+    val createdAt: String?
+)
+
+private fun parseSupportReports(body: JsonObject?): List<UserSupportReportItem> {
+    val arr = body?.get("reports") as? JsonArray ?: return emptyList()
+    return arr.mapNotNull { elem ->
+        val obj = elem as? JsonObject ?: return@mapNotNull null
+        val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        UserSupportReportItem(
+            id = id,
+            subject = obj["subject"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            message = obj["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "open",
+            adminReply = obj["admin_reply"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+            repliedAt = obj["replied_at"]?.jsonPrimitive?.contentOrNull,
+            createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull
+        )
+    }
+}
+
+private fun formatSupportStatusLabel(status: String): Pair<String, Color> = when (status.lowercase()) {
+    "in_progress" -> "En revisión" to Color(0xFFF59E0B)
+    "resolved" -> "Resuelto" to Color(0xFF10B981)
+    "closed" -> "Cerrado" to Color(0xFF94A3B8)
+    else -> "Abierto" to Color(0xFF38BDF8)
+}
 
 /**
  * Pantalla de Soporte Técnico, Preguntas Frecuentes y Reporte de Bugs (D98).
@@ -80,6 +119,23 @@ fun SupportScreen(
     var screenshotBase64 by remember { mutableStateOf<String?>(null) }
     var isSending by remember { mutableStateOf(false) }
     var isSentSuccess by remember { mutableStateOf(false) }
+    var sendError by remember { mutableStateOf<String?>(null) }
+    var myReports by remember { mutableStateOf<List<UserSupportReportItem>>(emptyList()) }
+    var isLoadingReports by remember { mutableStateOf(false) }
+
+    suspend fun refreshMyReports() {
+        isLoadingReports = true
+        val res = ClubApiClient.getInstance().getMySupportReports()
+        val apiRes = res.getOrNull()
+        if (apiRes?.isSuccess == true) {
+            myReports = parseSupportReports(apiRes.body)
+        }
+        isLoadingReports = false
+    }
+
+    LaunchedEffect(Unit) {
+        refreshMyReports()
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -248,6 +304,8 @@ fun SupportScreen(
                                 return@Button
                             }
                             isSending = true
+                            sendError = null
+                            isSentSuccess = false
                             scope.launch {
                                 val res = ClubApiClient.getInstance().submitSupportReport(
                                     subject = subject.trim(),
@@ -255,15 +313,24 @@ fun SupportScreen(
                                     screenshotBase64 = screenshotBase64
                                 )
                                 isSending = false
-                                if (res.isSuccess) {
+                                val apiRes = res.getOrNull()
+                                if (apiRes?.isSuccess == true) {
                                     isSentSuccess = true
-                                    subject = ""
+                                    subject = if (isSuggestionMode) "Sugerencia de nueva función" else ""
                                     description = ""
                                     screenshotBase64 = null
                                     Toast.makeText(context, "Reporte enviado con éxito", Toast.LENGTH_LONG).show()
+                                    refreshMyReports()
                                 } else {
-                                    val code = res.getOrNull()?.statusCode ?: 500
-                                    Toast.makeText(context, "Error al enviar reporte: $code", Toast.LENGTH_LONG).show()
+                                    val code = apiRes?.statusCode
+                                    val serverMsg = apiRes?.body?.get("message")?.jsonPrimitive?.contentOrNull
+                                    sendError = when (code) {
+                                        401 -> "Tu sesión caducó. Vuelve a iniciar sesión para enviar."
+                                        429 -> "Has enviado varios reportes seguidos. Intenta en unos minutos."
+                                        null -> "Sin conexión con el servidor. Verifica tu internet."
+                                        else -> serverMsg ?: "No se pudo enviar el reporte (HTTP $code)."
+                                    }
+                                    Toast.makeText(context, sendError, Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
@@ -293,6 +360,23 @@ fun SupportScreen(
                         }
                     }
 
+                    if (sendError != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF3A161C), RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = "⚠ ${sendError.orEmpty()}",
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
                     if (isSentSuccess) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -309,6 +393,109 @@ fun SupportScreen(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                    }
+                }
+            }
+
+            // Historial de reportes y respuestas oficiales de Soporte
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF181C26),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2E3547))
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "📬 Mis Reportes y Respuestas",
+                            color = Color(0xFFE5B869),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isLoadingReports) "Actualizando..." else "Actualizar",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable(enabled = !isLoadingReports) {
+                                scope.launch { refreshMyReports() }
+                            }
+                        )
+                    }
+
+                    if (myReports.isEmpty() && !isLoadingReports) {
+                        Text(
+                            text = "Aún no has enviado reportes o sugerencias desde esta cuenta.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        myReports.forEach { rep ->
+                            val (statusLabel, statusColor) = formatSupportStatusLabel(rep.status)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF11151E), RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color(0xFF262D3D), RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = rep.subject,
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = statusLabel,
+                                        color = statusColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = rep.message,
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 12.sp
+                                )
+                                if (!rep.adminReply.isNullOrBlank()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF122B22), RoundedCornerShape(8.dp))
+                                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "💬 Respuesta oficial de Soporte",
+                                            color = Color(0xFF34D399),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = rep.adminReply,
+                                            color = Color.White,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

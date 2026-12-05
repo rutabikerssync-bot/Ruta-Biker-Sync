@@ -401,6 +401,10 @@ class ClubApiClient(
         executeRequest("POST", "/v1/support/report", payload)
     }
 
+    suspend fun getMySupportReports(limit: Int = 20): Result<ApiResponse> = withContext(ioDispatcher) {
+        executeRequest("GET", "/v1/support/reports?limit=$limit", null)
+    }
+
     suspend fun updateMyProfile(
         displayName: String?,
         bikeModel: String?,
