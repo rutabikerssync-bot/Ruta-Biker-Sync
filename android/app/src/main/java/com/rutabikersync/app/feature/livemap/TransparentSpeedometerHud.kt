@@ -45,8 +45,10 @@ internal object SpeedometerMath {
     const val MAJOR_STEP_KMH: Int = 20
     const val MINOR_STEP_KMH: Int = 10
 
-    fun clampSpeed(speedKmh: Float): Float =
-        speedKmh.coerceIn(MIN_SPEED_KMH, MAX_SPEED_KMH)
+    fun clampSpeed(speedKmh: Float): Float {
+        if (!speedKmh.isFinite()) return MIN_SPEED_KMH
+        return speedKmh.coerceIn(MIN_SPEED_KMH, MAX_SPEED_KMH)
+    }
 
     fun speedToProgress(speedKmh: Float): Float =
         (clampSpeed(speedKmh) - MIN_SPEED_KMH) / (MAX_SPEED_KMH - MIN_SPEED_KMH)
@@ -76,12 +78,6 @@ fun TransparentSpeedometerHud(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val animatedSpeed by animateFloatAsState(
-        targetValue = SpeedometerMath.clampSpeed(speedKmh.toFloat()),
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "transparent_speedometer_needle"
-    )
-
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
@@ -94,6 +90,11 @@ fun TransparentSpeedometerHud(
         ) + fadeOut(animationSpec = tween(durationMillis = 160)),
         modifier = modifier
     ) {
+        val animatedSpeed by animateFloatAsState(
+            targetValue = SpeedometerMath.clampSpeed(speedKmh.toFloat()),
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            label = "transparent_speedometer_needle"
+        )
         val interactionSource = remember { MutableInteractionSource() }
         Box(
             contentAlignment = Alignment.Center,

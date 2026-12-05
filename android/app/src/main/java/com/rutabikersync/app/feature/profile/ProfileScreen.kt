@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -89,7 +90,9 @@ import com.rutabikersync.app.ui.components.HeritageBevelCard
 import com.rutabikersync.app.ui.components.HeritageClubPatchBadge
 import com.rutabikersync.app.ui.components.HeritageEmblemBadge
 import com.rutabikersync.app.ui.components.HeritageMetricCard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Modelo tipado para la previsualización en alta resolución de una insignia o parche.
@@ -1302,36 +1305,44 @@ fun ProfileScreen(
                                 onClick = {
                                     isExportingData = true
                                     scope.launch {
-                                        val res = apiClient.exportMyData()
-                                        isExportingData = false
-                                        val apiRes = res.getOrNull()
-                                        val jsonBody = apiRes?.body?.toString()
-                                        if (apiRes?.isSuccess == true && !jsonBody.isNullOrBlank()) {
-                                            runCatching {
-                                                val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
-                                                val file = java.io.File(dir, "ruta-biker-sync-datos.json")
-                                                file.writeText(jsonBody)
-                                                val uri = androidx.core.content.FileProvider.getUriForFile(
-                                                    context,
-                                                    "${context.packageName}.fileprovider",
-                                                    file
-                                                )
-                                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                                    type = "application/json"
-                                                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Mis datos - Ruta Biker Sync")
-                                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        try {
+                                            val res = apiClient.exportMyData()
+                                            val apiRes = res.getOrNull()
+                                            val jsonBody = apiRes?.body?.toString()
+                                            if (apiRes?.isSuccess == true && !jsonBody.isNullOrBlank()) {
+                                                val fileResult = withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
+                                                        val file = java.io.File(dir, "ruta-biker-sync-datos.json")
+                                                        file.writeText(jsonBody)
+                                                        file
+                                                    }
                                                 }
-                                                context.startActivity(
-                                                    android.content.Intent.createChooser(shareIntent, "Guardar o compartir mis datos")
-                                                )
-                                            }.onFailure {
-                                                Toast.makeText(context, "Datos exportados, pero no se pudo abrir el selector.", Toast.LENGTH_LONG).show()
+                                                fileResult.mapCatching { file ->
+                                                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                                                        context,
+                                                        "${context.packageName}.fileprovider",
+                                                        file
+                                                    )
+                                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                        type = "application/json"
+                                                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Mis datos - Ruta Biker Sync")
+                                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                    context.startActivity(
+                                                        android.content.Intent.createChooser(shareIntent, "Guardar o compartir mis datos")
+                                                    )
+                                                }.onFailure {
+                                                    Toast.makeText(context, "Datos exportados, pero no se pudo abrir el selector.", Toast.LENGTH_LONG).show()
+                                                }
+                                            } else {
+                                                val code = apiRes?.statusCode
+                                                val msg = if (code == 401) "Tu sesión caducó. Vuelve a iniciar sesión." else "No se pudieron descargar tus datos (HTTP ${code ?: "red"})."
+                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                             }
-                                        } else {
-                                            val code = apiRes?.statusCode
-                                            val msg = if (code == 401) "Tu sesión caducó. Vuelve a iniciar sesión." else "No se pudieron descargar tus datos (HTTP ${code ?: "red"})."
-                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        } finally {
+                                            isExportingData = false
                                         }
                                     }
                                 },
@@ -1343,12 +1354,13 @@ fun ProfileScreen(
                                 border = BorderStroke(1.dp, Color(0xFF21424D)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(42.dp)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Text(
                                     text = if (isExportingData) "Generando archivo..." else "📥 Descargar mis datos (JSON)",
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
                                 )
                             }
 
@@ -1365,12 +1377,13 @@ fun ProfileScreen(
                                 border = BorderStroke(1.dp, Color(0xFF991B1B)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(42.dp)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Text(
-                                    text = "🗑️ Eliminar mi cuenta permanentemente",
+                                    text = "🗑️ Eliminar cuenta permanentemente",
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -1447,23 +1460,28 @@ fun ProfileScreen(
                     onClick = {
                         isDeletingAccount = true
                         scope.launch {
-                            val res = apiClient.deleteMyAccount()
-                            isDeletingAccount = false
-                            val apiRes = res.getOrNull()
-                            if (apiRes?.isSuccess == true) {
-                                showDeleteAccountConfirm = false
-                                showSettingsDialog = false
-                                repository.clearSession()
-                                Toast.makeText(context, "Cuenta eliminada correctamente.", Toast.LENGTH_LONG).show()
-                                onLogout()
-                            } else {
-                                val code = apiRes?.statusCode
-                                val msg = if (code == 401) {
-                                    "Tu sesión caducó. Vuelve a iniciar sesión para eliminar la cuenta."
+                            try {
+                                val res = apiClient.deleteMyAccount()
+                                val apiRes = res.getOrNull()
+                                if (apiRes?.isSuccess == true) {
+                                    showDeleteAccountConfirm = false
+                                    showSettingsDialog = false
+                                    // RGPD: purga completa de PII local, perfil y garage en este dispositivo.
+                                    repository.clearAll()
+                                    garageRepository.clearAll()
+                                    Toast.makeText(context, "Cuenta eliminada correctamente.", Toast.LENGTH_LONG).show()
+                                    onLogout()
                                 } else {
-                                    "No se pudo eliminar la cuenta (HTTP ${code ?: "red"})."
+                                    val code = apiRes?.statusCode
+                                    val msg = if (code == 401) {
+                                        "Tu sesión caducó. Vuelve a iniciar sesión para eliminar la cuenta."
+                                    } else {
+                                        "No se pudo eliminar la cuenta (HTTP ${code ?: "red"})."
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            } finally {
+                                isDeletingAccount = false
                             }
                         }
                     },

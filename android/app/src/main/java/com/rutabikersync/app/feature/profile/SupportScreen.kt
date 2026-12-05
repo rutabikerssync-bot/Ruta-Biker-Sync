@@ -62,13 +62,15 @@ import androidx.compose.ui.unit.sp
 import com.rutabikersync.app.R
 import com.rutabikersync.app.core.network.ClubApiClient
 import com.rutabikersync.app.core.util.ImageCompressor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
-private data class UserSupportReportItem(
+internal data class UserSupportReportItem(
     val id: String,
     val subject: String,
     val message: String,
@@ -78,19 +80,19 @@ private data class UserSupportReportItem(
     val createdAt: String?
 )
 
-private fun parseSupportReports(body: JsonObject?): List<UserSupportReportItem> {
+internal fun parseSupportReports(body: JsonObject?): List<UserSupportReportItem> {
     val arr = body?.get("reports") as? JsonArray ?: return emptyList()
     return arr.mapNotNull { elem ->
         val obj = elem as? JsonObject ?: return@mapNotNull null
-        val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
         UserSupportReportItem(
             id = id,
-            subject = obj["subject"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            message = obj["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "open",
-            adminReply = obj["admin_reply"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
-            repliedAt = obj["replied_at"]?.jsonPrimitive?.contentOrNull,
-            createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull
+            subject = (obj["subject"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            message = (obj["message"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            status = (obj["status"] as? JsonPrimitive)?.contentOrNull ?: "open",
+            adminReply = (obj["admin_reply"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+            repliedAt = (obj["replied_at"] as? JsonPrimitive)?.contentOrNull,
+            createdAt = (obj["created_at"] as? JsonPrimitive)?.contentOrNull
         )
     }
 }
@@ -122,15 +124,27 @@ fun SupportScreen(
     var sendError by remember { mutableStateOf<String?>(null) }
     var myReports by remember { mutableStateOf<List<UserSupportReportItem>>(emptyList()) }
     var isLoadingReports by remember { mutableStateOf(false) }
+    var reportsError by remember { mutableStateOf<String?>(null) }
 
     suspend fun refreshMyReports() {
         isLoadingReports = true
-        val res = ClubApiClient.getInstance().getMySupportReports()
-        val apiRes = res.getOrNull()
-        if (apiRes?.isSuccess == true) {
-            myReports = parseSupportReports(apiRes.body)
+        reportsError = null
+        try {
+            val res = ClubApiClient.getInstance().getMySupportReports()
+            val apiRes = res.getOrNull()
+            if (apiRes?.isSuccess == true) {
+                myReports = parseSupportReports(apiRes.body)
+            } else {
+                val code = apiRes?.statusCode
+                reportsError = if (code == 401) {
+                    "Inicia sesión nuevamente para consultar tus reportes."
+                } else {
+                    "No se pudo cargar tu historial de reportes (HTTP ${code ?: "red"})."
+                }
+            }
+        } finally {
+            isLoadingReports = false
         }
-        isLoadingReports = false
     }
 
     LaunchedEffect(Unit) {
@@ -141,12 +155,16 @@ fun SupportScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val result = ImageCompressor.compressFromUri(context, uri)
-            result.onSuccess { (_, b64) ->
-                screenshotBase64 = b64
-                Toast.makeText(context, "Captura adjunta (< 2 MB)", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(context, "Error al procesar captura: ${it.message}", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    ImageCompressor.compressFromUri(context, uri)
+                }
+                result.onSuccess { (_, b64) ->
+                    screenshotBase64 = b64
+                    Toast.makeText(context, "Captura adjunta (< 2 MB)", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "Error al procesar captura: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -307,30 +325,33 @@ fun SupportScreen(
                             sendError = null
                             isSentSuccess = false
                             scope.launch {
-                                val res = ClubApiClient.getInstance().submitSupportReport(
-                                    subject = subject.trim(),
-                                    message = description.trim(),
-                                    screenshotBase64 = screenshotBase64
-                                )
-                                isSending = false
-                                val apiRes = res.getOrNull()
-                                if (apiRes?.isSuccess == true) {
-                                    isSentSuccess = true
-                                    subject = if (isSuggestionMode) "Sugerencia de nueva función" else ""
-                                    description = ""
-                                    screenshotBase64 = null
-                                    Toast.makeText(context, "Reporte enviado con éxito", Toast.LENGTH_LONG).show()
-                                    refreshMyReports()
-                                } else {
-                                    val code = apiRes?.statusCode
-                                    val serverMsg = apiRes?.body?.get("message")?.jsonPrimitive?.contentOrNull
-                                    sendError = when (code) {
-                                        401 -> "Tu sesión caducó. Vuelve a iniciar sesión para enviar."
-                                        429 -> "Has enviado varios reportes seguidos. Intenta en unos minutos."
-                                        null -> "Sin conexión con el servidor. Verifica tu internet."
-                                        else -> serverMsg ?: "No se pudo enviar el reporte (HTTP $code)."
+                                try {
+                                    val res = ClubApiClient.getInstance().submitSupportReport(
+                                        subject = subject.trim(),
+                                        message = description.trim(),
+                                        screenshotBase64 = screenshotBase64
+                                    )
+                                    val apiRes = res.getOrNull()
+                                    if (apiRes?.isSuccess == true) {
+                                        isSentSuccess = true
+                                        subject = if (isSuggestionMode) "Sugerencia de nueva función" else ""
+                                        description = ""
+                                        screenshotBase64 = null
+                                        Toast.makeText(context, "Reporte enviado con éxito", Toast.LENGTH_LONG).show()
+                                        refreshMyReports()
+                                    } else {
+                                        val code = apiRes?.statusCode
+                                        val serverMsg = (apiRes?.body?.get("message") as? JsonPrimitive)?.contentOrNull
+                                        sendError = when (code) {
+                                            401 -> "Tu sesión caducó. Vuelve a iniciar sesión para enviar."
+                                            429 -> "Has enviado varios reportes seguidos. Intenta en unos minutos."
+                                            null -> "Sin conexión con el servidor. Verifica tu internet."
+                                            else -> serverMsg ?: "No se pudo enviar el reporte (HTTP $code)."
+                                        }
+                                        Toast.makeText(context, sendError, Toast.LENGTH_LONG).show()
                                     }
-                                    Toast.makeText(context, sendError, Toast.LENGTH_LONG).show()
+                                } finally {
+                                    isSending = false
                                 }
                             }
                         },
@@ -431,7 +452,13 @@ fun SupportScreen(
                         )
                     }
 
-                    if (myReports.isEmpty() && !isLoadingReports) {
+                    if (reportsError != null) {
+                        Text(
+                            text = "⚠ ${reportsError.orEmpty()}",
+                            color = Color(0xFFFCA5A5),
+                            fontSize = 12.sp
+                        )
+                    } else if (myReports.isEmpty() && !isLoadingReports) {
                         Text(
                             text = "Aún no has enviado reportes o sugerencias desde esta cuenta.",
                             color = Color(0xFF94A3B8),
