@@ -1,7 +1,9 @@
 package com.rutabikersync.app.feature.profile
 
+import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,6 +58,7 @@ fun BikeGarageSection(
     repository: BikeGarageRepository,
     onStateChanged: (BikeGarageState) -> Unit
 ) {
+    val context = LocalContext.current
     val evaluations = remember(state) { repository.evaluateAll(state) }
     val evalById = remember(evaluations) { evaluations.associateBy { it.id } }
     val insights = remember(state, evaluations) {
@@ -75,8 +78,11 @@ fun BikeGarageSection(
     var showAllIndicators by remember { mutableStateOf(false) }
     var showAllTimeline by remember { mutableStateOf(false) }
     var showDetailedList by remember { mutableStateOf(false) }
-    var selectedInsight by remember { mutableStateOf<GarageComponentInsight?>(null) }
+    var selectedInsightId by remember { mutableStateOf<String?>(null) }
     var editingComponentId by remember { mutableStateOf<String?>(null) }
+    val selectedInsight = remember(selectedInsightId, insights) {
+        selectedInsightId?.let { id -> insights.firstOrNull { it.id == id } }
+    }
 
     fun applyQuickMaintenance(componentId: String) {
         when (componentId) {
@@ -123,6 +129,13 @@ fun BikeGarageSection(
             "coolant" -> onStateChanged(
                 repository.saveState(state.copy(coolant = state.coolant.copy(lastChangeKm = state.odometerKm, lastChangeEpochDay = today)))
             )
+        }
+        if (componentId != "chain_kit") {
+            Toast.makeText(
+                context,
+                "Mantenimiento registrado en ${"%,d".format(state.odometerKm)} km",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -290,7 +303,7 @@ fun BikeGarageSection(
             insights = prioritizedInsights,
             showAll = showAllIndicators,
             onToggleShowAll = { showAllIndicators = !showAllIndicators },
-            onSelectComponent = { selectedInsight = it }
+            onSelectComponent = { selectedInsightId = it.id }
         )
 
         // 1.6 Herramientas rápidas (Tanqueo, Gasto, Avería, Lista/Parametrizar)
@@ -307,7 +320,7 @@ fun BikeGarageSection(
             prioritizedInsights = prioritizedInsights,
             showAll = showAllTimeline,
             onToggleShowAll = { showAllTimeline = !showAllTimeline },
-            onSelectComponent = { selectedInsight = it }
+            onSelectComponent = { selectedInsightId = it.id }
         )
 
         if (showDetailedList) {
@@ -824,9 +837,15 @@ fun BikeGarageSection(
     selectedInsight?.let { insight ->
         GarageComponentDetailDialog(
             insight = insight,
-            onDismiss = { selectedInsight = null },
-            onRegisterMaintenance = { applyQuickMaintenance(insight.id) },
-            onEditParameters = { editingComponentId = insight.id }
+            onDismiss = { selectedInsightId = null },
+            onRegisterMaintenance = {
+                applyQuickMaintenance(insight.id)
+                selectedInsightId = null
+            },
+            onEditParameters = {
+                selectedInsightId = null
+                editingComponentId = insight.id
+            }
         )
     }
 
@@ -836,6 +855,7 @@ fun BikeGarageSection(
             onDismiss = { showFuelDialog = false },
             onSave = { amountUsd, note ->
                 onStateChanged(repository.addExpense(state, ExpenseCategory.FUEL, amountUsd, note))
+                Toast.makeText(context, "Tanqueo registrado en el historial", Toast.LENGTH_SHORT).show()
                 showFuelDialog = false
             }
         )

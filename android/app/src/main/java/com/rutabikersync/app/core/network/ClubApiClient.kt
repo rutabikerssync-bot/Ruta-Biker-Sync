@@ -306,6 +306,23 @@ class ClubApiClient(
         executeRequest("GET", "/v1/users/me", null)
     }
 
+    /** Exportación oficial RGPD/LGPD/CCPA de los datos personales del piloto. */
+    suspend fun exportMyData(): Result<ApiResponse> = withContext(ioDispatcher) {
+        executeRequest("GET", "/v1/users/me/export", null)
+    }
+
+    /** Eliminación permanente de la cuenta del piloto (requisito obligatorio Google Play). */
+    suspend fun deleteMyAccount(): Result<ApiResponse> = withContext(ioDispatcher) {
+        val res = executeRequest("DELETE", "/v1/users/me", null)
+        if (res.getOrNull()?.isSuccess == true) {
+            accessToken = null
+            refreshToken = null
+            currentUserId = null
+            tokenStore.clear()
+        }
+        res
+    }
+
     suspend fun checkAppVersion(): Result<ApiResponse> = withContext(ioDispatcher) {
         executeRequest("GET", "/v1/app/version", null)
     }

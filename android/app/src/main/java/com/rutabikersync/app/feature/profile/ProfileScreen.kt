@@ -173,6 +173,10 @@ fun ProfileScreen(
 
     // Diálogos de Ajustes del Sistema y Sesión
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountConfirm by remember { mutableStateOf(false) }
+    var deleteConfirmInput by remember { mutableStateOf("") }
+    var isExportingData by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var isSuggestionMode by remember { mutableStateOf(false) }
     var showLegalTerms by remember { mutableStateOf(false) }
@@ -1273,6 +1277,104 @@ fun ProfileScreen(
                             )
                         }
                     }
+
+                    // 6. Derechos de Datos (RGPD / Google Play): Descargar datos y Eliminar cuenta
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF1A1F2C),
+                        border = BorderStroke(1.dp, Color(0xFF2E374A))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Tus Datos y Privacidad",
+                                color = Color(0xFFE5B869),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                            Button(
+                                enabled = !isExportingData,
+                                onClick = {
+                                    isExportingData = true
+                                    scope.launch {
+                                        val res = apiClient.exportMyData()
+                                        isExportingData = false
+                                        val apiRes = res.getOrNull()
+                                        val jsonBody = apiRes?.body?.toString()
+                                        if (apiRes?.isSuccess == true && !jsonBody.isNullOrBlank()) {
+                                            runCatching {
+                                                val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
+                                                val file = java.io.File(dir, "ruta-biker-sync-datos.json")
+                                                file.writeText(jsonBody)
+                                                val uri = androidx.core.content.FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.fileprovider",
+                                                    file
+                                                )
+                                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                    type = "application/json"
+                                                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Mis datos - Ruta Biker Sync")
+                                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(
+                                                    android.content.Intent.createChooser(shareIntent, "Guardar o compartir mis datos")
+                                                )
+                                            }.onFailure {
+                                                Toast.makeText(context, "Datos exportados, pero no se pudo abrir el selector.", Toast.LENGTH_LONG).show()
+                                            }
+                                        } else {
+                                            val code = apiRes?.statusCode
+                                            val msg = if (code == 401) "Tu sesión caducó. Vuelve a iniciar sesión." else "No se pudieron descargar tus datos (HTTP ${code ?: "red"})."
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF13252C),
+                                    contentColor = Color(0xFF2DD4BF)
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFF21424D)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                            ) {
+                                Text(
+                                    text = if (isExportingData) "Generando archivo..." else "📥 Descargar mis datos (JSON)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    deleteConfirmInput = ""
+                                    showDeleteAccountConfirm = true
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF2A1418),
+                                    contentColor = Color(0xFFFCA5A5)
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFF991B1B)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                            ) {
+                                Text(
+                                    text = "🗑️ Eliminar mi cuenta permanentemente",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1293,6 +1395,96 @@ fun ProfileScreen(
             onDismissRequest = { showLegalTerms = false },
             initialTab = 2,
             showAcceptButton = false
+        )
+    }
+
+    // Diálogo de Confirmación Doble para Eliminar Cuenta (RGPD / Google Play)
+    if (showDeleteAccountConfirm) {
+        val canConfirmDelete = deleteConfirmInput.trim().equals("ELIMINAR", ignoreCase = true) && !isDeletingAccount
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingAccount) showDeleteAccountConfirm = false },
+            containerColor = Color(0xFF141720),
+            shape = RoundedCornerShape(18.dp),
+            title = {
+                Text(
+                    text = "⚠️ Eliminar cuenta permanentemente",
+                    color = Color(0xFFFCA5A5),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Esta acción borrará tu perfil, sesiones, membresías y datos asociados en el servidor. No se puede deshacer.",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Escribe ELIMINAR para confirmar:",
+                        color = Color(0xFFE5B869),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = deleteConfirmInput,
+                        onValueChange = { deleteConfirmInput = it },
+                        singleLine = true,
+                        placeholder = { Text("ELIMINAR", color = Color(0xFF475569)) },
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFEF4444),
+                            unfocusedBorderColor = Color(0xFF334155)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = canConfirmDelete,
+                    onClick = {
+                        isDeletingAccount = true
+                        scope.launch {
+                            val res = apiClient.deleteMyAccount()
+                            isDeletingAccount = false
+                            val apiRes = res.getOrNull()
+                            if (apiRes?.isSuccess == true) {
+                                showDeleteAccountConfirm = false
+                                showSettingsDialog = false
+                                repository.clearSession()
+                                Toast.makeText(context, "Cuenta eliminada correctamente.", Toast.LENGTH_LONG).show()
+                                onLogout()
+                            } else {
+                                val code = apiRes?.statusCode
+                                val msg = if (code == 401) {
+                                    "Tu sesión caducó. Vuelve a iniciar sesión para eliminar la cuenta."
+                                } else {
+                                    "No se pudo eliminar la cuenta (HTTP ${code ?: "red"})."
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = if (isDeletingAccount) "Eliminando..." else "Eliminar cuenta",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingAccount,
+                    onClick = { showDeleteAccountConfirm = false }
+                ) {
+                    Text("Cancelar", color = Color(0xFF94A3B8))
+                }
+            }
         )
     }
 
