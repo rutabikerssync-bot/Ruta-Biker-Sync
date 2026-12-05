@@ -90,4 +90,7 @@ jobs:
             "configuration_version": "1"
           }
           EOF
-      - run: ./gradlew :app:testStandardDebugUnitTest :app:compileStandardReleaseKotlin
+      - name: Ejecutar tests unitarios Debug
+        run: ./gradlew :app:testStandardDebugUnitTest --no-daemon
+      - name: Verificar compilación Kotlin Release
+        run: ./gradlew :app:compileStandardReleaseKotlin --no-daemon
