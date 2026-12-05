@@ -587,6 +587,7 @@ fun LiveMapScreen(
     var showOfflineMapsScreen by remember { mutableStateOf(false) }
     var isRecalculatingRoute by remember { mutableStateOf(false) }
     var isBottomCockpitExpanded by remember { mutableStateOf(false) }
+    var showSpeedometerHud by remember { mutableStateOf(false) }
 
     // Conectar resolver de perfil para que los mensajes del chat táctico muestren el nombre real del piloto
     LaunchedEffect(state.markers) {
@@ -983,6 +984,16 @@ fun LiveMapScreen(
         )
 
         // 2. HUD Superior Flotante: 3 cápsulas redondeadas independientes
+        val selfSpeed = selfMarker?.speedKmh ?: 0
+        val isSimulatedRide = rideServiceState.isUsingSimulatedTransport
+        val effectiveSpeed = if (selfSpeed > 0) {
+            selfSpeed
+        } else if (isSimulatedRide && rideServiceState.lifecycleState == RideLifecycleState.RUNNING) {
+            48
+        } else {
+            0
+        }
+
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -1030,27 +1041,17 @@ fun LiveMapScreen(
                 }
             )
 
-            // Cápsula 2: Velocidad actual en km/h (GPS o crucero en simulación activa)
-            val selfSpeed = selfMarker?.speedKmh ?: 0
-            val isSimulatedRide = rideServiceState.isUsingSimulatedTransport
-            val effectiveSpeed = if (selfSpeed > 0) {
-                selfSpeed
-            } else if (isSimulatedRide && rideServiceState.lifecycleState == RideLifecycleState.RUNNING) {
-                48
-            } else {
-                0
-            }
-
+            // Cápsula 2: Velocidad actual en km/h (al tocar despliega/oculta el velocímetro transparente)
             HudStatusChip(
                 icon = Icons.Default.Speed,
-                iconTint = if (effectiveSpeed > 0) Color(0xFF10B981) else Color(0xFF9CA3AF),
+                iconTint = when {
+                    showSpeedometerHud -> Color(0xFFFF2D55)
+                    effectiveSpeed > 0 -> Color(0xFF10B981)
+                    else -> Color(0xFF9CA3AF)
+                },
                 text = "$effectiveSpeed km/h",
                 onClick = {
-                    actionFeedback = if (effectiveSpeed > 0) {
-                        "Velocidad de marcha: $effectiveSpeed km/h"
-                    } else {
-                        "Velocidad: 0 km/h · Detenido (GPS activo)"
-                    }
+                    showSpeedometerHud = !showSpeedometerHud
                 }
             )
 
@@ -1069,6 +1070,17 @@ fun LiveMapScreen(
                 }
             )
         }
+
+        // 2.2 Velocímetro analógico HUD transparente desplegable bajo la píldora de velocidad
+        TransparentSpeedometerHud(
+            visible = showSpeedometerHud,
+            speedKmh = effectiveSpeed,
+            onDismiss = { showSpeedometerHud = false },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = if (BuildConfig.UX_TEST_MODE) 86.dp else 56.dp)
+        )
 
         // 2.5 Badge de Corredor Offline PMTiles a la izquierda
         val nearestOfflineCorridor = remember(state.cameraLatitude, state.cameraLongitude) {
