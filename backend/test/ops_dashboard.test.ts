@@ -73,6 +73,8 @@ describe('Panel unificado de Operaciones, Backoffice y Soporte', () => {
     const mainJs = readPublicFile('js/admin/main.js');
     expect(mainJs).toContain("new URLSearchParams(window.location.search).get('tab')");
     expect(mainJs).toContain('setOpsTabActive');
+    expect(mainJs).toContain('ArrowDown');
+    expect(mainJs).toContain('ArrowUp');
     expect(mainJs).not.toMatch(/\.innerHTML\b/);
 
     const tablesJs = readPublicFile('js/admin/tables.js');
@@ -82,6 +84,7 @@ describe('Panel unificado de Operaciones, Backoffice y Soporte', () => {
     const devicesJs = readPublicFile('js/admin/devices.js');
     const soporteJs = readPublicFile('js/soporte.js');
     const landingJs = readPublicFile('js/landing.js');
+    expect(landingJs).toContain('safeHttpUrl');
     for (const src of [tablesJs, supportJs, devicesJs, soporteJs, landingJs]) {
       expect(src).not.toMatch(/\.innerHTML\b/);
       expect(src).not.toContain('window.alert');

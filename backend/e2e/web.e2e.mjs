@@ -11,6 +11,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildApp } from '../dist/app.js';
 import { createPgPool, runMigrations } from '../dist/db/pool.js';
+import { issueSessionToken } from '../dist/lib/auth.js';
 
 const PLAYWRIGHT_PATH =
   process.env.PLAYWRIGHT_MODULE ||
@@ -21,6 +22,7 @@ const DATABASE_URL =
   process.env.PG_TEST_URL ||
   'postgres://rbs:rbs_dev_password@127.0.0.1:5433/rbs_test';
 const ADMIN_API_KEY = process.env.E2E_ADMIN_KEY || 'e2e-admin-secret-key-pr-c-2026';
+const E2E_PORT = Number(process.env.E2E_PORT || 0);
 
 const MEDIA_OUT_DIR = process.env.MEDIA_OUT_DIR || '';
 const BENCH_OUT_FILE = process.env.BENCH_OUT_FILE || '';
@@ -127,7 +129,7 @@ async function seedFixtures(db) {
     `INSERT INTO pilot_devices (
        pilot_key_fp, pilot_build, device_model, device_brand, android_version,
        app_version, git_commit, battery_pct, is_charging, peer_count, mesh_state
-     ) VALUES ($1, 'pilot-e2e', 'Pixel 8 Pro', 'Google', '15', '0.2.5', 'e2e1234', 84, true, 4, 'connected')`,
+     ) VALUES ($1, 'pilot-e2e', 'Pixel 8 Pro', 'Google', '15', '0.2.8', 'e2e1234', 84, true, 4, 'connected')`,
     [pilotFp]
   );
 
@@ -168,11 +170,12 @@ async function main() {
     env: {
       ...process.env,
       NODE_ENV: 'test',
+      AUTH_ALLOW_HEADER_FALLBACK: 'false',
       ADMIN_API_KEY
     }
   });
 
-  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const address = await app.listen({ host: '127.0.0.1', port: E2E_PORT });
   const baseUrl = address.replace('0.0.0.0', '127.0.0.1');
   console.log(`\nLive E2E server listening on ${baseUrl}`);
 
@@ -188,8 +191,12 @@ async function main() {
     landingBytes: 0,
     landingVideoBytesBeforeClick: 0,
     opsClickSnapshotRequests: 0,
+    opsClickRecentErrorsRequests: 0,
     opsClickLegacyRequests: 0,
     xssBlocked: false,
+    supportReplyPersisted: false,
+    recentErrorsRendered: false,
+    csrfReloadVerified: false,
     httpOnlyCookieVerified: false,
     localStorageClean: false
   };
@@ -239,7 +246,7 @@ async function main() {
       await saveShot(landingPage, 'landing_desktop_full.png', { fullPage: true });
     });
 
-    await runCase('Dynamic APK release version matches /app-release.json (0.2.5)', async () => {
+    await runCase('Dynamic APK release version matches /app-release.json (0.2.8)', async () => {
       const release = await landingPage.evaluate(async () => {
         const r = await fetch('/app-release.json');
         return r.json();
@@ -250,6 +257,8 @@ async function main() {
       );
       const text = await landingPage.locator('#btnDirectApk').textContent();
       assert.ok(text.includes(release.versionName), `Expected APK CTA to contain ${release.versionName}, got: ${text}`);
+      const notes = await landingPage.locator('#apkReleaseNotes').textContent();
+      assert.ok(notes.includes('Garage'), `Expected release notes from app-release.json, got: ${notes}`);
     });
 
     await runCase('Video poster card loads <video> element ONLY on user click', async () => {
@@ -269,7 +278,16 @@ async function main() {
       assert.equal(await secondFaq.getAttribute('aria-expanded'), 'false');
     });
 
-    await runCase('Landing mobile responsive layout & drawer at 390x844', async () => {
+    await runCase('Landing tablet (768x1024) & mobile (390x844) responsive layout + drawer', async () => {
+      const tabletCtx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
+      const tabletPage = await tabletCtx.newPage();
+      attachGuards(tabletPage, guardBucket);
+      await tabletPage.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+      const tabletOverflow = await tabletPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(tabletOverflow <= 2, `Expected no tablet horizontal overflow on /, got ${tabletOverflow}px`);
+      await collectCspViolations(tabletPage, guardBucket);
+      await tabletCtx.close();
+
       const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const mobilePage = await mobileCtx.newPage();
       attachGuards(mobilePage, guardBucket);
@@ -373,6 +391,7 @@ async function main() {
       if (!countOpsReqs) return;
       const pathname = new URL(req.url()).pathname;
       if (pathname === '/v1/ops/snapshot') metrics.opsClickSnapshotRequests += 1;
+      if (pathname === '/v1/ops/errors/recent') metrics.opsClickRecentErrorsRequests += 1;
       if (
         pathname === '/v1/ops/health' ||
         pathname === '/v1/ops/metrics' ||
@@ -449,7 +468,7 @@ async function main() {
       metrics.xssBlocked = true;
     });
 
-    await runCase('Support tab displays newly submitted /soporte public report', async () => {
+    await runCase('Support tab displays /soporte report, supports XSS-safe admin reply with CSRF and persists across reload', async () => {
       await adminPage.click('#nav-tab-support');
       await adminPage.waitForFunction(
         (subject) => document.getElementById('app-support-reports-list')?.textContent?.includes(subject),
@@ -458,20 +477,122 @@ async function main() {
       const supportText = await adminPage.locator('#app-support-reports-list').textContent();
       assert.ok(supportText.includes(uniqueBugSubject), 'Public support report not found in admin support inbox');
       assert.ok(supportText.includes(submittedTrackingId), 'Public support tracking ID not found in admin support inbox');
+
+      const replyInput = adminPage.locator(`#app-report-reply-${submittedTrackingId}`);
+      const replyForm = replyInput.locator('xpath=ancestor::form');
+      const replySubmit = replyForm.locator('button[type="submit"]');
+
+      // Inline validation when reply is too short (< 2 chars)
+      await replyInput.fill('a');
+      await replySubmit.click();
+      assert.equal(await replyInput.getAttribute('aria-invalid'), 'true');
+      assert.equal(await adminPage.locator(`#app-report-reply-${submittedTrackingId}-error`).isVisible(), true);
+
+      // Valid reply containing XSS payload -> must send x-csrf-token, persist, and render literally
+      const officialReply = `Respuesta oficial E2E ${fx.suffix}: revisamos el canal BLE ${XSS_PAYLOAD}`;
+      await replyInput.fill(officialReply);
+      const [replyResp] = await Promise.all([
+        adminPage.waitForResponse(
+          (r) => r.url().includes(`/v1/admin/support/reports/app/${submittedTrackingId}/reply`) && r.request().method() === 'POST'
+        ),
+        replySubmit.click()
+      ]);
+      assert.equal(replyResp.status(), 200, `Expected 200 on reply POST, got ${replyResp.status()}`);
+      assert.ok(replyResp.request().headers()['x-csrf-token'], 'Expected x-csrf-token header on support reply mutation');
+
+      await adminPage.waitForFunction(
+        (expected) => document.getElementById('app-support-reports-list')?.textContent?.includes(expected),
+        officialReply
+      );
+      const xssAfterReply = await adminPage.evaluate(() => window.__xss);
+      assert.equal(xssAfterReply, undefined, 'XSS executed inside admin support reply box!');
+
+      await saveShot(adminPage, 'admin_support_reply.png');
+
+      // Reload page to verify persisted reply AND post-reload CSRF mutation works seamlessly
+      await adminPage.reload({ waitUntil: 'networkidle' });
+      await adminPage.waitForFunction(
+        (expected) => document.getElementById('app-support-reports-list')?.textContent?.includes(expected),
+        officialReply
+      );
+      const updatedReply = `Seguimiento confirmado post-reload ${fx.suffix}`;
+      const reloadInput = adminPage.locator(`#app-report-reply-${submittedTrackingId}`);
+      await reloadInput.fill(updatedReply);
+      const [reloadReplyResp] = await Promise.all([
+        adminPage.waitForResponse(
+          (r) => r.url().includes(`/v1/admin/support/reports/app/${submittedTrackingId}/reply`) && r.request().method() === 'POST'
+        ),
+        reloadInput.locator('xpath=ancestor::form').locator('button[type="submit"]').click()
+      ]);
+      assert.equal(reloadReplyResp.status(), 200, `Expected 200 on post-reload CSRF mutation, got ${reloadReplyResp.status()}`);
+      await adminPage.waitForFunction(
+        (expected) => document.getElementById('app-support-reports-list')?.textContent?.includes(expected),
+        updatedReply
+      );
+      metrics.supportReplyPersisted = true;
+      metrics.csrfReloadVerified = true;
     });
 
-    await runCase('Ops tab click fires EXACTLY 1 consolidated /v1/ops/snapshot request and supports Pause/Resume', async () => {
+    await runCase('Ops tab fires 1 snapshot + 1 recent-errors call, renders captured 401 errors with badges & filters, and supports Pause/Resume', async () => {
+      // Seed real 401 events in server memory: one expired signed token, one invalid token with x-user-id hint
+      const nowSec = Math.floor(Date.now() / 1000);
+      const expiredToken = issueSessionToken(fx.leaderId, 'access', nowSec - 7200).token;
+      const err1 = await fetch(`${baseUrl}/v1/invitations/me`, {
+        headers: { authorization: `Bearer ${expiredToken}` }
+      });
+      assert.equal(err1.status, 401);
+      const err2 = await fetch(`${baseUrl}/v1/groups`, {
+        headers: { authorization: 'Bearer invalid.signature', 'x-user-id': fx.memberId }
+      });
+      assert.equal(err2.status, 401);
+
       countOpsReqs = true;
       await adminPage.click('#nav-tab-ops');
       await adminPage.waitForFunction(() => document.querySelectorAll('#ops-health-kpis .kpi-card').length >= 4);
+      await adminPage.waitForFunction(
+        (leaderName) => document.getElementById('ops-errors-body')?.textContent?.includes(leaderName),
+        `Capitán E2E ${fx.suffix}`
+      );
       await adminPage.waitForTimeout(300);
       countOpsReqs = false;
 
       assert.equal(metrics.opsClickSnapshotRequests, 1, `Expected 1 /v1/ops/snapshot call, got ${metrics.opsClickSnapshotRequests}`);
+      assert.equal(metrics.opsClickRecentErrorsRequests, 1, `Expected 1 /v1/ops/errors/recent call, got ${metrics.opsClickRecentErrorsRequests}`);
       assert.equal(metrics.opsClickLegacyRequests, 0, `Expected 0 legacy /v1/ops/* calls, got ${metrics.opsClickLegacyRequests}`);
       assert.ok(adminPage.url().includes('tab=ops'), 'Expected ?tab=ops URL sync');
 
+      const errorsTableText = await adminPage.locator('#ops-errors-body').textContent();
+      assert.ok(errorsTableText.includes(`Capitán E2E ${fx.suffix}`), 'Expected enriched pilot display name in recent errors');
+      assert.ok(errorsTableText.includes('token caducado'), 'Expected expired_token badge in recent errors');
+      assert.ok(errorsTableText.includes('pista no verificada'), 'Expected hint badge in recent errors');
+      assert.ok(errorsTableText.includes('/v1/invitations/me'), 'Expected captured route /v1/invitations/me');
+      assert.ok(errorsTableText.includes('UNAUTHORIZED'), 'Expected errorCode UNAUTHORIZED');
+      metrics.recentErrorsRendered = true;
+
       await saveShot(adminPage, 'admin_ops_desktop.png', { fullPage: true });
+      await adminPage.locator('#ops-errors-filter').scrollIntoViewIfNeeded();
+      await saveShot(adminPage, 'admin_ops_errors.png');
+
+      // Filter by unexpected (5xx) -> must show empty state; back to expected -> shows 401 events again
+      const [unexpResp] = await Promise.all([
+        adminPage.waitForResponse((r) => r.url().includes('/v1/ops/errors/recent') && r.url().includes('category=unexpected')),
+        adminPage.selectOption('#ops-errors-filter', 'unexpected')
+      ]);
+      assert.equal(unexpResp.status(), 200);
+      await adminPage.waitForFunction(
+        () => document.getElementById('ops-errors-body')?.textContent?.includes('Sin eventos de error recientes')
+      );
+
+      const [expResp] = await Promise.all([
+        adminPage.waitForResponse((r) => r.url().includes('/v1/ops/errors/recent') && r.url().includes('category=expected')),
+        adminPage.selectOption('#ops-errors-filter', 'expected')
+      ]);
+      assert.equal(expResp.status(), 200);
+      await adminPage.waitForFunction(
+        (leaderName) => document.getElementById('ops-errors-body')?.textContent?.includes(leaderName),
+        `Capitán E2E ${fx.suffix}`
+      );
+      await adminPage.selectOption('#ops-errors-filter', '');
 
       const toggleBtn = adminPage.locator('#btn-ops-toggle-poll');
       assert.equal(await toggleBtn.getAttribute('aria-pressed'), 'false');
@@ -502,13 +623,27 @@ async function main() {
       await adminPage.click('#nav-tab-sos');
       await adminPage.locator('#tab-sos.active').waitFor({ state: 'visible' });
 
-      // Settings tab
+      // Settings tab + WAI-ARIA keyboard tablist navigation
       await adminPage.click('#nav-tab-settings');
       await adminPage.locator('#tab-settings.active').waitFor({ state: 'visible' });
+      await adminPage.locator('#nav-tab-overview').focus();
+      await adminPage.keyboard.press('ArrowDown');
+      assert.equal(await adminPage.locator('#nav-tab-groups').getAttribute('aria-selected'), 'true');
+      await adminPage.keyboard.press('Home');
+      assert.equal(await adminPage.locator('#nav-tab-overview').getAttribute('aria-selected'), 'true');
     });
 
-    await runCase('Admin mobile responsive off-canvas sidebar drawer at 390x844', async () => {
+    await runCase('Admin tablet (768x1024) & mobile (390x844) responsive off-canvas sidebar drawer', async () => {
+      await adminPage.setViewportSize({ width: 768, height: 1024 });
+      await adminPage.waitForTimeout(200);
+      const tabletOverflow = await adminPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(tabletOverflow <= 2, `Expected no tablet horizontal overflow on /soportAdminrbs, got ${tabletOverflow}px`);
+
       await adminPage.setViewportSize({ width: 390, height: 844 });
+      await adminPage.waitForTimeout(200);
+      const mobileOverflow = await adminPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(mobileOverflow <= 2, `Expected no mobile horizontal overflow on /soportAdminrbs, got ${mobileOverflow}px`);
+
       await adminPage.click('#btn-mobile-sidebar');
       await adminPage.locator('#admin-sidebar.is-open').waitFor({ state: 'visible' });
       await adminPage.waitForTimeout(300);
@@ -597,12 +732,16 @@ async function main() {
         landingVideoBytesBeforeClick: metrics.landingVideoBytesBeforeClick,
         landingByteReductionFactor: Math.round((BEFORE_LANDING_BYTES / Math.max(1, metrics.landingBytes)) * 10) / 10,
         opsClickRequests: metrics.opsClickSnapshotRequests,
+        opsClickRecentErrorsRequests: metrics.opsClickRecentErrorsRequests,
         opsClickLegacyRequests: metrics.opsClickLegacyRequests,
         opsRequestReductionFactor: Math.round((BEFORE_OPS_CLICK_REQUESTS / Math.max(1, metrics.opsClickSnapshotRequests)) * 10) / 10,
         cspViolations: guardBucket.cspViolations.length,
         pageErrors: guardBucket.pageErrors.length,
         cspScriptUnsafeInline: false,
         storedXssBlocked: metrics.xssBlocked,
+        supportReplyPersisted: metrics.supportReplyPersisted,
+        recentErrorsRendered: metrics.recentErrorsRendered,
+        csrfReloadVerified: metrics.csrfReloadVerified,
         httpOnlyCookieVerified: metrics.httpOnlyCookieVerified,
         localStorageClean: metrics.localStorageClean
       },
