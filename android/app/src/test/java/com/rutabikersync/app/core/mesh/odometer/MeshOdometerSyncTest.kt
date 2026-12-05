@@ -74,7 +74,7 @@ class MeshOdometerSyncTest {
     }
 
     @Test
-    fun testOdometerFreezesWhenNoPeerHeartbeatsExceed10s() {
+    fun testOdometerFreezesMeshWhenNoPeerHeartbeatsExceed10s() {
         val odometer = MeshOdometer(heartbeatTimeoutMs = 10_000L)
         val t0 = 1_000L
 
@@ -84,32 +84,37 @@ class MeshOdometerSyncTest {
 
         // Avance en convoy en t = 4000 ms (delta ~1 km)
         odometer.onLocationUpdate(latReforma1Km, lonReforma1Km, nowMs = t0 + 4_000L)
-        val kmAtConvoy = odometer.totalAccumulatedKm
+        val kmAtConvoy = odometer.meshAccumulatedKm
+        val totalAtConvoy = odometer.totalAccumulatedKm
         assertTrue(kmAtConvoy > 0.9)
+        assertTrue(totalAtConvoy > 0.9)
 
         // Transcurren 15 segundos sin ningún heartbeat de compañeros (t = 19_000 ms, delta = 18s > 10s)
         // El piloto avanza otro kilómetro en solitario
         val deltaIsolated = odometer.onLocationUpdate(latReforma2Km, lonReforma2Km, nowMs = t0 + 19_000L)
 
-        assertEquals("No debe acumular metros mientras está aislado", 0.0, deltaIsolated, 0.0001)
-        assertEquals("El odómetro debe congelar el kilometraje previo", kmAtConvoy, odometer.totalAccumulatedKm, 0.0001)
-        assertTrue("El odómetro debe marcar estado congelado", odometer.isFrozen)
+        assertTrue("Debe acumular km personal total aunque esté aislado", deltaIsolated > 900.0)
+        assertEquals("El km de malla debe congelarse sin peers", kmAtConvoy, odometer.meshAccumulatedKm, 0.0001)
+        assertTrue("El total personal debe seguir creciendo", odometer.totalAccumulatedKm > totalAtConvoy + 0.9)
+        assertTrue("El estado de malla debe marcar congelado", odometer.isFrozen)
         assertEquals(1, odometer.isolatedCount)
     }
 
     @Test
-    fun testOdometerResumesWhenPeerReconnects() {
+    fun testOdometerResumesMeshWhenPeerReconnects() {
         val odometer = MeshOdometer(heartbeatTimeoutMs = 10_000L)
         val t0 = 1_000L
 
         odometer.onPeerHeartbeatReceived(peerShortId = 2u, nowMs = t0)
         odometer.onLocationUpdate(latAngel, lonAngel, nowMs = t0)
 
-        // Aislamiento: pasan 20 segundos
+        // Aislamiento: pasan 20 segundos y el piloto avanza 1 km en solitario
         odometer.onLocationUpdate(latReforma1Km, lonReforma1Km, nowMs = t0 + 20_000L)
         assertTrue(odometer.isFrozen)
-        val frozenKm = odometer.totalAccumulatedKm
-        assertEquals(0.0, frozenKm, 0.0001)
+        val frozenMeshKm = odometer.meshAccumulatedKm
+        val personalKmWhileIsolated = odometer.totalAccumulatedKm
+        assertEquals(0.0, frozenMeshKm, 0.0001)
+        assertTrue("El total personal sí debe contar en solitario", personalKmWhileIsolated > 0.9)
 
         // Reconexión: el compañero reaparece en t = 22_000 ms
         odometer.onPeerHeartbeatReceived(peerShortId = 2u, nowMs = t0 + 22_000L)
@@ -119,7 +124,8 @@ class MeshOdometerSyncTest {
         // Movimiento de otro kilómetro ya en convoy (de latReforma1Km a latReforma2Km)
         val deltaReconnected = odometer.onLocationUpdate(latReforma2Km, lonReforma2Km, nowMs = t0 + 25_000L)
         assertTrue("Debe reanudar la acumulación", deltaReconnected > 900.0)
-        assertTrue("Kilometraje total debe reflejar únicamente el tramo en convoy", odometer.totalAccumulatedKm > 0.9)
+        assertTrue("Km de malla debe reflejar únicamente el tramo en convoy", odometer.meshAccumulatedKm > 0.9)
+        assertTrue("Km personal debe incluir solitario + convoy", odometer.totalAccumulatedKm > personalKmWhileIsolated + 0.9)
     }
 
     @Test
@@ -173,11 +179,12 @@ class MeshOdometerSyncTest {
             currentTime += 60_000L // 1 minuto por paso
             val latStep = 19.4326 + (step * 0.0090)
             val delta = odometer.onLocationUpdate(latStep, -99.1332, nowMs = currentTime)
-            assertEquals(0.0, delta, 0.00001)
+            assertTrue("El km personal sí debe acumular en solitario", delta > 900.0)
         }
 
-        assertTrue("El odómetro debe permanecer congelado durante toda la rodada en solitario", odometer.isFrozen)
-        assertEquals("Cero kilómetros de malla acumulados para rodadas sin compañeros", 0.0, odometer.totalAccumulatedKm, 0.00001)
+        assertTrue("El odómetro de malla debe permanecer congelado durante toda la rodada en solitario", odometer.isFrozen)
+        assertEquals("Cero kilómetros de malla acumulados para rodadas sin compañeros", 0.0, odometer.meshAccumulatedKm, 0.0001)
+        assertTrue("El kilometraje personal total debe reflejar la rodada real", odometer.totalAccumulatedKm > 45.0)
     }
 
     @Test
@@ -346,11 +353,15 @@ class MeshOdometerSyncTest {
         controller2.stopAll()
 
         val queuedEvents = dao.getUnsyncedEvents()
-        assertEquals(1, queuedEvents.size)
-        val kmEvent = queuedEvents[0]
-        assertEquals("ride-e2e-2026", kmEvent.rideId)
-        assertEquals(GamificationEventType.MESH_KM.name, kmEvent.eventType)
-        assertTrue("El valor de metros debe ser mayor a 500", kmEvent.value > 500L)
+        assertTrue("Debe encolar al menos el km personal", queuedEvents.isNotEmpty())
+        val personal = queuedEvents.firstOrNull { it.eventType == "PERSONAL_KM" }
+        val mesh = queuedEvents.firstOrNull { it.eventType == GamificationEventType.MESH_KM.name }
+        assertNotNull("Debe registrar km personal GPS", personal)
+        assertNotNull("Debe registrar km de malla en convoy", mesh)
+        assertEquals("ride-e2e-2026", personal!!.rideId)
+        assertEquals("ride-e2e-2026", mesh!!.rideId)
+        assertTrue("El km personal debe ser mayor a 500 m", personal.value > 500L)
+        assertTrue("El km de malla debe ser mayor a 500 m", mesh.value > 500L)
 
         // 5. Worker / SyncEngine sincroniza los eventos con éxito
         val mockClient = object : TelemetryApiClient {

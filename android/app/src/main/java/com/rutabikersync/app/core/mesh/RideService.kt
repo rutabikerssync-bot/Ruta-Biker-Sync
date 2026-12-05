@@ -1019,41 +1019,67 @@ class RideSessionController(
         uniqueAnnouncer?.cancelAllAndStop()
         uniqueAnnouncer = null
 
-        // Fase 6 · Hito 5 · Etapa 3: Persistir kilometraje de malla en Room si se acumuló distancia
+        // Persistencia de rodada: km personal total (GPS) para Bitácora/Garage/Expediente.
+        // Eventos para sync backend: PERSONAL_KM (km reales, incluso solitario) y MESH_KM (anti-cheat convoy).
         val currentRideId = _state.value.rideId
         val odo = meshOdometer
-        if (!currentRideId.isNullOrBlank() && odo != null && odo.totalAccumulatedKm > 0.0) {
-            val meters = odo.totalAccumulatedMeters.toLong()
-            val event = com.rutabikersync.app.core.gamification.PendingGamificationEvent(
-                rideId = currentRideId,
-                eventType = com.rutabikersync.app.core.gamification.GamificationEventType.MESH_KM.name,
-                value = meters
-            )
-            gamificationDao?.let { dao ->
-                scope.launch {
-                    runCatching { dao.insert(event) }
+        if (!currentRideId.isNullOrBlank() && odo != null) {
+            val totalKm = odo.totalAccumulatedKm
+            val totalMeters = odo.totalAccumulatedMeters.toLong()
+            val meshMeters = odo.meshAccumulatedMeters.toLong()
+            val pendingEvents = buildList {
+                if (totalMeters > 0L) {
+                    add(
+                        com.rutabikersync.app.core.gamification.PendingGamificationEvent(
+                            rideId = currentRideId,
+                            eventType = "PERSONAL_KM",
+                            value = totalMeters
+                        )
+                    )
+                }
+                if (meshMeters > 0L) {
+                    add(
+                        com.rutabikersync.app.core.gamification.PendingGamificationEvent(
+                            rideId = currentRideId,
+                            eventType = com.rutabikersync.app.core.gamification.GamificationEventType.MESH_KM.name,
+                            value = meshMeters
+                        )
+                    )
                 }
             }
-            if (!_state.value.isUsingSimulatedTransport) {
-                if (odo.totalAccumulatedKm >= 0.05) {
-                    runCatching { onRideGamificationKmRecorded?.invoke(odo.totalAccumulatedKm) }
-                    val durationMinutes = (((System.currentTimeMillis() - _state.value.startedAtEpochMs).coerceAtLeast(0L)) / 60_000L)
-                        .toInt()
-                        .coerceAtLeast(1)
-                    val participantsCount = ((relayEngine?.peers?.value?.size ?: 0) + 1).coerceAtLeast(1)
-                    val roundedKm = kotlin.math.round(odo.totalAccumulatedKm * 10.0) / 10.0
-                    runCatching {
-                        onRideBitacoraRecorded?.invoke(
-                            CompletedRideBitacoraSummary(
-                                rideId = currentRideId,
-                                distanceKm = roundedKm,
-                                durationMinutes = durationMinutes,
-                                participantsCount = participantsCount
-                            )
-                        )
+            val isRealRide = !_state.value.isUsingSimulatedTransport
+            if (pendingEvents.isNotEmpty()) {
+                gamificationDao?.let { dao ->
+                    scope.launch {
+                        runCatching { dao.insertAll(pendingEvents) }
+                            .onSuccess {
+                                appContextForWorker()?.let { ctx ->
+                                    runCatching {
+                                        com.rutabikersync.app.core.gamification.GamificationSyncWorker.schedule(ctx)
+                                    }
+                                }
+                            }
                     }
                 }
-                val rideKm = kotlin.math.round(odo.totalAccumulatedKm).toInt()
+            }
+            if (isRealRide && totalKm >= 0.05) {
+                runCatching { onRideGamificationKmRecorded?.invoke(totalKm) }
+                val durationMinutes = (((System.currentTimeMillis() - _state.value.startedAtEpochMs).coerceAtLeast(0L)) / 60_000L)
+                    .toInt()
+                    .coerceAtLeast(1)
+                val participantsCount = ((relayEngine?.peers?.value?.size ?: 0) + 1).coerceAtLeast(1)
+                val roundedKm = kotlin.math.round(totalKm * 10.0) / 10.0
+                runCatching {
+                    onRideBitacoraRecorded?.invoke(
+                        CompletedRideBitacoraSummary(
+                            rideId = currentRideId,
+                            distanceKm = roundedKm,
+                            durationMinutes = durationMinutes,
+                            participantsCount = participantsCount
+                        )
+                    )
+                }
+                val rideKm = kotlin.math.round(totalKm).toInt()
                 if (rideKm > 0) {
                     runCatching { onRideDistanceKmRecorded?.invoke(rideKm) }
                 }
@@ -1214,6 +1240,10 @@ class RideSessionController(
     fun recordStartError(errorMessage: String?): RideSessionState {
         _state.value = _state.value.copy(lastStartError = errorMessage)
         return _state.value
+    }
+
+    private fun appContextForWorker(): android.content.Context? {
+        return runCatching { com.rutabikersync.app.App.instance.applicationContext }.getOrNull()
     }
 }
 

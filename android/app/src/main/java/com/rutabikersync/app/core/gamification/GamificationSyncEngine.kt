@@ -2,6 +2,8 @@ package com.rutabikersync.app.core.gamification
 
 import android.content.Context
 import android.util.Log
+import com.rutabikersync.app.BuildConfig
+import com.rutabikersync.app.core.network.ClubApiClient
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -41,10 +43,17 @@ data class TelemetrySummaryPayload(
 
 /**
  * Implementación por defecto de [TelemetryApiClient] para producción y pruebas.
+ * Usa BASE_URL de build (Render/prod) y Bearer token cuando existe sesión.
  */
 class DefaultTelemetryApiClient(
     private val context: Context? = null,
-    private val baseUrl: String = "https://api.rutabikersync.com"
+    private val baseUrl: String = BuildConfig.BASE_URL,
+    private val accessTokenProvider: (() -> String?)? = {
+        runCatching { ClubApiClient.getInstance().accessToken }.getOrNull()
+    },
+    private val userIdProvider: (() -> String?)? = {
+        runCatching { ClubApiClient.getInstance().currentUserId }.getOrNull()
+    }
 ) : TelemetryApiClient {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -71,13 +80,14 @@ class DefaultTelemetryApiClient(
 
         val jsonString = json.encodeToString(payload)
 
-        // Modo offline / mock si estamos en pruebas o entorno de desarrollo local
+        // Modo offline / mock en pruebas controladas
         if (baseUrl.startsWith("mock://") || baseUrl == "offline") {
             return false
         }
 
         return try {
-            val url = URL("$baseUrl/v1/rides/$rideId/telemetry-summary")
+            val normalizedBase = baseUrl.trimEnd('/')
+            val url = URL("$normalizedBase/v1/rides/$rideId/telemetry-summary")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 8_000
@@ -85,6 +95,12 @@ class DefaultTelemetryApiClient(
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
+                accessTokenProvider?.invoke()?.takeIf { it.isNotBlank() }?.let {
+                    setRequestProperty("Authorization", "Bearer $it")
+                }
+                userIdProvider?.invoke()?.takeIf { it.isNotBlank() }?.let {
+                    setRequestProperty("x-user-id", it)
+                }
             }
 
             OutputStreamWriter(conn.outputStream).use { writer ->

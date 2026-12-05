@@ -6,21 +6,17 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Odómetro de Malla Off-Grid (Fase 6 · Hito 5 · Etapa 3).
+ * Odómetro de rodada (GPS) + métrica de malla (anti-cheat).
  *
- * Principios y Reglas de Negocio:
- * 1. **Condición de Convoy Activo:** Acumula distancia recorrida **únicamente** si se ha recibido
- *    un heartbeat de otro nodo del convoy dentro de los últimos [heartbeatTimeoutMs] (10 segundos por defecto).
- * 2. **Congelamiento por Aislamiento:** Si el piloto queda aislado (sin heartbeats de compañeros durante >10s),
- *    el odómetro se congela automáticamente ([isFrozen] = true) y no acumula kilometraje.
- * 3. **Reanudación sin Trampa (Anti-Cheat):** Al reencontrarse con el convoy, el odómetro se descongela
- *    y reanuda la acumulación a partir de la nueva posición. La distancia recorrida mientras estuvo aislado
- *    **nunca** se suma de forma retroactiva.
- * 4. **Parada en Convoy (Semáforos / Descansos):** Si el convoy se detiene (p. ej. en un semáforo durante 2 minutos),
- *    los heartbeats continúan llegando pero la distancia física recorrida es 0 m (o menor al umbral de ruido GPS
- *    [minMovementThresholdMeters]), por lo que se acumulan exactamente 0 km sin distorsión.
- * 5. **Privacidad Absoluta:** Este componente calcula exclusivamente la distancia escalar en metros/kilómetros.
- *    **Jamás** almacena ni transmite coordenadas geográficas (latitud/longitud) hacia el backend o servicios externos.
+ * Reglas:
+ * 1. **Kilometraje personal (total):** acumula distancia GPS real siempre que haya movimiento válido,
+ *    incluso en rodada en solitario o sin peers detectados. Esta métrica alimenta Bitácora/Garage/Expediente.
+ * 2. **Kilometraje de malla (mesh):** acumula **solo** cuando hay convoy activo (heartbeat de peer dentro
+ *    de [heartbeatTimeoutMs] o `peerHeartbeatChecker` positivo). Se congela por aislamiento y se reanuda
+ *    desde la nueva posición (anti-cheat: nunca suma retroactivo el tramo aislado).
+ * 3. **Parada en convoy:** con heartbeats activos pero sin movimiento real (< [minMovementThresholdMeters])
+ *    no se acumula distancia.
+ * 4. **Privacidad:** solo calcula distancia escalar (m/km). Jamás almacena/transmite coordenadas GPS.
  */
 class MeshOdometer(
     val heartbeatTimeoutMs: Long = DEFAULT_HEARTBEAT_TIMEOUT_MS,
@@ -42,6 +38,9 @@ class MeshOdometer(
     private var _totalAccumulatedMeters: Double = 0.0
 
     @Volatile
+    private var _meshAccumulatedMeters: Double = 0.0
+
+    @Volatile
     private var _isFrozen: Boolean = true
 
     @Volatile
@@ -59,19 +58,32 @@ class MeshOdometer(
     var peerHeartbeatChecker: ((nowMs: Long) -> Boolean)? = null
 
     /**
-     * Distancia total acumulada en metros con presencia de malla confirmada.
+     * Distancia GPS personal total acumulada en metros (incluye solitario).
      */
     val totalAccumulatedMeters: Double
         get() = _totalAccumulatedMeters
 
     /**
-     * Distancia total acumulada en kilómetros.
+     * Distancia GPS personal total acumulada en kilómetros (incluye solitario).
      */
     val totalAccumulatedKm: Double
         get() = _totalAccumulatedMeters / 1000.0
 
     /**
-     * Indica si el odómetro se encuentra actualmente congelado debido a la ausencia de otros nodos en la malla.
+     * Distancia acumulada en metros SOLO con presencia de malla confirmada (anti-cheat convoy).
+     */
+    val meshAccumulatedMeters: Double
+        get() = _meshAccumulatedMeters
+
+    /**
+     * Distancia acumulada en kilómetros SOLO con presencia de malla confirmada (anti-cheat convoy).
+     */
+    val meshAccumulatedKm: Double
+        get() = _meshAccumulatedMeters / 1000.0
+
+    /**
+     * Indica si la acumulación de km de malla está congelada por ausencia de otros nodos.
+     * El kilometraje personal total NO se congela.
      */
     val isFrozen: Boolean
         get() = _isFrozen
@@ -109,10 +121,8 @@ class MeshOdometer(
     /**
      * Procesa una actualización de coordenadas GPS locales.
      *
-     * @param latitude Latitud actual en grados decimales
-     * @param longitude Longitud actual en grados decimales
-     * @param nowMs Marca temporal actual en milisegundos
-     * @return Metros acumulados en este paso (0.0 si el nodo está aislado, si está quieto o si es la primera lectura)
+     * @return Metros acumulados al total personal en este paso (0.0 si quieto/primera lectura/jitter).
+     *         El acumulado de malla se actualiza internamente solo con convoy activo.
      */
     fun onLocationUpdate(
         latitude: Double,
@@ -122,20 +132,12 @@ class MeshOdometer(
         synchronized(lock) {
             val convoyActive = isConvoyActive(nowMs)
 
-            // Caso A: Piloto aislado (sin presencia de otros nodos en los últimos 10 s)
             if (!convoyActive) {
                 if (!_isFrozen) {
                     _isFrozen = true
                     isolatedCount++
                 }
-                // Actualizar la última posición conocida sin acumular distancia (evita salto artificial al reconectar)
-                lastGpsLat = latitude
-                lastGpsLon = longitude
-                return 0.0
-            }
-
-            // Caso B: Convoy activo (presencia confirmada de malla)
-            if (_isFrozen) {
+            } else if (_isFrozen) {
                 _isFrozen = false
                 reconnectCount++
             }
@@ -153,14 +155,16 @@ class MeshOdometer(
             // Calcular distancia geodésica mediante fórmula del Semiverseno (Haversine)
             val distanceMeters = haversineDistanceMeters(prevLat, prevLon, latitude, longitude)
 
-            // Caso C: Parada en semáforo / descanso en grupo o jitter de ruido GPS (< 3 metros)
+            // Parada / jitter GPS (< umbral): no acumula ni actualiza ancla
             if (distanceMeters < minMovementThresholdMeters) {
-                // No actualizamos prevLat/prevLon con ruido insignificante, se mantiene anclado
                 return 0.0
             }
 
-            // Caso D: Movimiento real verificado en convoy
+            // Movimiento real: siempre suma al total personal; suma a malla solo con convoy activo.
             _totalAccumulatedMeters += distanceMeters
+            if (convoyActive) {
+                _meshAccumulatedMeters += distanceMeters
+            }
             lastGpsLat = latitude
             lastGpsLon = longitude
             return distanceMeters
@@ -176,6 +180,7 @@ class MeshOdometer(
             lastGpsLon = null
             lastPeerHeartbeatEpochMs = 0L
             _totalAccumulatedMeters = 0.0
+            _meshAccumulatedMeters = 0.0
             _isFrozen = true
             isolatedCount = 0
             reconnectCount = 0
