@@ -1606,6 +1606,9 @@ export async function buildApp({
   // GET /v1/users/photo/:id — Obtener foto de perfil con ETag y Cache-Control
   app.get('/v1/users/photo/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_USER_ID' });
+    }
     const res = await db.query(`SELECT photo_blob FROM users WHERE id = $1`, [id]);
     if (res.rows.length === 0 || !res.rows[0].photo_blob) {
       return reply.code(404).send({ error: 'PHOTO_NOT_FOUND' });
@@ -1659,6 +1662,9 @@ export async function buildApp({
   // GET /v1/users/motorcycle-photo/:id — Obtener foto de la moto con ETag y Cache-Control
   app.get('/v1/users/motorcycle-photo/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_USER_ID' });
+    }
     const res = await db.query(`SELECT motorcycle_photo_blob FROM users WHERE id = $1`, [id]);
     if (res.rows.length === 0 || !res.rows[0].motorcycle_photo_blob) {
       return reply.code(404).send({ error: 'PHOTO_NOT_FOUND' });
@@ -4563,6 +4569,7 @@ export async function buildApp({
     await Promise.all([
       db.query(`DELETE FROM fcm_tokens WHERE user_id = $1`, [uid]),
       db.query(`DELETE FROM ephemeral_telemetry WHERE user_id = $1`, [uid]),
+      db.query(`DELETE FROM ride_telemetry_events WHERE user_id = $1`, [uid]),
       db.query(`DELETE FROM vault_items WHERE user_id = $1`, [uid]),
       db.query(`DELETE FROM user_bike_garage WHERE user_id = $1`, [uid])
     ]);
@@ -5268,21 +5275,31 @@ export async function buildApp({
       return reply.code(400).send({ error: 'EMPTY_EVENTS' });
     }
 
+    const ALLOWED_TELEMETRY_EVENT_TYPES = new Set([
+      'PERSONAL_KM',
+      'MESH_KM',
+      'RELAY_COUNT',
+      'SOS_ASSIST'
+    ]);
     const MAX_EVENT_METERS = 2_000_000; // tope anti-abuso: 2 000 km por evento
     const MAX_BONUS_XP = 500;
 
-    let totalPersonalKmDelta = 0;
-    let totalXpDelta = 0;
-    let accepted = 0;
-    let duplicated = 0;
+    interface ValidatedTelemetryEvent {
+      eventId: string;
+      eventType: string;
+      value: number;
+      deltaKm: number;
+      deltaXp: number;
+    }
 
+    const normalizedEvents: ValidatedTelemetryEvent[] = [];
     for (const ev of events) {
       const eventId = String(ev?.eventId ?? '').trim();
       const eventType = String(ev?.eventType ?? '').trim().toUpperCase();
       const rawValue = Math.floor(Number(ev?.value ?? 0));
       if (!Number.isFinite(rawValue) || rawValue < 0) continue;
       const value = Math.min(rawValue, MAX_EVENT_METERS);
-      if (!eventId || eventId.length > 128 || !eventType) continue;
+      if (!eventId || eventId.length > 128 || !ALLOWED_TELEMETRY_EVENT_TYPES.has(eventType)) continue;
 
       let deltaKm = 0;
       let deltaXp = 0;
@@ -5298,47 +5315,92 @@ export async function buildApp({
       } else if (eventType === 'SOS_ASSIST') {
         deltaXp = Math.max(0, Math.min(200, value * 10));
       }
-
-      const ins = await db.query(
-        `INSERT INTO ride_telemetry_events (event_id, ride_id, user_id, event_type, value, xp_awarded)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (event_id) DO NOTHING
-         RETURNING event_id`,
-        [eventId, rideIdParam, uid, eventType, value, deltaXp]
-      );
-      if (ins.rows.length === 0) {
-        duplicated += 1;
-        continue;
-      }
-      accepted += 1;
-      totalPersonalKmDelta += deltaKm;
-      totalXpDelta += deltaXp;
+      normalizedEvents.push({ eventId, eventType, value, deltaKm, deltaXp });
     }
 
-    const rawBonusXp = Math.floor(Number(body.xpEarned ?? 0));
-    const bonusXp = accepted > 0 && Number.isFinite(rawBonusXp)
-      ? Math.max(0, Math.min(MAX_BONUS_XP, rawBonusXp))
-      : 0;
-    const xpToApply = totalXpDelta + bonusXp;
+    if (normalizedEvents.length === 0) {
+      return reply.code(400).send({ error: 'INVALID_EVENTS' });
+    }
 
-    if (accepted > 0 && (totalPersonalKmDelta > 0 || xpToApply > 0)) {
-      await db.query(
-        `INSERT INTO rank_progress (user_id, valid_rides, total_km, xp)
-         VALUES ($1, 0, $2, $3)
-         ON CONFLICT (user_id) DO UPDATE
-           SET total_km = rank_progress.total_km + EXCLUDED.total_km,
-               xp = rank_progress.xp + EXCLUDED.xp`,
-        [uid, totalPersonalKmDelta, xpToApply]
-      );
+    const applyTelemetry = async (tx: Pick<DbExecutor, 'query'>) => {
+      let totalPersonalKmDelta = 0;
+      let totalXpDelta = 0;
+      let accepted = 0;
+      let duplicated = 0;
+
+      for (const item of normalizedEvents) {
+        const ins = await tx.query<{ event_id: string }>(
+          `INSERT INTO ride_telemetry_events (event_id, ride_id, user_id, event_type, value, xp_awarded)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (event_id) DO NOTHING
+           RETURNING event_id`,
+          [item.eventId, rideIdParam, uid, item.eventType, item.value, item.deltaXp]
+        );
+        if (ins.rows.length === 0) {
+          duplicated += 1;
+          continue;
+        }
+        accepted += 1;
+        totalPersonalKmDelta += item.deltaKm;
+        totalXpDelta += item.deltaXp;
+      }
+
+      const rawBonusXp = Math.floor(Number(body.xpEarned ?? 0));
+      const bonusXp = accepted > 0 && Number.isFinite(rawBonusXp)
+        ? Math.max(0, Math.min(MAX_BONUS_XP, rawBonusXp))
+        : 0;
+      const xpToApply = totalXpDelta + bonusXp;
+
+      if (accepted > 0 && (totalPersonalKmDelta > 0 || xpToApply > 0)) {
+        await tx.query(
+          `INSERT INTO rank_progress (user_id, valid_rides, total_km, xp)
+           VALUES ($1, 0, $2, $3)
+           ON CONFLICT (user_id) DO UPDATE
+             SET total_km = rank_progress.total_km + EXCLUDED.total_km,
+                 xp = rank_progress.xp + EXCLUDED.xp`,
+          [uid, totalPersonalKmDelta, xpToApply]
+        );
+      }
+
+      return {
+        accepted,
+        duplicated,
+        totalPersonalKmDelta,
+        xpToApply
+      };
+    };
+
+    let result: { accepted: number; duplicated: number; totalPersonalKmDelta: number; xpToApply: number };
+    if (typeof db.connect === 'function') {
+      const client = (await db.connect()) as unknown as import('pg').PoolClient;
+      let destroyClient = false;
+      try {
+        await client.query('BEGIN');
+        result = await applyTelemetry(client);
+        await client.query('COMMIT');
+      } catch (err) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          destroyClient = true;
+        }
+        throw err;
+      } finally {
+        if (typeof client.release === 'function') {
+          client.release(destroyClient);
+        }
+      }
+    } else {
+      result = await applyTelemetry(db);
     }
 
     return reply.code(200).send({
       ok: true,
       rideId: rideIdParam,
-      accepted,
-      duplicated,
-      totalKmDelta: Number(totalPersonalKmDelta.toFixed(3)),
-      xpDelta: xpToApply
+      accepted: result.accepted,
+      duplicated: result.duplicated,
+      totalKmDelta: Number(result.totalPersonalKmDelta.toFixed(3)),
+      xpDelta: result.xpToApply
     });
   });
 
@@ -6206,6 +6268,7 @@ export async function buildApp({
 
   app.get('/v1/admin/groups/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const details = await getAdminGroupDetails(db, id, listLimitOf(req));
     if (!details) return reply.code(404).send({ error: 'GROUP_NOT_FOUND' });
     return details;
@@ -6213,6 +6276,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/groups/:id/status', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as { status?: 'active' | 'suspended'; reason?: string; adminEmail?: string };
     if (!body.status || !['active', 'suspended'].includes(body.status)) {
       return reply.code(400).send({ error: 'INVALID_STATUS' });
@@ -6224,6 +6288,7 @@ export async function buildApp({
 
   app.post('/v1/admin/groups/:id/extend-grace', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as { extraDays?: number; reason?: string; adminEmail?: string };
     const extraDays = body.extraDays && body.extraDays > 0 ? body.extraDays : 7;
     const success = await extendGroupGracePeriod(db, id, extraDays, body.adminEmail ?? 'admin@rutabikersync.com', body.reason ?? 'Prórroga autorizada por soporte');
@@ -6241,6 +6306,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/users/:id/status', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as { status?: 'active' | 'suspended'; reason?: string; adminEmail?: string };
     if (!body.status || !['active', 'suspended'].includes(body.status)) {
       return reply.code(400).send({ error: 'INVALID_STATUS' });
@@ -6260,6 +6326,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/support/reports/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as {
       resolution?: 'warning' | 'muted' | 'ride_removed' | 'group_removed' | 'platform_suspended';
       adminEmail?: string;
@@ -6283,6 +6350,7 @@ export async function buildApp({
 
   app.get('/v1/admin/support/reports/app/:id/screenshot', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const screenshot = await getAppSupportReportScreenshot(db, id);
     if (!screenshot) return reply.code(404).send({ error: 'SCREENSHOT_NOT_FOUND' });
     reply.header('Cache-Control', 'private, no-store');
@@ -6291,6 +6359,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/support/reports/app/:id/status', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as { status?: string; adminEmail?: string };
     const allowed = ['open', 'in_progress', 'resolved', 'closed'];
     if (!body.status || !allowed.includes(body.status)) {
@@ -6310,14 +6379,23 @@ export async function buildApp({
 
   app.post('/v1/admin/support/reports/app/:id/reply', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_ID' });
+    }
     const body = (req.body ?? {}) as { reply?: string; status?: string; adminEmail?: string };
     const replyText = typeof body.reply === 'string' ? body.reply.trim() : '';
     if (replyText.length < 2 || replyText.length > 3000) {
       return reply.code(400).send({ error: 'INVALID_REPLY' });
     }
     const allowed = ['open', 'in_progress', 'resolved', 'closed'];
+    if (body.status !== undefined && body.status !== '' && !allowed.includes(body.status)) {
+      return reply.code(400).send({ error: 'INVALID_STATUS' });
+    }
     const nextStatus = body.status && allowed.includes(body.status) ? body.status : undefined;
-    const adminEmail = body.adminEmail ?? 'admin@rutabikersync.com';
+    const adminEmail =
+      typeof body.adminEmail === 'string' && body.adminEmail.trim()
+        ? body.adminEmail.trim().slice(0, 160)
+        : 'admin@rutabikersync.com';
     const updated = await replyToAppSupportReport(db, id, replyText, adminEmail, nextStatus);
     if (!updated) return reply.code(404).send({ error: 'REPORT_NOT_FOUND' });
     await logAdminAction(db, {
@@ -6362,6 +6440,7 @@ export async function buildApp({
 
   app.get('/v1/admin/support/tickets/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const details = await getSupportTicketDetails(db, id, listLimitOf(req));
     if (!details) return reply.code(404).send({ error: 'TICKET_NOT_FOUND' });
     return details;
@@ -6369,6 +6448,7 @@ export async function buildApp({
 
   app.post('/v1/admin/support/tickets/:id/messages', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = req.body as {
       senderId: string;
       isAdmin?: boolean;
@@ -6425,6 +6505,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/promo-banners/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const parsed = PromoBannerUpdateSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -6436,6 +6517,7 @@ export async function buildApp({
 
   app.delete('/v1/admin/promo-banners/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const deleted = await deletePromoBanner(db, id);
     if (!deleted) return reply.code(404).send({ error: 'PROMO_BANNER_NOT_FOUND' });
     return { deleted: true, id };

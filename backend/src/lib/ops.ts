@@ -12,6 +12,7 @@ import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DbExecutor } from '../db/pool.js';
 import { logAdminAction, verifyAdminAccess } from './admin.js';
+import { isValidUuid } from './clubAccessGuards.js';
 import { parseListLimit } from './pagination.js';
 import { containsObjectionableContent } from './ugcFilter.js';
 import {
@@ -120,7 +121,10 @@ async function readPoolInfo(db: DbExecutor, env: NodeJS.ProcessEnv): Promise<Poo
     );
     const row = res.rows[0] as Record<string, unknown> | undefined;
     if (!row) return null;
-    const configuredMax = Math.max(1, Math.trunc(asNumber(env.OPS_POOL_MAX, DEFAULT_POOL_MAX)));
+    const configuredMax = Math.max(
+      1,
+      Math.trunc(asNumber(env.OPS_POOL_MAX ?? env.PG_POOL_MAX, DEFAULT_POOL_MAX))
+    );
     const total = asNumber(row.total);
     return {
       status: 'ok',
@@ -616,55 +620,20 @@ export function registerOpsRoutes(
   // ---------------------------------------------------------------------------
   app.get('/v1/ops/ugc/reports', { preHandler: requireOpsAuth }, async (req, reply) => {
     const limit = parseListLimit((req.query as { limit?: unknown } | undefined)?.limit);
-    const res = await db.query(
-      `SELECT r.id, r.reporter, r.reported, r.group_id, r.ride_id, r.reason, r.state, r.resolution,
-              r.created_at,
-              u1.display_name AS reporter_name,
-              u2.display_name AS reported_name,
-              g.name AS group_name,
-              EXTRACT(EPOCH FROM (now() - r.created_at)) / 3600.0 AS age_hours
-       FROM moderation_reports r
-       JOIN users u1 ON r.reporter = u1.id
-       JOIN users u2 ON r.reported = u2.id
-       JOIN groups g ON r.group_id = g.id
-       WHERE r.state = ANY($1::text[])
-       ORDER BY r.created_at ASC
-       LIMIT $2`,
-      [PENDING_REPORT_STATES, limit]
-    );
-    const reports = res.rows.map((row) => {
-      const ageHours = Math.round(asNumber(row.age_hours) * 100) / 100;
-      return {
-        id: row.id,
-        reporter: row.reporter,
-        reporterName: row.reporter_name,
-        reported: row.reported,
-        reportedName: row.reported_name,
-        groupId: row.group_id,
-        groupName: row.group_name,
-        rideId: row.ride_id,
-        reason: row.reason,
-        state: row.state,
-        createdAt: row.created_at,
-        ageHours,
-        overdue: ageHours > SLA_HOURS
-      };
-    });
+    const data = await fetchPendingUgcReports(db, limit);
     reply.header('Cache-Control', 'no-store');
-    return reply.send({
-      reports,
-      returned: reports.length,
-      overdueCount: reports.filter((report) => report.overdue).length,
-      slaHours: SLA_HOURS
-    });
+    return reply.send(data);
   });
 
   app.post('/v1/ops/ugc/reports/:id/resolve', { preHandler: requireOpsAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_REPORT_ID' });
+    }
     const parsed = ResolveReportSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
     }
-    const { id } = req.params as { id: string };
     const { action, notes } = parsed.data;
 
     const reportRes = await db.query(
@@ -679,10 +648,16 @@ export function registerOpsRoutes(
 
     const nextState = action === 'approve' ? 'dismissed' : 'actioned';
     const resolution = action === 'approve' ? null : action === 'reject' ? 'ride_removed' : 'platform_suspended';
-    await db.query(
-      `UPDATE moderation_reports SET state = $1, resolution = $2 WHERE id = $3`,
-      [nextState, resolution, id]
+    const updatedRes = await db.query<{ id: string }>(
+      `UPDATE moderation_reports
+       SET state = $1, resolution = $2
+       WHERE id = $3 AND state = ANY($4::text[])
+       RETURNING id`,
+      [nextState, resolution, id, PENDING_REPORT_STATES]
     );
+    if (updatedRes.rows.length === 0) {
+      return reply.code(409).send({ error: 'REPORT_ALREADY_RESOLVED' });
+    }
 
     if (action === 'block_user') {
       await db.query(`UPDATE users SET status = 'suspended' WHERE id = $1`, [report.reported]);
@@ -719,26 +694,9 @@ export function registerOpsRoutes(
   // ---------------------------------------------------------------------------
   app.get('/v1/ops/ugc/blocked', { preHandler: requireOpsAuth }, async (req, reply) => {
     const limit = parseListLimit((req.query as { limit?: unknown } | undefined)?.limit);
-    const res = await db.query(
-      `SELECT u.id, u.display_name, u.email, u.status,
-              a.admin_email AS blocked_by,
-              a.details->>'reason' AS reason,
-              a.created_at AS blocked_at
-       FROM users u
-       LEFT JOIN LATERAL (
-         SELECT admin_email, details, created_at
-         FROM admin_audit_logs
-         WHERE action = 'UGC_USER_BLOCKED' AND target_id = u.id::text
-         ORDER BY created_at DESC
-         LIMIT 1
-       ) a ON true
-       WHERE u.status = 'suspended'
-       ORDER BY u.display_name NULLS LAST
-       LIMIT $1`,
-      [limit]
-    );
+    const data = await fetchBlockedUsers(db, limit);
     reply.header('Cache-Control', 'no-store');
-    return reply.send({ blocked: res.rows, returned: res.rows.length });
+    return reply.send(data);
   });
 
   app.post('/v1/ops/ugc/block', { preHandler: requireOpsAuth }, async (req, reply) => {
@@ -794,20 +752,8 @@ export function registerOpsRoutes(
   // ---------------------------------------------------------------------------
   app.get('/v1/ops/rides/public', { preHandler: requireOpsAuth }, async (req, reply) => {
     const limit = parseListLimit((req.query as { limit?: unknown } | undefined)?.limit);
-    const res = await db.query(
-      `SELECT id, slug, club_id, club_name, title, description, starts_at, status, created_at
-       FROM public_ride_listings
-       WHERE is_public = true
-       ORDER BY created_at DESC
-       LIMIT $1`,
-      [limit]
-    );
-    const rides = res.rows.map((row) => annotatePublicRide(row));
+    const data = await fetchPublicRidesForOps(db, limit);
     reply.header('Cache-Control', 'no-store');
-    return reply.send({
-      rides,
-      returned: rides.length,
-      requiresReviewCount: rides.filter((ride) => ride.requiresReview).length
-    });
+    return reply.send(data);
   });
 }

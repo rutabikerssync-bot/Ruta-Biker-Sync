@@ -38,6 +38,23 @@ interface NearbySosRow {
 }
 
 const SOS_DISPATCH_CONCURRENCY = 20;
+const MIN_SOS_RADIUS_KM = 0.5;
+const MAX_SOS_RADIUS_KM = 50.0;
+
+/**
+ * Calcula un bounding box en grados acorde a `radiusKm` y latitud para filtrar
+ * rápido sin recortar radios mayores a 5 km (hasta 50 km).
+ */
+export function computeSosBoundingBoxDeltas(
+  latitude: number,
+  radiusKm: number
+): { latDelta: number; lngDelta: number } {
+  const safeRadius = Math.min(MAX_SOS_RADIUS_KM, Math.max(MIN_SOS_RADIUS_KM, radiusKm));
+  const latDelta = safeRadius / 110.5 + 0.01;
+  const cosLat = Math.max(0.05, Math.abs(Math.cos((latitude * Math.PI) / 180)));
+  const lngDelta = Math.min(180, safeRadius / (111.32 * cosLat) + 0.01);
+  return { latDelta, lngDelta };
+}
 
 /**
  * Regla GDPR/R15 corregida: inspecciona el registro más reciente de `emergency_package`
@@ -205,13 +222,14 @@ export function registerSosRoutes(
       [uid, latitude, longitude]
     );
 
+    const { latDelta, lngDelta } = computeSosBoundingBoxDeltas(latitude, radiusKm);
     const nearbyRes = await db.query<NearbyRescuerRow>(
       `WITH latest_telemetry AS (
          SELECT DISTINCT ON (user_id) user_id, lat, lng, recorded_at
          FROM ephemeral_telemetry
          WHERE recorded_at >= NOW() - INTERVAL '30 minutes'
-           AND lat BETWEEN ($1 - 0.05) AND ($1 + 0.05)
-           AND lng BETWEEN ($2 - 0.06) AND ($2 + 0.06)
+           AND lat BETWEEN ($1 - $6::double precision) AND ($1 + $6::double precision)
+           AND lng BETWEEN ($2 - $7::double precision) AND ($2 + $7::double precision)
          ORDER BY user_id, recorded_at DESC
        ),
        latest_em AS (
@@ -255,7 +273,7 @@ export function registerSosRoutes(
            )
          ) <= $4
        ORDER BY distance_km ASC LIMIT $5`,
-      [latitude, longitude, uid, radiusKm, listLimitOf(req)]
+      [latitude, longitude, uid, radiusKm, listLimitOf(req), latDelta, lngDelta]
     );
 
     const tokensByRescuer = new Map<string, string[]>();
@@ -308,11 +326,30 @@ export function registerSosRoutes(
     }
 
     const query = req.query as { lat?: string; lng?: string; radiusKm?: string };
-    let userLat = query.lat ? parseFloat(query.lat) : NaN;
-    let userLng = query.lng ? parseFloat(query.lng) : NaN;
-    const radiusKm = query.radiusKm ? parseFloat(query.radiusKm) : 5.0;
+    const hasExplicitCoords = query.lat !== undefined || query.lng !== undefined;
+    let userLat = query.lat !== undefined ? Number(query.lat) : NaN;
+    let userLng = query.lng !== undefined ? Number(query.lng) : NaN;
+    if (
+      hasExplicitCoords &&
+      (!Number.isFinite(userLat) ||
+        !Number.isFinite(userLng) ||
+        userLat < -90 ||
+        userLat > 90 ||
+        userLng < -180 ||
+        userLng > 180)
+    ) {
+      return reply.code(400).send({
+        error: 'INVALID_COORDINATES',
+        message: 'Las coordenadas lat (-90..90) y lng (-180..180) deben ser válidas'
+      });
+    }
 
-    if (Number.isNaN(userLat) || Number.isNaN(userLng)) {
+    const rawRadius = query.radiusKm !== undefined ? Number(query.radiusKm) : 5.0;
+    const radiusKm = Number.isFinite(rawRadius)
+      ? Math.min(MAX_SOS_RADIUS_KM, Math.max(MIN_SOS_RADIUS_KM, rawRadius))
+      : 5.0;
+
+    if (!hasExplicitCoords) {
       const locRes = await db.query<{ lat: number; lng: number }>(
         `SELECT lat, lng FROM ephemeral_telemetry WHERE user_id = $1 ORDER BY recorded_at DESC LIMIT 1`,
         [uid]
@@ -324,6 +361,7 @@ export function registerSosRoutes(
       userLng = locRes.rows[0].lng;
     }
 
+    const { latDelta, lngDelta } = computeSosBoundingBoxDeltas(userLat, radiusKm);
     const sosRows = await db.query<NearbySosRow>(
       `SELECT
          s.id,
@@ -351,8 +389,8 @@ export function registerSosRoutes(
        WHERE s.status = 'active'
          AND s.user_id != $3
          AND s.created_at >= NOW() - INTERVAL '6 hours'
-         AND s.latitude BETWEEN ($1 - 0.05) AND ($1 + 0.05)
-         AND s.longitude BETWEEN ($2 - 0.06) AND ($2 + 0.06)
+         AND s.latitude BETWEEN ($1 - $6::double precision) AND ($1 + $6::double precision)
+         AND s.longitude BETWEEN ($2 - $7::double precision) AND ($2 + $7::double precision)
          AND (
            6371.0 * 2.0 * ASIN(
              SQRT(
@@ -363,7 +401,7 @@ export function registerSosRoutes(
            )
          ) <= $4
        ORDER BY distance_km ASC LIMIT $5`,
-      [userLat, userLng, uid, radiusKm, listLimitOf(req)]
+      [userLat, userLng, uid, radiusKm, listLimitOf(req), latDelta, lngDelta]
     );
 
     const alerts = sosRows.rows.map((row) => {
