@@ -14,8 +14,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/tokens.css?v=20261204">
-  <link rel="stylesheet" href="/css/admin.css?v=20261204">
+  <link rel="stylesheet" href="/css/tokens.css?v=20261205">
+  <link rel="stylesheet" href="/css/admin.css?v=20261205">
 </head>
 <body>
 
@@ -375,8 +375,8 @@
             <button type="submit" class="btn-primary" id="btn-save-promo-banner">Guardar Banner</button>
             <button type="button" class="btn-secondary" id="btn-reset-promo-banner">Nuevo / Limpiar</button>
           </div>
-          <div id="promo-banners-list" class="stack-list"></div>
         </form>
+        <div id="promo-banners-list" class="stack-list"></div>
       </section>
 
       <!-- TAB 5: OPS -->
@@ -596,7 +596,7 @@
         <div class="section-header">
           <div>
             <h2 class="section-title">Sesión Administrativa &amp; Seguridad</h2>
-            <p class="section-desc">Autenticación basada en cookie HttpOnly (SameSite=Strict) y token CSRF efímero en memoria.</p>
+            <p class="section-desc">Autenticación basada en cookie HttpOnly (SameSite=Strict) y token CSRF por sesión (nunca almacena ADMIN_API_KEY).</p>
           </div>
         </div>
 

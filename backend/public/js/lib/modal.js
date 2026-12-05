@@ -81,14 +81,27 @@ function createDialogShell(title, bodyNodes, actionNodes, { dismissible = true, 
   return dialog;
 }
 
+function captureActiveElement() {
+  const elNode = document.activeElement;
+  return elNode instanceof HTMLElement ? elNode : null;
+}
+
+function restoreFocus(node) {
+  if (node && node.isConnected && typeof node.focus === 'function') {
+    node.focus();
+  }
+}
+
 export function alertModal({ title = 'Aviso', message = '', confirmLabel = 'Entendido' }) {
   return new Promise((resolve) => {
+    const previouslyFocused = captureActiveElement();
     let settled = false;
     const finish = () => {
       if (settled) return;
       settled = true;
       dialog.close();
       dialog.remove();
+      restoreFocus(previouslyFocused);
       resolve();
     };
 
@@ -119,12 +132,14 @@ export function confirmModal({
   danger = false
 }) {
   return new Promise((resolve) => {
+    const previouslyFocused = captureActiveElement();
     let settled = false;
     const finish = (value) => {
       if (settled) return;
       settled = true;
       dialog.close();
       dialog.remove();
+      restoreFocus(previouslyFocused);
       resolve(value);
     };
 
@@ -166,6 +181,7 @@ export function promptModal({
   cancelLabel = 'Cancelar'
 }) {
   return new Promise((resolve) => {
+    const previouslyFocused = captureActiveElement();
     let settled = false;
     const inputId = `rbs-prompt-input-${Math.random().toString(36).slice(2, 9)}`;
     const errorNode = el('p', { className: 'rbs-dialog-error', hidden: true });
@@ -185,6 +201,7 @@ export function promptModal({
       settled = true;
       dialog.close();
       dialog.remove();
+      restoreFocus(previouslyFocused);
       resolve(value);
     };
 
@@ -243,12 +260,14 @@ export function promptModal({
 
 export function contentModal({ title, bodyNodes, width = 'min(94vw, 720px)' }) {
   return new Promise((resolve) => {
+    const previouslyFocused = captureActiveElement();
     let settled = false;
     const finish = () => {
       if (settled) return;
       settled = true;
       dialog.close();
       dialog.remove();
+      restoreFocus(previouslyFocused);
       resolve();
     };
 
@@ -275,8 +294,19 @@ export function contentModal({ title, bodyNodes, width = 'min(94vw, 720px)' }) {
  */
 export function openAdminLoginModal({ onSubmit, initialError = '', dismissible = false }) {
   return new Promise((resolve) => {
+    const previouslyFocused = captureActiveElement();
     const existing = document.getElementById('rbs-admin-login-dialog');
     if (existing) existing.remove();
+
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      dialog.close();
+      dialog.remove();
+      restoreFocus(previouslyFocused);
+      resolve(ok);
+    };
 
     const inputId = 'rbs-admin-login-key';
     const input = el('input', {
@@ -305,11 +335,7 @@ export function openAdminLoginModal({ onSubmit, initialError = '', dismissible =
       ? el('button', {
           type: 'button',
           className: 'rbs-btn-cancel',
-          onClick: () => {
-            dialog.close();
-            dialog.remove();
-            resolve(false);
-          }
+          onClick: () => finish(false)
         }, ['Cancelar'])
       : null;
 
@@ -331,9 +357,7 @@ export function openAdminLoginModal({ onSubmit, initialError = '', dismissible =
         try {
           await onSubmit(key);
           input.value = '';
-          dialog.close();
-          dialog.remove();
-          resolve(true);
+          finish(true);
         } catch (err) {
           errorEl.textContent = err instanceof Error ? err.message : 'Clave inválida o servidor no disponible.';
           errorEl.hidden = false;
@@ -363,11 +387,7 @@ export function openAdminLoginModal({ onSubmit, initialError = '', dismissible =
       {
         dismissible,
         onCancel: () => {
-          if (dismissible) {
-            dialog.close();
-            dialog.remove();
-            resolve(false);
-          }
+          if (dismissible) finish(false);
         }
       }
     );

@@ -7,7 +7,7 @@
  */
 
 import { clearEl, el, formatDateTime, patchKeyedRows } from './lib/dom.js';
-import { HttpError, requestJson } from './lib/http.js';
+import { HttpError, isAbortError, requestJson } from './lib/http.js';
 import { showToast } from './lib/modal.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -17,6 +17,7 @@ let compressedScreenshotInfo = null;
 let previewObjectUrl = null;
 let pilotKeyMemory = '';
 let pilotPollTimer = null;
+let pilotAbort = null;
 let pilotPaused = false;
 let pilotActive = false;
 
@@ -296,10 +297,17 @@ async function fetchPilotDiagnostics() {
   const tbody = document.getElementById('pilot-devices-body');
   if (!tbody) return;
 
+  if (pilotAbort) pilotAbort.abort();
+  pilotAbort = new AbortController();
+
   const headers = pilotKeyMemory ? { 'x-rbs-pilot-key': pilotKeyMemory } : {};
 
   try {
-    const res = await requestJson('/v1/support/devices/light', { method: 'GET', headers });
+    const res = await requestJson('/v1/support/devices/light', {
+      method: 'GET',
+      headers,
+      signal: pilotAbort.signal
+    });
     const devices = Array.isArray(res.data?.devices) ? res.data.devices : [];
     setPilotFeedback(
       `Telemetría actualizada (${new Date().toLocaleTimeString('es-MX')}): ${devices.length} dispositivo(s) reportando.`,
@@ -335,6 +343,7 @@ async function fetchPilotDiagnostics() {
     ensurePilotPolling();
     updatePilotPollStatus();
   } catch (err) {
+    if (isAbortError(err)) return;
     stopPilotPolling();
     pilotActive = false;
     updatePilotPollStatus();

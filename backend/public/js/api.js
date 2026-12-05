@@ -5,10 +5,30 @@
 
 import { HttpError, isAbortError, requestJson } from './lib/http.js';
 
+const CSRF_STORAGE_KEY = 'rbs_admin_csrf';
+const EXPIRY_STORAGE_KEY = 'rbs_admin_session_exp';
+
 function purgeLegacyKeyStorage() {
   try {
     window.localStorage?.removeItem('rbs_admin_key');
     window.sessionStorage?.removeItem('rbs_admin_key');
+  } catch {
+    // Storage access may be restricted in private browsing contexts.
+  }
+}
+
+function readSessionValue(key) {
+  try {
+    return window.sessionStorage?.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSessionValue(key, value) {
+  try {
+    if (value) window.sessionStorage?.setItem(key, String(value));
+    else window.sessionStorage?.removeItem(key);
   } catch {
     // Storage access may be restricted in private browsing contexts.
   }
@@ -30,8 +50,9 @@ function buildQuery(params = {}) {
 export class AdminApiClient {
   constructor() {
     this.baseUrl = window.location.protocol === 'file:' ? 'http://localhost:3000' : window.location.origin;
-    this.csrfToken = '';
-    this.sessionExpiresAt = null;
+    // Restore session-scoped CSRF token across same-tab reloads (never stores ADMIN_API_KEY).
+    this.csrfToken = readSessionValue(CSRF_STORAGE_KEY);
+    this.sessionExpiresAt = readSessionValue(EXPIRY_STORAGE_KEY) || null;
     this.authenticated = false;
     this.connectionState = 'checking'; // 'checking' | 'connected' | 'unauthorized' | 'error'
     this.lastError = '';
@@ -61,9 +82,16 @@ export class AdminApiClient {
     }
   }
 
+  _clearSessionMeta() {
+    this.csrfToken = '';
+    this.sessionExpiresAt = null;
+    writeSessionValue(CSRF_STORAGE_KEY, '');
+    writeSessionValue(EXPIRY_STORAGE_KEY, '');
+  }
+
   _notifyUnauthorized(err) {
     this.authenticated = false;
-    this.csrfToken = '';
+    this._clearSessionMeta();
     this._setConnection('unauthorized', err?.message || 'Sesión administrativa requerida');
     for (const fn of this._unauthorizedListeners) {
       try {
@@ -83,6 +111,8 @@ export class AdminApiClient {
     });
     this.csrfToken = res.data?.csrfToken || '';
     this.sessionExpiresAt = res.data?.expiresAt || null;
+    writeSessionValue(CSRF_STORAGE_KEY, this.csrfToken);
+    writeSessionValue(EXPIRY_STORAGE_KEY, this.sessionExpiresAt || '');
     this.authenticated = Boolean(res.data?.authenticated);
     this._setConnection('connected', '');
     return res.data;
@@ -97,8 +127,7 @@ export class AdminApiClient {
         csrfToken: this.csrfToken
       });
     } finally {
-      this.csrfToken = '';
-      this.sessionExpiresAt = null;
+      this._clearSessionMeta();
       this.authenticated = false;
       this._setConnection('unauthorized', 'Sesión cerrada');
     }
@@ -210,7 +239,11 @@ export class AdminApiClient {
       credentials: 'same-origin'
     });
     if (!res.ok) {
-      throw new HttpError(`HTTP ${res.status}`, { status: res.status });
+      const err = new HttpError(`HTTP ${res.status}`, { status: res.status });
+      if (res.status === 401) {
+        this._notifyUnauthorized(err);
+      }
+      throw err;
     }
     const blob = await res.blob();
     const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/png' ? 'png' : 'webp';

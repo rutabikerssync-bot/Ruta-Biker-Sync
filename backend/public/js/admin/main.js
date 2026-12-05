@@ -72,13 +72,20 @@ function updateConnectionUi({ state, message, expiresAt }) {
   }
 }
 
-function closeMobileSidebar() {
+const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function closeMobileSidebar({ restoreFocus = false } = {}) {
   const sidebar = document.getElementById('admin-sidebar');
   const toggleBtn = document.getElementById('btn-mobile-sidebar');
   const backdrop = document.getElementById('sidebar-backdrop');
+  const wasOpen = Boolean(sidebar?.classList.contains('is-open'));
   if (sidebar) sidebar.classList.remove('is-open');
   if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
   if (backdrop) backdrop.hidden = true;
+  document.body.style.overflow = '';
+  if (restoreFocus && wasOpen) {
+    toggleBtn?.focus();
+  }
 }
 
 function toggleMobileSidebar() {
@@ -90,6 +97,13 @@ function toggleMobileSidebar() {
   sidebar.classList.toggle('is-open', open);
   if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(open));
   if (backdrop) backdrop.hidden = !open;
+  document.body.style.overflow = open ? 'hidden' : '';
+  if (open) {
+    const activeTab = sidebar.querySelector('button[role="tab"].active') || sidebar.querySelector(FOCUSABLE_SELECTOR);
+    activeTab?.focus();
+  } else {
+    toggleBtn?.focus();
+  }
 }
 
 function loadTabData(tab) {
@@ -176,6 +190,45 @@ function initSidebarAndHeader() {
       if (!tabBtn) return;
       switchTab(tabBtn.dataset.tab, { updateUrl: true, forceLoad: tabBtn.dataset.tab === currentTab });
     });
+
+    // WAI-ARIA vertical tablist keyboard navigation (ArrowUp/Down/Home/End)
+    // plus focus trap when the off-canvas mobile drawer is open.
+    sidebar.addEventListener('keydown', (event) => {
+      if (event.key === 'Tab' && sidebar.classList.contains('is-open')) {
+        const focusables = Array.from(sidebar.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => !el.hidden);
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+
+      const currentBtn = event.target.closest('button[role="tab"][data-tab]');
+      if (!currentBtn) return;
+      const tabs = Array.from(sidebar.querySelectorAll('button[role="tab"][data-tab]'));
+      const index = tabs.indexOf(currentBtn);
+      if (index === -1) return;
+
+      let nextIndex = -1;
+      if (event.key === 'ArrowDown') nextIndex = (index + 1) % tabs.length;
+      else if (event.key === 'ArrowUp') nextIndex = (index - 1 + tabs.length) % tabs.length;
+      else if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = tabs.length - 1;
+
+      if (nextIndex !== -1) {
+        event.preventDefault();
+        const nextBtn = tabs[nextIndex];
+        nextBtn.focus();
+        switchTab(nextBtn.dataset.tab, { updateUrl: true, forceLoad: false });
+      }
+    });
   }
 
   const mobileToggle = document.getElementById('btn-mobile-sidebar');
@@ -185,11 +238,11 @@ function initSidebarAndHeader() {
 
   const backdrop = document.getElementById('sidebar-backdrop');
   if (backdrop) {
-    backdrop.addEventListener('click', closeMobileSidebar);
+    backdrop.addEventListener('click', () => closeMobileSidebar({ restoreFocus: true }));
   }
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeMobileSidebar();
+    if (event.key === 'Escape') closeMobileSidebar({ restoreFocus: true });
   });
 
   const logoutHeaderBtn = document.getElementById('btn-logout-session');

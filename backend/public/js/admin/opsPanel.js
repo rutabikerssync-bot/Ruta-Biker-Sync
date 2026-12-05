@@ -474,6 +474,12 @@ export async function refreshOpsSnapshot({ force = false } = {}) {
         })
       );
     }
+    const navBadge = document.getElementById('badge-ops-status');
+    if (navBadge) {
+      navBadge.textContent = 'DOWN';
+      navBadge.classList.remove('is-ok');
+      navBadge.classList.add('is-down');
+    }
     if (updatedEl) updatedEl.textContent = `Error de sincronización: ${msg}`;
   } finally {
     await errorsDone;

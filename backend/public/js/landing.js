@@ -8,10 +8,11 @@
  * - Safe DOM-only live public rides feed
  */
 
-import { clearEl, el } from './lib/dom.js';
+import { clearEl, el, safeHttpUrl } from './lib/dom.js';
 
 const MAX_PACKETS = 24;
 const MAX_WAVES = 16;
+const DRAWER_FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function initMobileDrawer() {
   const toggleBtn = document.getElementById('btnMobileMenu');
@@ -20,28 +21,43 @@ function initMobileDrawer() {
   const backdrop = document.getElementById('mobileDrawerBackdrop');
   if (!toggleBtn || !drawer) return;
 
-  const setOpen = (open) => {
+  const setOpen = (open, { restoreFocus = true } = {}) => {
     drawer.hidden = !open;
     if (backdrop) backdrop.hidden = !open;
     toggleBtn.setAttribute('aria-expanded', String(open));
     document.body.style.overflow = open ? 'hidden' : '';
     if (open) {
       closeBtn?.focus();
-    } else {
+    } else if (restoreFocus) {
       toggleBtn.focus();
     }
   };
 
   toggleBtn.addEventListener('click', () => setOpen(drawer.hidden));
-  closeBtn?.addEventListener('click', () => setOpen(false));
-  backdrop?.addEventListener('click', () => setOpen(false));
+  closeBtn?.addEventListener('click', () => setOpen(false, { restoreFocus: true }));
+  backdrop?.addEventListener('click', () => setOpen(false, { restoreFocus: true }));
 
   drawer.addEventListener('click', (event) => {
-    if (event.target.closest('a')) setOpen(false);
+    if (event.target.closest('a')) setOpen(false, { restoreFocus: false });
+  });
+
+  drawer.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || drawer.hidden) return;
+    const focusables = Array.from(drawer.querySelectorAll(DRAWER_FOCUSABLE)).filter((elNode) => !elNode.hidden);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !drawer.hidden) setOpen(false);
+    if (event.key === 'Escape' && !drawer.hidden) setOpen(false, { restoreFocus: true });
   });
 }
 
@@ -513,7 +529,7 @@ function initPublicRidesFeed() {
               el('div', { className: 'public-ride-meta' }, metaChildren),
               el('a', {
                 className: 'public-ride-link',
-                href: ride.url || `/rodadas/${encodeURIComponent(String(ride.slug || ''))}`
+                href: safeHttpUrl(ride.url) || `/rodadas/${encodeURIComponent(String(ride.slug || ''))}`
               }, ['Ver recorrido y unirme →'])
             ])
           );
