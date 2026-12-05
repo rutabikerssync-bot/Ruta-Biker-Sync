@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "0.2.7",
+  "versionCode": 10,
+  "versionName": "0.2.8",
   "apkFile": "ruta-biker-sync.apk",
-  "releaseNotes": "Velocimetro HUD transparente desplegable al tocar km/h; etiquetas translucidas en el mapa; kilometraje real en solitario y convoy sincronizado con Soporte; respuestas oficiales de Soporte visibles en la app; cabeceras corregidas en Rodadas y Boveda (~62 MB).",
+  "releaseNotes": "Nuevo modulo Garage estilo Moto-Maintain: indicadores de vida util con anillos %, linea de tiempo de proximos mantenimientos por prioridad, ficha detallada por componente, registro rapido de tanqueos e historial de gastos; mas velocimetro transparente, km reales y Soporte bidireccional (~62 MB).",
   "mandatory": false
 }
