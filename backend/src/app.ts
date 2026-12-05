@@ -12,7 +12,7 @@ import fastifyStatic from '@fastify/static';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { DbExecutor, RlsDbExecutor } from './db/pool.js';
 import { parseBytea } from './db/bytea.js';
@@ -83,7 +83,7 @@ import {
   verifyRideSummarySignature,
   type RideSummaryData
 } from './lib/credentials.js';
-import { mapRideRosterRows } from './lib/rideRoster.js';
+import { mapRideRosterRows, type RideRosterRow } from './lib/rideRoster.js';
 import {
   FakePlayBillingVerifier,
   defaultFakePlayVerifier,
@@ -595,7 +595,6 @@ export async function buildApp({
   // Guardia administrativa unificada (compartida entre /v1/admin/*, /v1/ops/* y certificaciones)
   const adminLockoutTracker = new AdminAuthLockoutTracker();
   const revokedAdminSessionJtis = new Set<string>();
-  const MAX_REVOKED_ADMIN_SESSIONS = 1000;
   const requireAdminAuth = createAdminAuthGuard({
     env,
     tracker: adminLockoutTracker,
@@ -607,6 +606,44 @@ export async function buildApp({
     tracker: adminLockoutTracker,
     unauthorizedErrorCode: 'UNAUTHORIZED_OPS',
     revokedSessionJtis: revokedAdminSessionJtis
+  });
+
+  // Manejador global de errores: evita filtrar mensajes internos de SQL o trazas al cliente.
+  app.setErrorHandler((err, req, reply) => {
+    const pgCode =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : undefined;
+    if (pgCode === '22P02') {
+      return reply.code(400).send({
+        error: 'INVALID_IDENTIFIER',
+        message: 'Identificador o formato de parámetro inválido'
+      });
+    }
+
+    const statusCode =
+      err &&
+      typeof err === 'object' &&
+      'statusCode' in err &&
+      typeof (err as { statusCode?: unknown }).statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 500;
+
+    if (statusCode >= 400 && statusCode < 500) {
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : 'BAD_REQUEST';
+      const message =
+        err instanceof Error && err.message ? err.message : 'Solicitud inválida';
+      return reply.code(statusCode).send({ error: code, message });
+    }
+
+    req.log.error({ err, route: req.routeOptions?.url ?? req.url }, 'unhandled_request_error');
+    return reply.code(statusCode >= 500 && statusCode <= 599 ? statusCode : 500).send({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Error interno del servidor'
+    });
   });
 
   // Gate del piloto: si hay claves configuradas, todo /v1/* no exento exige x-rbs-pilot-key vigente
@@ -1042,7 +1079,7 @@ export async function buildApp({
   app.post('/v1/auth/login', handleLoginOrRegister);
   app.post('/v1/auth/register', handleLoginOrRegister);
 
-  // Rotación de refresh token (OWASP: cada refresh invalida el token anterior y emite uno nuevo)
+  // Rotación de refresh token (OWASP: cada refresh invalida atómicamente el anterior y emite uno nuevo)
   app.post('/v1/auth/refresh', async (req, reply) => {
     const parsed = RefreshTokenBodySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1055,14 +1092,37 @@ export async function buildApp({
     }
 
     const tokenHash = hashRefreshToken(refreshToken);
-    const rowRes = await db.query(
-      `SELECT token_hash, user_id, expires_at, revoked_at, replaced_by_hash
-       FROM refresh_tokens WHERE token_hash = $1`,
+    const rowRes = await db.query<{
+      token_hash: string;
+      user_id: string;
+      expires_at: string | Date;
+      revoked_at: string | Date | null;
+      replaced_by_hash: string | null;
+      user_status: string;
+    }>(
+      `SELECT rt.token_hash, rt.user_id, rt.expires_at, rt.revoked_at, rt.replaced_by_hash,
+              u.status AS user_status
+       FROM refresh_tokens rt
+       JOIN users u ON u.id = rt.user_id
+       WHERE rt.token_hash = $1`,
       [tokenHash]
     );
     const stored = rowRes.rows[0];
     if (!stored) {
       return reply.code(401).send({ error: 'REFRESH_TOKEN_NOT_FOUND' });
+    }
+
+    // Cuentas suspendidas o eliminadas no pueden renovar sesiones.
+    if (stored.user_status !== 'active') {
+      await db.query(
+        `UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [stored.user_id]
+      );
+      return reply.code(403).send({
+        error: 'ACCOUNT_INACTIVE',
+        status: stored.user_status,
+        message: 'Tu cuenta no se encuentra activa'
+      });
     }
 
     // Detección de robo/reuso de refresh token ya rotado: revoca todos los tokens activos del usuario
@@ -1085,18 +1145,31 @@ export async function buildApp({
     const newAccess = issueSessionToken(String(stored.user_id), 'access');
     const newRefresh = issueSessionToken(String(stored.user_id), 'refresh');
 
-    await db.query(
-      `UPDATE refresh_tokens
-       SET revoked_at = now(), replaced_by_hash = $1
-       WHERE token_hash = $2`,
-      [newRefresh.tokenHash, tokenHash]
+    // Rotación atómica en un único CTE modificador: revoca el token previo e inserta el nuevo
+    // en la misma sentencia para eliminar toda ventana entre UPDATE e INSERT ante replay concurrente.
+    const rotateRes = await db.query<{ token_hash: string }>(
+      `WITH rotated AS (
+         UPDATE refresh_tokens
+         SET revoked_at = now(), replaced_by_hash = $1
+         WHERE token_hash = $2 AND revoked_at IS NULL
+         RETURNING token_hash
+       )
+       INSERT INTO refresh_tokens (token_hash, user_id, expires_at)
+       SELECT $1, $3, $4
+       FROM rotated
+       RETURNING token_hash`,
+      [newRefresh.tokenHash, tokenHash, stored.user_id, newRefresh.expiresAtIso]
     );
-
-    await db.query(
-      `INSERT INTO refresh_tokens (token_hash, user_id, expires_at)
-       VALUES ($1, $2, $3)`,
-      [newRefresh.tokenHash, stored.user_id, newRefresh.expiresAtIso]
-    );
+    if (rotateRes.rows.length === 0) {
+      await db.query(
+        `UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [stored.user_id]
+      );
+      return reply.code(401).send({
+        error: 'REFRESH_TOKEN_REUSED',
+        message: 'Token de refresco ya utilizado o revocado; sesión invalidada por seguridad'
+      });
+    }
 
     return reply.code(200).send({
       accessToken: newAccess.token,
@@ -1533,6 +1606,9 @@ export async function buildApp({
   // GET /v1/users/photo/:id — Obtener foto de perfil con ETag y Cache-Control
   app.get('/v1/users/photo/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_USER_ID' });
+    }
     const res = await db.query(`SELECT photo_blob FROM users WHERE id = $1`, [id]);
     if (res.rows.length === 0 || !res.rows[0].photo_blob) {
       return reply.code(404).send({ error: 'PHOTO_NOT_FOUND' });
@@ -1586,6 +1662,9 @@ export async function buildApp({
   // GET /v1/users/motorcycle-photo/:id — Obtener foto de la moto con ETag y Cache-Control
   app.get('/v1/users/motorcycle-photo/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_USER_ID' });
+    }
     const res = await db.query(`SELECT motorcycle_photo_blob FROM users WHERE id = $1`, [id]);
     if (res.rows.length === 0 || !res.rows[0].motorcycle_photo_blob) {
       return reply.code(404).send({ error: 'PHOTO_NOT_FOUND' });
@@ -4490,6 +4569,7 @@ export async function buildApp({
     await Promise.all([
       db.query(`DELETE FROM fcm_tokens WHERE user_id = $1`, [uid]),
       db.query(`DELETE FROM ephemeral_telemetry WHERE user_id = $1`, [uid]),
+      db.query(`DELETE FROM ride_telemetry_events WHERE user_id = $1`, [uid]),
       db.query(`DELETE FROM vault_items WHERE user_id = $1`, [uid]),
       db.query(`DELETE FROM user_bike_garage WHERE user_id = $1`, [uid])
     ]);
@@ -4685,6 +4765,44 @@ export async function buildApp({
   });
 
   app.post('/v1/play/rtdn', async (req, reply) => {
+    const rtdnSecret = env.PLAY_RTDN_WEBHOOK_SECRET?.trim();
+    if (isProduction && !rtdnSecret) {
+      return reply.code(503).send({
+        error: 'RTDN_WEBHOOK_NOT_CONFIGURED',
+        message: 'El secreto del webhook RTDN no está configurado en producción'
+      });
+    }
+    if (rtdnSecret) {
+      const authHeader = req.headers.authorization;
+      const bearerToken =
+        typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : '';
+      const headerToken =
+        typeof req.headers['x-rtdn-secret'] === 'string'
+          ? req.headers['x-rtdn-secret'].trim()
+          : '';
+      const queryToken =
+        typeof (req.query as { token?: unknown } | undefined)?.token === 'string'
+          ? String((req.query as { token?: string }).token).trim()
+          : '';
+      const candidates = [headerToken, bearerToken, queryToken].filter((v) => v.length > 0);
+      const expectedDigest = createHash('sha256').update(rtdnSecret, 'utf8').digest();
+      let matched = false;
+      for (const candidate of candidates) {
+        const candidateDigest = createHash('sha256').update(candidate, 'utf8').digest();
+        if (timingSafeEqual(candidateDigest, expectedDigest)) {
+          matched = true;
+        }
+      }
+      if (!matched) {
+        return reply.code(401).send({
+          error: 'UNAUTHORIZED_RTDN_WEBHOOK',
+          message: 'Credencial de webhook RTDN inválida o ausente'
+        });
+      }
+    }
+
     const parsed = RtdnWebhookSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -4692,23 +4810,21 @@ export async function buildApp({
     const { messageId, purchaseToken, productId, notificationType, eventTimestampIso } =
       parsed.data;
 
-    // 1. Idempotencia estricta sobre la tabla `play_events` (BACKEND_LICENSING.md §§4, 6.3)
-    const existingEvt = await db.query(
-      `SELECT message_id FROM play_events WHERE message_id = $1`,
-      [messageId]
+    // 1. Idempotencia estricta y atómica sobre la tabla `play_events` (BACKEND_LICENSING.md §§4, 6.3)
+    const insertedEvt = await db.query<{ message_id: string }>(
+      `INSERT INTO play_events (message_id, payload)
+       VALUES ($1, $2)
+       ON CONFLICT (message_id) DO NOTHING
+       RETURNING message_id`,
+      [messageId, JSON.stringify(parsed.data)]
     );
-    if (existingEvt.rows.length > 0) {
+    if (insertedEvt.rows.length === 0) {
       return reply.code(200).send({
         messageId,
         status: 'duplicate_ignored',
         idempotent: true
       });
     }
-
-    await db.query(
-      `INSERT INTO play_events (message_id, payload) VALUES ($1, $2)`,
-      [messageId, JSON.stringify(parsed.data)]
-    );
 
     const subRes = await db.query(
       `SELECT id, user_id, kind, play_product_id, state, current_period_end, grace_until, auto_renewing, assigned_group_id
@@ -5165,21 +5281,31 @@ export async function buildApp({
       return reply.code(400).send({ error: 'EMPTY_EVENTS' });
     }
 
+    const ALLOWED_TELEMETRY_EVENT_TYPES = new Set([
+      'PERSONAL_KM',
+      'MESH_KM',
+      'RELAY_COUNT',
+      'SOS_ASSIST'
+    ]);
     const MAX_EVENT_METERS = 2_000_000; // tope anti-abuso: 2 000 km por evento
     const MAX_BONUS_XP = 500;
 
-    let totalPersonalKmDelta = 0;
-    let totalXpDelta = 0;
-    let accepted = 0;
-    let duplicated = 0;
+    interface ValidatedTelemetryEvent {
+      eventId: string;
+      eventType: string;
+      value: number;
+      deltaKm: number;
+      deltaXp: number;
+    }
 
+    const normalizedEvents: ValidatedTelemetryEvent[] = [];
     for (const ev of events) {
       const eventId = String(ev?.eventId ?? '').trim();
       const eventType = String(ev?.eventType ?? '').trim().toUpperCase();
       const rawValue = Math.floor(Number(ev?.value ?? 0));
       if (!Number.isFinite(rawValue) || rawValue < 0) continue;
       const value = Math.min(rawValue, MAX_EVENT_METERS);
-      if (!eventId || eventId.length > 128 || !eventType) continue;
+      if (!eventId || eventId.length > 128 || !ALLOWED_TELEMETRY_EVENT_TYPES.has(eventType)) continue;
 
       let deltaKm = 0;
       let deltaXp = 0;
@@ -5195,47 +5321,92 @@ export async function buildApp({
       } else if (eventType === 'SOS_ASSIST') {
         deltaXp = Math.max(0, Math.min(200, value * 10));
       }
-
-      const ins = await db.query(
-        `INSERT INTO ride_telemetry_events (event_id, ride_id, user_id, event_type, value, xp_awarded)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (event_id) DO NOTHING
-         RETURNING event_id`,
-        [eventId, rideIdParam, uid, eventType, value, deltaXp]
-      );
-      if (ins.rows.length === 0) {
-        duplicated += 1;
-        continue;
-      }
-      accepted += 1;
-      totalPersonalKmDelta += deltaKm;
-      totalXpDelta += deltaXp;
+      normalizedEvents.push({ eventId, eventType, value, deltaKm, deltaXp });
     }
 
-    const rawBonusXp = Math.floor(Number(body.xpEarned ?? 0));
-    const bonusXp = accepted > 0 && Number.isFinite(rawBonusXp)
-      ? Math.max(0, Math.min(MAX_BONUS_XP, rawBonusXp))
-      : 0;
-    const xpToApply = totalXpDelta + bonusXp;
+    if (normalizedEvents.length === 0) {
+      return reply.code(400).send({ error: 'INVALID_EVENTS' });
+    }
 
-    if (accepted > 0 && (totalPersonalKmDelta > 0 || xpToApply > 0)) {
-      await db.query(
-        `INSERT INTO rank_progress (user_id, valid_rides, total_km, xp)
-         VALUES ($1, 0, $2, $3)
-         ON CONFLICT (user_id) DO UPDATE
-           SET total_km = rank_progress.total_km + EXCLUDED.total_km,
-               xp = rank_progress.xp + EXCLUDED.xp`,
-        [uid, totalPersonalKmDelta, xpToApply]
-      );
+    const applyTelemetry = async (tx: Pick<DbExecutor, 'query'>) => {
+      let totalPersonalKmDelta = 0;
+      let totalXpDelta = 0;
+      let accepted = 0;
+      let duplicated = 0;
+
+      for (const item of normalizedEvents) {
+        const ins = await tx.query<{ event_id: string }>(
+          `INSERT INTO ride_telemetry_events (event_id, ride_id, user_id, event_type, value, xp_awarded)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (event_id) DO NOTHING
+           RETURNING event_id`,
+          [item.eventId, rideIdParam, uid, item.eventType, item.value, item.deltaXp]
+        );
+        if (ins.rows.length === 0) {
+          duplicated += 1;
+          continue;
+        }
+        accepted += 1;
+        totalPersonalKmDelta += item.deltaKm;
+        totalXpDelta += item.deltaXp;
+      }
+
+      const rawBonusXp = Math.floor(Number(body.xpEarned ?? 0));
+      const bonusXp = accepted > 0 && Number.isFinite(rawBonusXp)
+        ? Math.max(0, Math.min(MAX_BONUS_XP, rawBonusXp))
+        : 0;
+      const xpToApply = totalXpDelta + bonusXp;
+
+      if (accepted > 0 && (totalPersonalKmDelta > 0 || xpToApply > 0)) {
+        await tx.query(
+          `INSERT INTO rank_progress (user_id, valid_rides, total_km, xp)
+           VALUES ($1, 0, $2, $3)
+           ON CONFLICT (user_id) DO UPDATE
+             SET total_km = rank_progress.total_km + EXCLUDED.total_km,
+                 xp = rank_progress.xp + EXCLUDED.xp`,
+          [uid, totalPersonalKmDelta, xpToApply]
+        );
+      }
+
+      return {
+        accepted,
+        duplicated,
+        totalPersonalKmDelta,
+        xpToApply
+      };
+    };
+
+    let result: { accepted: number; duplicated: number; totalPersonalKmDelta: number; xpToApply: number };
+    if (typeof db.connect === 'function') {
+      const client = (await db.connect()) as unknown as import('pg').PoolClient;
+      let destroyClient = false;
+      try {
+        await client.query('BEGIN');
+        result = await applyTelemetry(client);
+        await client.query('COMMIT');
+      } catch (err) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          destroyClient = true;
+        }
+        throw err;
+      } finally {
+        if (typeof client.release === 'function') {
+          client.release(destroyClient);
+        }
+      }
+    } else {
+      result = await applyTelemetry(db);
     }
 
     return reply.code(200).send({
       ok: true,
       rideId: rideIdParam,
-      accepted,
-      duplicated,
-      totalKmDelta: Number(totalPersonalKmDelta.toFixed(3)),
-      xpDelta: xpToApply
+      accepted: result.accepted,
+      duplicated: result.duplicated,
+      totalKmDelta: Number(result.totalPersonalKmDelta.toFixed(3)),
+      xpDelta: result.xpToApply
     });
   });
 
@@ -5465,7 +5636,7 @@ export async function buildApp({
     const ride = rideRes.rows[0];
     if (!ride) return reply.code(404).send({ error: 'RIDE_NOT_FOUND' });
 
-    const partRes = await db.query(
+    const partRes = await db.query<RideRosterRow>(
       `SELECT rp.user_id, rp.group_id, rp.status_kind, rp.ride_role,
               u.display_name, u.photo_url, u.map_color, u.bike_model
        FROM ride_participants rp
@@ -6103,6 +6274,7 @@ export async function buildApp({
 
   app.get('/v1/admin/groups/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const details = await getAdminGroupDetails(db, id, listLimitOf(req));
     if (!details) return reply.code(404).send({ error: 'GROUP_NOT_FOUND' });
     return details;
@@ -6110,6 +6282,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/groups/:id/status', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as { status?: 'active' | 'suspended'; reason?: string; adminEmail?: string };
     if (!body.status || !['active', 'suspended'].includes(body.status)) {
       return reply.code(400).send({ error: 'INVALID_STATUS' });
@@ -6121,6 +6294,7 @@ export async function buildApp({
 
   app.post('/v1/admin/groups/:id/extend-grace', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as { extraDays?: number; reason?: string; adminEmail?: string };
     const extraDays = body.extraDays && body.extraDays > 0 ? body.extraDays : 7;
     const success = await extendGroupGracePeriod(db, id, extraDays, body.adminEmail ?? 'admin@rutabikersync.com', body.reason ?? 'Prórroga autorizada por soporte');
@@ -6138,6 +6312,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/users/:id/status', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as { status?: 'active' | 'suspended'; reason?: string; adminEmail?: string };
     if (!body.status || !['active', 'suspended'].includes(body.status)) {
       return reply.code(400).send({ error: 'INVALID_STATUS' });
@@ -6157,6 +6332,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/support/reports/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as {
       resolution?: 'warning' | 'muted' | 'ride_removed' | 'group_removed' | 'platform_suspended';
       adminEmail?: string;
@@ -6180,6 +6356,7 @@ export async function buildApp({
 
   app.get('/v1/admin/support/reports/app/:id/screenshot', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const screenshot = await getAppSupportReportScreenshot(db, id);
     if (!screenshot) return reply.code(404).send({ error: 'SCREENSHOT_NOT_FOUND' });
     reply.header('Cache-Control', 'private, no-store');
@@ -6188,6 +6365,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/support/reports/app/:id/status', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = (req.body ?? {}) as { status?: string; adminEmail?: string };
     const allowed = ['open', 'in_progress', 'resolved', 'closed'];
     if (!body.status || !allowed.includes(body.status)) {
@@ -6207,14 +6385,23 @@ export async function buildApp({
 
   app.post('/v1/admin/support/reports/app/:id/reply', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_ID' });
+    }
     const body = (req.body ?? {}) as { reply?: string; status?: string; adminEmail?: string };
     const replyText = typeof body.reply === 'string' ? body.reply.trim() : '';
     if (replyText.length < 2 || replyText.length > 3000) {
       return reply.code(400).send({ error: 'INVALID_REPLY' });
     }
     const allowed = ['open', 'in_progress', 'resolved', 'closed'];
+    if (body.status !== undefined && body.status !== '' && !allowed.includes(body.status)) {
+      return reply.code(400).send({ error: 'INVALID_STATUS' });
+    }
     const nextStatus = body.status && allowed.includes(body.status) ? body.status : undefined;
-    const adminEmail = body.adminEmail ?? 'admin@rutabikersync.com';
+    const adminEmail =
+      typeof body.adminEmail === 'string' && body.adminEmail.trim()
+        ? body.adminEmail.trim().slice(0, 160)
+        : 'admin@rutabikersync.com';
     const updated = await replyToAppSupportReport(db, id, replyText, adminEmail, nextStatus);
     if (!updated) return reply.code(404).send({ error: 'REPORT_NOT_FOUND' });
     await logAdminAction(db, {
@@ -6259,6 +6446,7 @@ export async function buildApp({
 
   app.get('/v1/admin/support/tickets/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const details = await getSupportTicketDetails(db, id, listLimitOf(req));
     if (!details) return reply.code(404).send({ error: 'TICKET_NOT_FOUND' });
     return details;
@@ -6266,6 +6454,7 @@ export async function buildApp({
 
   app.post('/v1/admin/support/tickets/:id/messages', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const body = req.body as {
       senderId: string;
       isAdmin?: boolean;
@@ -6322,6 +6511,7 @@ export async function buildApp({
 
   app.patch('/v1/admin/promo-banners/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const parsed = PromoBannerUpdateSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -6333,6 +6523,7 @@ export async function buildApp({
 
   app.delete('/v1/admin/promo-banners/:id', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) return reply.code(400).send({ error: 'INVALID_ID' });
     const deleted = await deletePromoBanner(db, id);
     if (!deleted) return reply.code(404).send({ error: 'PROMO_BANNER_NOT_FOUND' });
     return { deleted: true, id };

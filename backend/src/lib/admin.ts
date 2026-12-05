@@ -145,7 +145,7 @@ export async function logAdminAction(
     action: string;
     targetType: string;
     targetId?: string;
-    details?: Record<string, any>;
+    details?: Record<string, unknown>;
     ipAddress?: string;
   }
 ): Promise<void> {
@@ -1096,7 +1096,7 @@ export async function replyToAppSupportReport(
     id: String(row.id),
     status: String(row.status),
     adminReply: String(row.admin_reply),
-    repliedAt: String(row.replied_at)
+    repliedAt: row.replied_at instanceof Date ? row.replied_at.toISOString() : String(row.replied_at)
   };
 }
 

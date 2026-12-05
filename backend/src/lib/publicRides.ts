@@ -10,7 +10,49 @@ import { randomBytes } from 'node:crypto';
 import type { DbExecutor, RlsDbExecutor } from '../db/pool.js';
 import { withUserDb } from '../db/withUserDb.js';
 
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
+
+export interface PublicRideClubView {
+  name: string;
+  logoUrl: string | null;
+  facebookUrl: string | null;
+  instagramUrl: string | null;
+  whatsappGroupUrl: string | null;
+}
+
+export interface PublicRideProjection {
+  slug: string;
+  title: string;
+  description: string | null;
+  startsAt: unknown;
+  endsAt: unknown;
+  status: string;
+  club: PublicRideClubView;
+  captain: { alias: string };
+  meetingPointName: string | null;
+  destinationName: string | null;
+  difficulty: string | null;
+  maxParticipants: number | null;
+  requirements: string | null;
+  estimatedDistanceKm: number | null;
+  estimatedDurationMin: number | null;
+  routeGeojson: unknown;
+  stops: unknown[];
+  confirmedParticipants: unknown[];
+  joinPath: string;
+}
+
+export interface PublicRideCard {
+  slug: string;
+  title: string;
+  startsAt: unknown;
+  clubName: string;
+  countryCode: string | null;
+  meetingPointName: string | null;
+  destinationName: string | null;
+  estimatedDistanceKm: number | null;
+  url: string;
+}
 
 export interface PublicRideRouteRow {
   id: string;
@@ -209,50 +251,52 @@ function safeJson(value: unknown): unknown {
 }
 
 /** Proyección pública: lista blanca. No existe campo de teléfono, correo ni GPS en vivo. */
-export function toPublicRideProjection(row: Row) {
+export function toPublicRideProjection(row: Row): PublicRideProjection {
   const geojson = safeJson(row.route_geojson);
   const stops = safeJson(row.stops_json);
   const participants = safeJson(row.confirmed_participants);
+  const slug = String(row.slug ?? '');
   return {
-    slug: row.slug,
-    title: row.title,
-    description: row.description ?? null,
+    slug,
+    title: String(row.title ?? ''),
+    description: row.description == null ? null : String(row.description),
     startsAt: row.starts_at ?? null,
     endsAt: row.ends_at ?? null,
-    status: row.status,
+    status: String(row.status ?? ''),
     club: {
-      name: row.club_name,
-      logoUrl: row.club_logo_url ?? null,
-      facebookUrl: row.club_facebook_url ?? null,
-      instagramUrl: row.club_instagram_url ?? null,
-      whatsappGroupUrl: row.club_whatsapp_group_url ?? null
+      name: String(row.club_name ?? ''),
+      logoUrl: row.club_logo_url == null ? null : String(row.club_logo_url),
+      facebookUrl: row.club_facebook_url == null ? null : String(row.club_facebook_url),
+      instagramUrl: row.club_instagram_url == null ? null : String(row.club_instagram_url),
+      whatsappGroupUrl: row.club_whatsapp_group_url == null ? null : String(row.club_whatsapp_group_url)
     },
-    captain: { alias: row.captain_alias },
-    meetingPointName: row.meeting_point_name ?? null,
-    destinationName: row.destination_name ?? null,
-    difficulty: row.difficulty ?? null,
-    maxParticipants: row.max_participants ?? null,
-    requirements: row.requirements ?? null,
+    captain: { alias: String(row.captain_alias ?? '') },
+    meetingPointName: row.meeting_point_name == null ? null : String(row.meeting_point_name),
+    destinationName: row.destination_name == null ? null : String(row.destination_name),
+    difficulty: row.difficulty == null ? null : String(row.difficulty),
+    maxParticipants: row.max_participants == null ? null : Number(row.max_participants),
+    requirements: row.requirements == null ? null : String(row.requirements),
     estimatedDistanceKm: row.estimated_distance_km == null ? null : Number(row.estimated_distance_km),
-    estimatedDurationMin: row.estimated_duration_min ?? null,
+    estimatedDurationMin: row.estimated_duration_min == null ? null : Number(row.estimated_duration_min),
     routeGeojson: geojson,
     stops: Array.isArray(stops) ? stops : [],
     confirmedParticipants: Array.isArray(participants) ? participants : [],
-    joinPath: `/rodadas/${encodeURIComponent(row.slug)}/join`
+    joinPath: `/rodadas/${encodeURIComponent(slug)}/join`
   };
 }
 
-export function toPublicRideCard(row: Row) {
+export function toPublicRideCard(row: Row): PublicRideCard {
+  const slug = String(row.slug ?? '');
   return {
-    slug: row.slug,
-    title: row.title,
+    slug,
+    title: String(row.title ?? ''),
     startsAt: row.starts_at ?? null,
-    clubName: row.club_name,
+    clubName: String(row.club_name ?? ''),
     countryCode: row.country_code ? String(row.country_code).trim().toUpperCase() : null,
-    meetingPointName: row.meeting_point_name ?? null,
-    destinationName: row.destination_name ?? null,
+    meetingPointName: row.meeting_point_name == null ? null : String(row.meeting_point_name),
+    destinationName: row.destination_name == null ? null : String(row.destination_name),
     estimatedDistanceKm: row.estimated_distance_km == null ? null : Number(row.estimated_distance_km),
-    url: `/rodadas/${encodeURIComponent(row.slug)}`
+    url: `/rodadas/${encodeURIComponent(slug)}`
   };
 }
 

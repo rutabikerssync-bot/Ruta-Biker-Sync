@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { verifyAdminAccess } from './admin.js';
 import {
+  ADMIN_CSRF_HEADER_NAME,
   ADMIN_SESSION_COOKIE_NAME,
   AdminAuthLockoutTracker,
   buildAdminSessionCookieHeader,
@@ -9,7 +10,8 @@ import {
   extractAdminKeyFromRequest,
   issueAdminSession,
   parseCookieHeader,
-  verifyAdminSessionCookie
+  verifyAdminSessionCookie,
+  verifyCsrfTokenConstantTime
 } from './adminAuth.js';
 
 const AdminSessionBodySchema = z.object({
@@ -72,11 +74,30 @@ export function registerAdminSessionRoutes(
   });
 
   app.delete('/v1/admin/session', async (req, reply) => {
+    const fetchSite = req.headers['sec-fetch-site'];
+    if (typeof fetchSite === 'string' && fetchSite.toLowerCase() === 'cross-site') {
+      return reply.code(403).send({
+        error: 'CROSS_SITE_LOGOUT_FORBIDDEN',
+        message: 'No se permite cerrar la sesión administrativa desde un origen externo'
+      });
+    }
+
     const cookies = parseCookieHeader(req.headers.cookie);
     const cookieVal = cookies[ADMIN_SESSION_COOKIE_NAME];
     if (cookieVal) {
       const verified = verifyAdminSessionCookie(cookieVal, env.ADMIN_API_KEY);
       if (verified) {
+        const providedCsrf = req.headers[ADMIN_CSRF_HEADER_NAME];
+        const isSameOriginFetch = typeof fetchSite === 'string' && fetchSite.toLowerCase() === 'same-origin';
+        const hasValidCsrf =
+          providedCsrf !== undefined && verifyCsrfTokenConstantTime(providedCsrf, verified.csrf);
+        const csrfRequiredAndMissing = providedCsrf === undefined && !isSameOriginFetch;
+        if (csrfRequiredAndMissing || (providedCsrf !== undefined && !hasValidCsrf)) {
+          return reply.code(403).send({
+            error: 'INVALID_CSRF_TOKEN',
+            message: 'Token CSRF inválido o ausente para cerrar la sesión administrativa'
+          });
+        }
         if (revokedSessionJtis.size >= MAX_REVOKED_SESSIONS) {
           const oldest = revokedSessionJtis.values().next().value;
           if (oldest !== undefined) revokedSessionJtis.delete(oldest);

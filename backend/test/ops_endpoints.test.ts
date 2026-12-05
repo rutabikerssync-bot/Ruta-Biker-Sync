@@ -27,9 +27,10 @@ describe('Módulo Ops — /v1/ops/*', () => {
   let supportTicketId: string;
 
   beforeAll(async () => {
+    // Misma salvaguarda que createPgPool: cualquier BD de pruebas salvo la principal "rbs".
     const dbName = new URL(TEST_DB_URL).pathname.replace(/^\//, '');
-    if (dbName !== 'rbs_test') {
-      throw new Error(`[ops test] PG_TEST_URL debe apuntar a rbs_test, no a "${dbName}"`);
+    if (!dbName.startsWith('rbs_test')) {
+      throw new Error(`[ops test] PG_TEST_URL debe apuntar a una BD rbs_test*, no a "${dbName}"`);
     }
     db = createPgPool(TEST_DB_URL);
     await db.query('SELECT 1');
@@ -114,7 +115,8 @@ describe('Módulo Ops — /v1/ops/*', () => {
     }
   });
 
-  const protectedRoutes: Array<{ method: 'GET' | 'POST'; url: string; body?: unknown }> = [
+  // Se construye dentro del test: los ids se asignan en beforeAll, no al declarar el describe.
+  const protectedRoutes = (): Array<{ method: 'GET' | 'POST'; url: string; body?: unknown }> => [
     { method: 'GET', url: '/v1/ops/health' },
     { method: 'GET', url: '/v1/ops/metrics' },
     { method: 'GET', url: '/v1/ops/alerts' },
@@ -127,8 +129,10 @@ describe('Módulo Ops — /v1/ops/*', () => {
   ];
 
   it('protege TODAS las rutas /v1/ops/* con ADMIN_API_KEY', async () => {
-    for (let i = 0; i < protectedRoutes.length; i += 1) {
-      const route = protectedRoutes[i];
+    const routes = protectedRoutes();
+    for (let i = 0; i < routes.length; i += 1) {
+      const route = routes[i];
+      expect(route.url, 'la ruta no debe contener ids sin inicializar').not.toContain('undefined');
       const probeIp = `198.51.100.${i + 10}`;
       const withoutKey = await app.inject({
         method: route.method,

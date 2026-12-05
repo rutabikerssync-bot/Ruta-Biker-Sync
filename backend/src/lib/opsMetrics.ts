@@ -22,6 +22,8 @@ const MAX_SAMPLES = 20_000;
 const MAX_ROUTE_SAMPLES = 2_000;
 const MAX_ROUTES = 200;
 export const MAX_RECENT_ERRORS = 50;
+const MAX_ERROR_ROUTE_LENGTH = 160;
+const UNMATCHED_ROUTE_LABEL = '<unmatched>';
 const UUID_V4_LOOSE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type OpsErrorCategory = 'expected' | 'unexpected' | 'client';
@@ -376,16 +378,21 @@ export function registerOpsMetrics(app: FastifyInstance): OpsMetricsCollector {
     errorCodes.delete(req);
     if (begin === undefined) return;
     const durationMs = Math.round((Number(process.hrtime.bigint() - begin) / 1_000_000) * 100) / 100;
-    const route = req.routeOptions?.url ?? req.url.split('?')[0] ?? 'unknown';
-    collector.record(durationMs, reply.statusCode, route);
+    const matchedRoute = req.routeOptions?.url;
+    const metricRoute = matchedRoute ?? UNMATCHED_ROUTE_LABEL;
+    collector.record(durationMs, reply.statusCode, metricRoute);
 
     const category = classifyErrorCategory(reply.statusCode);
     if (category) {
+      const diagnosticRoute = (matchedRoute ?? req.url.split('?')[0] ?? 'unknown').slice(
+        0,
+        MAX_ERROR_ROUTE_LENGTH
+      );
       const { userId, userSource } = resolveDiagnosticUser(req.headers);
       const event: OpsErrorEvent = {
         at: new Date().toISOString(),
         method: req.method,
-        route,
+        route: diagnosticRoute,
         statusCode: reply.statusCode,
         category,
         errorCode,

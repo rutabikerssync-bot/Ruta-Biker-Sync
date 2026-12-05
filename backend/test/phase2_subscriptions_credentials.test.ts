@@ -156,6 +156,7 @@ describe('Fase 2 (Bloques 2.1 y 2.2) — Ajustes de Seguridad, P7, Máquina de 6
     const limitedApp = await buildApp({
       db,
       scryptLimiter: tinyLimiter,
+      scryptOptions: { N: 1024, r: 8, p: 1 },
       trustProxy: false
     });
 

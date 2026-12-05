@@ -575,10 +575,11 @@ export function canonicalRideSummaryString(data: RideSummaryData): string {
 }
 
 export function toEd25519PublicKey(rawOrSpki: string | Buffer): KeyObject {
+  if (typeof rawOrSpki === 'string' && rawOrSpki.includes('-----BEGIN')) {
+    return createPublicKey({ key: rawOrSpki, format: 'pem' });
+  }
   let buf: Buffer = typeof rawOrSpki === 'string'
-    ? (rawOrSpki.includes('-----BEGIN')
-        ? Buffer.from(rawOrSpki, 'utf8')
-        : (rawOrSpki.length === 64 ? Buffer.from(rawOrSpki, 'hex') : Buffer.from(rawOrSpki, 'base64')))
+    ? (rawOrSpki.length === 64 ? Buffer.from(rawOrSpki, 'hex') : Buffer.from(rawOrSpki, 'base64'))
     : rawOrSpki;
 
   if (buf.length === 32) {
