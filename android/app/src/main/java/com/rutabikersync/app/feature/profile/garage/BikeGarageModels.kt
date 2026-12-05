@@ -145,6 +145,7 @@ enum class FaultStatus(val label: String) {
 
 @Serializable
 enum class ExpenseCategory(val label: String) {
+    FUEL("Combustible / Tanqueo"),
     MAINTENANCE("Mantenimiento"),
     PARTS("Repuestos"),
     TIRES("Neumáticos"),

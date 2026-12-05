@@ -42,7 +42,10 @@ import com.rutabikersync.app.feature.profile.garage.BikeGarageRepository
 import com.rutabikersync.app.feature.profile.garage.BikeGarageState
 import com.rutabikersync.app.feature.profile.garage.ComponentEvaluation
 import com.rutabikersync.app.feature.profile.garage.CoolingType
+import com.rutabikersync.app.feature.profile.garage.ExpenseCategory
 import com.rutabikersync.app.feature.profile.garage.FaultStatus
+import com.rutabikersync.app.feature.profile.garage.GarageComponentInsight
+import com.rutabikersync.app.feature.profile.garage.GarageDashboardMetrics
 import com.rutabikersync.app.feature.profile.garage.GarageStatus
 import java.time.LocalDate
 import java.util.Locale
@@ -55,14 +58,73 @@ fun BikeGarageSection(
 ) {
     val evaluations = remember(state) { repository.evaluateAll(state) }
     val evalById = remember(evaluations) { evaluations.associateBy { it.id } }
+    val insights = remember(state, evaluations) {
+        GarageDashboardMetrics.buildInsights(state, evaluations)
+    }
+    val prioritizedInsights = remember(insights) {
+        GarageDashboardMetrics.sortByPriority(insights)
+    }
     val today = remember { LocalDate.now().toEpochDay() }
 
     var showOdometerDialog by remember { mutableStateOf(false) }
     var showChainResetDialog by remember { mutableStateOf(false) }
     var showFaultDialog by remember { mutableStateOf(false) }
     var showExpenseDialog by remember { mutableStateOf(false) }
+    var showFuelDialog by remember { mutableStateOf(false) }
     var showOnlyOpenFaults by remember { mutableStateOf(false) }
+    var showAllIndicators by remember { mutableStateOf(false) }
+    var showAllTimeline by remember { mutableStateOf(false) }
+    var showDetailedList by remember { mutableStateOf(false) }
+    var selectedInsight by remember { mutableStateOf<GarageComponentInsight?>(null) }
     var editingComponentId by remember { mutableStateOf<String?>(null) }
+
+    fun applyQuickMaintenance(componentId: String) {
+        when (componentId) {
+            "tire_front" -> onStateChanged(
+                repository.saveState(state.copy(frontTire = state.frontTire.copy(mountedEpochDay = today, mountedKm = state.odometerKm, treadDepthMm = 5.5)))
+            )
+            "tire_rear" -> onStateChanged(
+                repository.saveState(state.copy(rearTire = state.rearTire.copy(mountedEpochDay = today, mountedKm = state.odometerKm, treadDepthMm = 5.5)))
+            )
+            "brake_front" -> onStateChanged(
+                repository.saveState(state.copy(frontBrakePad = state.frontBrakePad.copy(lastChangeKm = state.odometerKm, remainingLifePct = 100)))
+            )
+            "brake_rear" -> onStateChanged(
+                repository.saveState(state.copy(rearBrakePad = state.rearBrakePad.copy(lastChangeKm = state.odometerKm, remainingLifePct = 100)))
+            )
+            "engine_oil" -> onStateChanged(
+                repository.saveState(state.copy(engineOil = state.engineOil.copy(lastChangeKm = state.odometerKm, lastChangeEpochDay = today)))
+            )
+            "oil_filter" -> onStateChanged(
+                repository.saveState(state.copy(oilFilter = state.oilFilter.copy(lastChangeKm = state.odometerKm, lastChangeEpochDay = today)))
+            )
+            "air_filter" -> onStateChanged(
+                repository.saveState(state.copy(airFilter = state.airFilter.copy(lastServiceKm = state.odometerKm, lastServiceEpochDay = today)))
+            )
+            "fuel_filter" -> onStateChanged(
+                repository.saveState(state.copy(fuelFilter = state.fuelFilter.copy(lastChangeKm = state.odometerKm, lastChangeEpochDay = today)))
+            )
+            "chain_lube" -> onStateChanged(
+                repository.saveState(state.copy(driveChain = state.driveChain.copy(lastLubeKm = state.odometerKm)))
+            )
+            "chain_kit" -> { showChainResetDialog = true }
+            "spark_plug" -> onStateChanged(
+                repository.saveState(state.copy(sparkPlug = state.sparkPlug.copy(lastChangeKm = state.odometerKm)))
+            )
+            "bearings" -> onStateChanged(
+                repository.saveState(state.copy(bearings = state.bearings.copy(lastChangeKm = state.odometerKm)))
+            )
+            "brake_fluid" -> onStateChanged(
+                repository.saveState(state.copy(brakeFluid = state.brakeFluid.copy(lastChangeEpochDay = today)))
+            )
+            "battery" -> onStateChanged(
+                repository.saveState(state.copy(battery = state.battery.copy(installedEpochDay = today, nominalVoltage = 12.8)))
+            )
+            "coolant" -> onStateChanged(
+                repository.saveState(state.copy(coolant = state.coolant.copy(lastChangeKm = state.odometerKm, lastChangeEpochDay = today)))
+            )
+        }
+    }
 
     val okCount = evaluations.count { it.status == GarageStatus.OK }
     val warnCount = evaluations.count { it.status == GarageStatus.WARNING }
@@ -223,6 +285,32 @@ fun BikeGarageSection(
             }
         }
 
+        // 1.5 Dashboard de Indicadores con anillos % (0.2.8 Moto-Maintain)
+        GarageIndicatorsDashboard(
+            insights = prioritizedInsights,
+            showAll = showAllIndicators,
+            onToggleShowAll = { showAllIndicators = !showAllIndicators },
+            onSelectComponent = { selectedInsight = it }
+        )
+
+        // 1.6 Herramientas rápidas (Tanqueo, Gasto, Avería, Lista/Parametrizar)
+        GarageQuickToolsGrid(
+            showDetailedList = showDetailedList,
+            onAddFuel = { showFuelDialog = true },
+            onAddExpense = { showExpenseDialog = true },
+            onAddFault = { showFaultDialog = true },
+            onToggleDetailedList = { showDetailedList = !showDetailedList }
+        )
+
+        // 1.7 Línea de tiempo de Próximos Mantenimientos por prioridad
+        GarageServiceTimeline(
+            prioritizedInsights = prioritizedInsights,
+            showAll = showAllTimeline,
+            onToggleShowAll = { showAllTimeline = !showAllTimeline },
+            onSelectComponent = { selectedInsight = it }
+        )
+
+        if (showDetailedList) {
         // 2. Seguridad Crítica (Neumáticos y Frenos)
         GarageGroupCard(
             title = "🛡️ Seguridad Crítica (Neumáticos y Frenos)",
@@ -504,6 +592,7 @@ fun BikeGarageSection(
                 )
             }
         }
+        } // end if (showDetailedList)
 
         // 5. Bitácora de Averías y Gastos
         GarageGroupCard(
@@ -563,6 +652,70 @@ fun BikeGarageSection(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp)
                     )
+                }
+            }
+
+            // Últimos mantenimientos y tanqueos registrados
+            Text(
+                text = "Últimos gastos y tanqueos (${state.expenses.size})",
+                color = Color(0xFFE5B869),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (state.expenses.isEmpty()) {
+                Text(
+                    text = "Sin gastos ni tanqueos registrados todavía.",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp
+                )
+            } else {
+                state.expenses.take(8).forEach { exp ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF0E1B20),
+                        border = BorderStroke(1.dp, Color(0xFF21424D))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(text = expenseCategoryEmoji(exp.category), fontSize = 18.sp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = exp.note.ifBlank { exp.category.label },
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${exp.category.label} · ${"%,d".format(exp.odometerKm)} km",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = String.format(Locale.US, "$%.2f", exp.amountUsd),
+                                color = Color(0xFF34D399),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
                 }
             }
 
@@ -664,6 +817,26 @@ fun BikeGarageSection(
             onConfirm = { newKm ->
                 onStateChanged(repository.saveState(state.copy(odometerKm = newKm)))
                 showOdometerDialog = false
+            }
+        )
+    }
+
+    selectedInsight?.let { insight ->
+        GarageComponentDetailDialog(
+            insight = insight,
+            onDismiss = { selectedInsight = null },
+            onRegisterMaintenance = { applyQuickMaintenance(insight.id) },
+            onEditParameters = { editingComponentId = insight.id }
+        )
+    }
+
+    if (showFuelDialog) {
+        QuickFuelDialog(
+            odometerKm = state.odometerKm,
+            onDismiss = { showFuelDialog = false },
+            onSave = { amountUsd, note ->
+                onStateChanged(repository.addExpense(state, ExpenseCategory.FUEL, amountUsd, note))
+                showFuelDialog = false
             }
         )
     }
