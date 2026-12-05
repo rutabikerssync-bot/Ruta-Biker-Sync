@@ -205,11 +205,15 @@ class Ed25519SosCrypto(
         /** Firma Ed25519 portable (RFC 8032) sin depender del proveedor JCA del SO. */
         fun signEd25519(data: ByteArray, privateKey: PrivateKey): ByteArray {
             val rawPriv = exportRawPrivateKey(privateKey)
-            val sig = Ed25519Sign(rawPriv).sign(data)
-            require(sig.size == SosPacket.SIGNATURE_SIZE_BYTES) {
-                "Firma Ed25519 inválida: se esperaban ${SosPacket.SIGNATURE_SIZE_BYTES} bytes, obtenido: ${sig.size}"
+            return try {
+                val sig = Ed25519Sign(rawPriv).sign(data)
+                require(sig.size == SosPacket.SIGNATURE_SIZE_BYTES) {
+                    "Firma Ed25519 inválida: se esperaban ${SosPacket.SIGNATURE_SIZE_BYTES} bytes, obtenido: ${sig.size}"
+                }
+                sig
+            } finally {
+                rawPriv.fill(0)
             }
-            return sig
         }
 
         /** Verifica una firma Ed25519 de 64 bytes (RFC 8032) sin depender del proveedor JCA. */
@@ -227,14 +231,49 @@ class Ed25519SosCrypto(
             }
         }
 
-        private fun extractRawPrivateFromPkcs8(der: ByteArray): ByteArray = when {
-            der.size == 48 && startsWithHeader(der, ED25519_PKCS8_HEADER) -> der.copyOfRange(16, 48)
-            der.size == RAW_PRIVATE_KEY_SIZE_BYTES -> der.copyOf()
-            der.size > 32 && der[der.size - 34] == 0x04.toByte() && der[der.size - 33] == 0x20.toByte() ->
-                der.copyOfRange(der.size - 32, der.size)
-            else -> throw IllegalArgumentException(
+        /** Marcador interno RFC 8410 (OID Ed25519 + OCTET STRING 34B + OCTET STRING 32B) para PKCS#8 v1/v2. */
+        private val ED25519_PKCS8_SEED_MARKER = byteArrayOf(
+            0x06.toByte(), 0x03.toByte(), 0x2b.toByte(), 0x65.toByte(),
+            0x70.toByte(), 0x04.toByte(), 0x22.toByte(), 0x04.toByte(),
+            0x20.toByte()
+        )
+
+        private fun extractRawPrivateFromPkcs8(der: ByteArray): ByteArray {
+            if (der.size == 48 && startsWithHeader(der, ED25519_PKCS8_HEADER)) {
+                return der.copyOfRange(16, 48)
+            }
+            if (der.size == RAW_PRIVATE_KEY_SIZE_BYTES) {
+                return der.copyOf()
+            }
+            val markerIdx = indexOfSubarray(der, ED25519_PKCS8_SEED_MARKER)
+            if (markerIdx >= 0) {
+                val seedStart = markerIdx + ED25519_PKCS8_SEED_MARKER.size
+                if (seedStart + RAW_PRIVATE_KEY_SIZE_BYTES <= der.size) {
+                    return der.copyOfRange(seedStart, seedStart + RAW_PRIVATE_KEY_SIZE_BYTES)
+                }
+            }
+            if (der.size >= 34 && der[der.size - 34] == 0x04.toByte() && der[der.size - 33] == 0x20.toByte()) {
+                return der.copyOfRange(der.size - 32, der.size)
+            }
+            throw IllegalArgumentException(
                 "Clave privada Ed25519 PKCS#8 inválida: ${der.size} bytes"
             )
+        }
+
+        private fun indexOfSubarray(haystack: ByteArray, needle: ByteArray): Int {
+            if (needle.isEmpty() || haystack.size < needle.size) return -1
+            val limit = haystack.size - needle.size
+            for (i in 0..limit) {
+                var matched = true
+                for (j in needle.indices) {
+                    if (haystack[i + j] != needle[j]) {
+                        matched = false
+                        break
+                    }
+                }
+                if (matched) return i
+            }
+            return -1
         }
 
         private fun startsWithHeader(bytes: ByteArray, header: ByteArray): Boolean {

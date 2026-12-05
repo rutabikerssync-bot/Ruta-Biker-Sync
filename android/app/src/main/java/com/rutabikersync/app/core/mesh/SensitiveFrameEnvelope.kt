@@ -61,12 +61,15 @@ object SensitiveFrameEnvelope {
         if (packet.priority == Transport.Priority.POSITION && !packet.isSos) KIND_HEARTBEAT
         else KIND_MESH_PACKET
 
-    fun isEnvelope(frame: ByteArray): Boolean =
-        frame.size >= HEADER_BYTES + TAG_SIZE_BYTES &&
-            frame[0] == MAGIC_0 &&
-            frame[1] == MAGIC_1 &&
-            frame[2] == VERSION &&
-            frame[3] in VALID_KINDS
+    fun isEnvelope(frame: ByteArray): Boolean {
+        if (frame.size < HEADER_BYTES + TAG_SIZE_BYTES) return false
+        if (frame[0] != MAGIC_0 || frame[1] != MAGIC_1 || frame[2] != VERSION) return false
+        val kind = frame[3]
+        if (kind !in VALID_KINDS) return false
+        val minSize = HEADER_BYTES + TAG_SIZE_BYTES +
+            if (kind == KIND_SIGNED_CONTROL) SIGNATURE_SIZE_BYTES else 0
+        return frame.size >= minSize
+    }
 
     fun kindOf(frame: ByteArray): Byte? = if (isEnvelope(frame)) frame[3] else null
 

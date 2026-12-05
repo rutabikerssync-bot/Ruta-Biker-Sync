@@ -272,4 +272,59 @@ class CriticalBugFixesAndHardeningTest {
         assertEquals("en_route", batch["r-2"]?.rsvps?.single()?.status)
         assertNotNull(batch["r-2"]?.summary)
     }
+
+    @Test
+    fun `Ed25519SosCrypto rejects 33-byte malformed PKCS8 without AIOOBE and imports PKCS8 v2`() {
+        val malformed33 = ByteArray(33) { 0x11 }
+        var threwIae = false
+        try {
+            Ed25519SosCrypto.importPrivateKeyPkcs8Der(malformed33)
+        } catch (_: IllegalArgumentException) {
+            threwIae = true
+        }
+        assertTrue("33-byte PKCS#8 input must throw IllegalArgumentException", threwIae)
+
+        val kp = Ed25519SosCrypto.generateEd25519KeyPair()
+        val rawSeed = Ed25519SosCrypto.exportRawPrivateKey(kp.private)
+        val rawPub = Ed25519SosCrypto.exportRawPublicKey(kp.public)
+        // RFC 8410 PKCS#8 v2 (OneAsymmetricKey) with trailing [1] BIT STRING publicKey
+        val pkcs8v2 = byteArrayOf(
+            0x30, 0x51, 0x02, 0x01, 0x01, 0x30, 0x05, 0x06,
+            0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20
+        ) + rawSeed + byteArrayOf(0x81.toByte(), 0x21, 0x00) + rawPub
+
+        val imported = Ed25519SosCrypto.importPrivateKeyPkcs8Der(pkcs8v2)
+        val payload = "rbs-pkcs8-v2-test".toByteArray()
+        val sig = Ed25519SosCrypto.signEd25519(payload, imported)
+        assertTrue(Ed25519SosCrypto.verifyEd25519(payload, sig, kp.public))
+    }
+
+    @Test
+    fun `SensitiveFrameEnvelope rejects short KIND_SIGNED_CONTROL frames cleanly`() {
+        val truncatedSignedControl = ByteArray(
+            com.rutabikersync.app.core.mesh.SensitiveFrameEnvelope.HEADER_BYTES +
+                com.rutabikersync.app.core.mesh.SensitiveFrameEnvelope.TAG_SIZE_BYTES
+        ).apply {
+            this[0] = com.rutabikersync.app.core.mesh.SensitiveFrameEnvelope.MAGIC_0
+            this[1] = com.rutabikersync.app.core.mesh.SensitiveFrameEnvelope.MAGIC_1
+            this[2] = com.rutabikersync.app.core.mesh.SensitiveFrameEnvelope.VERSION
+            this[3] = com.rutabikersync.app.core.mesh.SensitiveFrameEnvelope.KIND_SIGNED_CONTROL
+        }
+        assertFalse(
+            "Truncated KIND_SIGNED_CONTROL without 64-byte signature must not pass isEnvelope",
+            com.rutabikersync.app.core.mesh.SensitiveFrameEnvelope.isEnvelope(truncatedSignedControl)
+        )
+    }
+
+    @Test
+    fun `VoiceCrypto handles repeated identical key and nonce without crashing ThreadLocal cipher`() {
+        val key = ByteArray(com.rutabikersync.app.core.mesh.audio.VoiceCrypto.KEY_SIZE_BYTES) { (it + 7).toByte() }
+        val nonce = com.rutabikersync.app.core.mesh.audio.VoiceCrypto.buildDeterministicNonce(1, 2, 3, 4)
+        val plain = "frame-audio-test".toByteArray()
+        val ct1 = com.rutabikersync.app.core.mesh.audio.VoiceCrypto.encrypt(key, nonce, plain)
+        val ct2 = com.rutabikersync.app.core.mesh.audio.VoiceCrypto.encrypt(key, nonce, plain)
+        assertTrue(ct1.contentEquals(ct2))
+        val dec = com.rutabikersync.app.core.mesh.audio.VoiceCrypto.decrypt(key, nonce, ct2)
+        assertTrue(plain.contentEquals(dec))
+    }
 }
