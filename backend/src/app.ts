@@ -12,7 +12,7 @@ import fastifyStatic from '@fastify/static';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { DbExecutor, RlsDbExecutor } from './db/pool.js';
 import { parseBytea } from './db/bytea.js';
@@ -595,7 +595,6 @@ export async function buildApp({
   // Guardia administrativa unificada (compartida entre /v1/admin/*, /v1/ops/* y certificaciones)
   const adminLockoutTracker = new AdminAuthLockoutTracker();
   const revokedAdminSessionJtis = new Set<string>();
-  const MAX_REVOKED_ADMIN_SESSIONS = 1000;
   const requireAdminAuth = createAdminAuthGuard({
     env,
     tracker: adminLockoutTracker,
@@ -607,6 +606,44 @@ export async function buildApp({
     tracker: adminLockoutTracker,
     unauthorizedErrorCode: 'UNAUTHORIZED_OPS',
     revokedSessionJtis: revokedAdminSessionJtis
+  });
+
+  // Manejador global de errores: evita filtrar mensajes internos de SQL o trazas al cliente.
+  app.setErrorHandler((err, req, reply) => {
+    const pgCode =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : undefined;
+    if (pgCode === '22P02') {
+      return reply.code(400).send({
+        error: 'INVALID_IDENTIFIER',
+        message: 'Identificador o formato de parámetro inválido'
+      });
+    }
+
+    const statusCode =
+      err &&
+      typeof err === 'object' &&
+      'statusCode' in err &&
+      typeof (err as { statusCode?: unknown }).statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 500;
+
+    if (statusCode >= 400 && statusCode < 500) {
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : 'BAD_REQUEST';
+      const message =
+        err instanceof Error && err.message ? err.message : 'Solicitud inválida';
+      return reply.code(statusCode).send({ error: code, message });
+    }
+
+    req.log.error({ err, route: req.routeOptions?.url ?? req.url }, 'unhandled_request_error');
+    return reply.code(statusCode >= 500 && statusCode <= 599 ? statusCode : 500).send({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Error interno del servidor'
+    });
   });
 
   // Gate del piloto: si hay claves configuradas, todo /v1/* no exento exige x-rbs-pilot-key vigente
@@ -1042,7 +1079,7 @@ export async function buildApp({
   app.post('/v1/auth/login', handleLoginOrRegister);
   app.post('/v1/auth/register', handleLoginOrRegister);
 
-  // Rotación de refresh token (OWASP: cada refresh invalida el token anterior y emite uno nuevo)
+  // Rotación de refresh token (OWASP: cada refresh invalida atómicamente el anterior y emite uno nuevo)
   app.post('/v1/auth/refresh', async (req, reply) => {
     const parsed = RefreshTokenBodySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1055,14 +1092,37 @@ export async function buildApp({
     }
 
     const tokenHash = hashRefreshToken(refreshToken);
-    const rowRes = await db.query(
-      `SELECT token_hash, user_id, expires_at, revoked_at, replaced_by_hash
-       FROM refresh_tokens WHERE token_hash = $1`,
+    const rowRes = await db.query<{
+      token_hash: string;
+      user_id: string;
+      expires_at: string | Date;
+      revoked_at: string | Date | null;
+      replaced_by_hash: string | null;
+      user_status: string;
+    }>(
+      `SELECT rt.token_hash, rt.user_id, rt.expires_at, rt.revoked_at, rt.replaced_by_hash,
+              u.status AS user_status
+       FROM refresh_tokens rt
+       JOIN users u ON u.id = rt.user_id
+       WHERE rt.token_hash = $1`,
       [tokenHash]
     );
     const stored = rowRes.rows[0];
     if (!stored) {
       return reply.code(401).send({ error: 'REFRESH_TOKEN_NOT_FOUND' });
+    }
+
+    // Cuentas suspendidas o eliminadas no pueden renovar sesiones.
+    if (stored.user_status !== 'active') {
+      await db.query(
+        `UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [stored.user_id]
+      );
+      return reply.code(403).send({
+        error: 'ACCOUNT_INACTIVE',
+        status: stored.user_status,
+        message: 'Tu cuenta no se encuentra activa'
+      });
     }
 
     // Detección de robo/reuso de refresh token ya rotado: revoca todos los tokens activos del usuario
@@ -1085,12 +1145,25 @@ export async function buildApp({
     const newAccess = issueSessionToken(String(stored.user_id), 'access');
     const newRefresh = issueSessionToken(String(stored.user_id), 'refresh');
 
-    await db.query(
+    // Revocación condicional atómica: bloquea carreras TOCTOU cuando dos peticiones
+    // presentan el mismo refreshToken simultáneamente.
+    const rotateRes = await db.query<{ token_hash: string }>(
       `UPDATE refresh_tokens
        SET revoked_at = now(), replaced_by_hash = $1
-       WHERE token_hash = $2`,
+       WHERE token_hash = $2 AND revoked_at IS NULL
+       RETURNING token_hash`,
       [newRefresh.tokenHash, tokenHash]
     );
+    if (rotateRes.rows.length === 0) {
+      await db.query(
+        `UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [stored.user_id]
+      );
+      return reply.code(401).send({
+        error: 'REFRESH_TOKEN_REUSED',
+        message: 'Token de refresco ya utilizado o revocado; sesión invalidada por seguridad'
+      });
+    }
 
     await db.query(
       `INSERT INTO refresh_tokens (token_hash, user_id, expires_at)
@@ -4685,6 +4758,38 @@ export async function buildApp({
   });
 
   app.post('/v1/play/rtdn', async (req, reply) => {
+    const rtdnSecret = env.PLAY_RTDN_WEBHOOK_SECRET?.trim();
+    if (isProduction && !rtdnSecret) {
+      return reply.code(503).send({
+        error: 'RTDN_WEBHOOK_NOT_CONFIGURED',
+        message: 'El secreto del webhook RTDN no está configurado en producción'
+      });
+    }
+    if (rtdnSecret) {
+      const authHeader = req.headers.authorization;
+      const bearerToken =
+        typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : '';
+      const headerToken =
+        typeof req.headers['x-rtdn-secret'] === 'string'
+          ? req.headers['x-rtdn-secret'].trim()
+          : '';
+      const queryToken =
+        typeof (req.query as { token?: unknown } | undefined)?.token === 'string'
+          ? String((req.query as { token?: string }).token).trim()
+          : '';
+      const candidate = headerToken || bearerToken || queryToken;
+      const expectedDigest = createHash('sha256').update(rtdnSecret, 'utf8').digest();
+      const candidateDigest = createHash('sha256').update(candidate, 'utf8').digest();
+      if (!candidate || !timingSafeEqual(candidateDigest, expectedDigest)) {
+        return reply.code(401).send({
+          error: 'UNAUTHORIZED_RTDN_WEBHOOK',
+          message: 'Credencial de webhook RTDN inválida o ausente'
+        });
+      }
+    }
+
     const parsed = RtdnWebhookSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -4692,23 +4797,21 @@ export async function buildApp({
     const { messageId, purchaseToken, productId, notificationType, eventTimestampIso } =
       parsed.data;
 
-    // 1. Idempotencia estricta sobre la tabla `play_events` (BACKEND_LICENSING.md §§4, 6.3)
-    const existingEvt = await db.query(
-      `SELECT message_id FROM play_events WHERE message_id = $1`,
-      [messageId]
+    // 1. Idempotencia estricta y atómica sobre la tabla `play_events` (BACKEND_LICENSING.md §§4, 6.3)
+    const insertedEvt = await db.query<{ message_id: string }>(
+      `INSERT INTO play_events (message_id, payload)
+       VALUES ($1, $2)
+       ON CONFLICT (message_id) DO NOTHING
+       RETURNING message_id`,
+      [messageId, JSON.stringify(parsed.data)]
     );
-    if (existingEvt.rows.length > 0) {
+    if (insertedEvt.rows.length === 0) {
       return reply.code(200).send({
         messageId,
         status: 'duplicate_ignored',
         idempotent: true
       });
     }
-
-    await db.query(
-      `INSERT INTO play_events (message_id, payload) VALUES ($1, $2)`,
-      [messageId, JSON.stringify(parsed.data)]
-    );
 
     const subRes = await db.query(
       `SELECT id, user_id, kind, play_product_id, state, current_period_end, grace_until, auto_renewing, assigned_group_id

@@ -206,6 +206,16 @@ export function buildClearAdminSessionCookieHeader(isProduction: boolean): strin
   return parts.join('; ');
 }
 
+export function verifyCsrfTokenConstantTime(
+  provided: unknown,
+  expected: string
+): boolean {
+  if (typeof provided !== 'string' || !provided || !expected) return false;
+  const providedBuf = Buffer.from(provided, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  return providedBuf.length === expectedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
+}
+
 function isMutatingMethod(method: string): boolean {
   return method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
 }
@@ -265,10 +275,7 @@ export function createAdminAuthGuard({
       if (session && !revokedSessionJtis.has(session.jti)) {
         if (isMutatingMethod(req.method)) {
           const providedCsrf = req.headers[ADMIN_CSRF_HEADER_NAME];
-          const csrfOk =
-            typeof providedCsrf === 'string' &&
-            providedCsrf.length === session.csrf.length &&
-            timingSafeEqual(Buffer.from(providedCsrf, 'utf8'), Buffer.from(session.csrf, 'utf8'));
+          const csrfOk = verifyCsrfTokenConstantTime(providedCsrf, session.csrf);
           if (!csrfOk) {
             reply.code(403).send({
               error: 'INVALID_CSRF_TOKEN',
