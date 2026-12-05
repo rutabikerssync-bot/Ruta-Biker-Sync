@@ -564,12 +564,22 @@ describe('PR B — Endurecimiento de Seguridad y Rutas Críticas', () => {
       payload: { userId: outsiderId }
     });
 
-    // Logout revoca la cookie
-    const logoutRes = await app.inject({
+    // Logout sin x-csrf-token (ni Sec-Fetch-Site: same-origin) -> 403
+    const logoutNoCsrf = await app.inject({
       method: 'DELETE',
       url: '/v1/admin/session',
       remoteAddress: '198.51.100.220',
       headers: { cookie: cookiePair }
+    });
+    expect(logoutNoCsrf.statusCode).toBe(403);
+    expect(logoutNoCsrf.json().error).toBe('INVALID_CSRF_TOKEN');
+
+    // Logout con x-csrf-token válido revoca la cookie
+    const logoutRes = await app.inject({
+      method: 'DELETE',
+      url: '/v1/admin/session',
+      remoteAddress: '198.51.100.220',
+      headers: { cookie: cookiePair, 'x-csrf-token': csrfToken }
     });
     expect(logoutRes.statusCode).toBe(200);
     expect(String(logoutRes.headers['set-cookie'])).toContain('Max-Age=0');

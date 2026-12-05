@@ -1145,14 +1145,20 @@ export async function buildApp({
     const newAccess = issueSessionToken(String(stored.user_id), 'access');
     const newRefresh = issueSessionToken(String(stored.user_id), 'refresh');
 
-    // Revocación condicional atómica: bloquea carreras TOCTOU cuando dos peticiones
-    // presentan el mismo refreshToken simultáneamente.
+    // Rotación atómica en un único CTE modificador: revoca el token previo e inserta el nuevo
+    // en la misma sentencia para eliminar toda ventana entre UPDATE e INSERT ante replay concurrente.
     const rotateRes = await db.query<{ token_hash: string }>(
-      `UPDATE refresh_tokens
-       SET revoked_at = now(), replaced_by_hash = $1
-       WHERE token_hash = $2 AND revoked_at IS NULL
+      `WITH rotated AS (
+         UPDATE refresh_tokens
+         SET revoked_at = now(), replaced_by_hash = $1
+         WHERE token_hash = $2 AND revoked_at IS NULL
+         RETURNING token_hash
+       )
+       INSERT INTO refresh_tokens (token_hash, user_id, expires_at)
+       SELECT $1, $3, $4
+       FROM rotated
        RETURNING token_hash`,
-      [newRefresh.tokenHash, tokenHash]
+      [newRefresh.tokenHash, tokenHash, stored.user_id, newRefresh.expiresAtIso]
     );
     if (rotateRes.rows.length === 0) {
       await db.query(
@@ -1164,12 +1170,6 @@ export async function buildApp({
         message: 'Token de refresco ya utilizado o revocado; sesión invalidada por seguridad'
       });
     }
-
-    await db.query(
-      `INSERT INTO refresh_tokens (token_hash, user_id, expires_at)
-       VALUES ($1, $2, $3)`,
-      [newRefresh.tokenHash, stored.user_id, newRefresh.expiresAtIso]
-    );
 
     return reply.code(200).send({
       accessToken: newAccess.token,
@@ -4786,10 +4786,16 @@ export async function buildApp({
         typeof (req.query as { token?: unknown } | undefined)?.token === 'string'
           ? String((req.query as { token?: string }).token).trim()
           : '';
-      const candidate = headerToken || bearerToken || queryToken;
+      const candidates = [headerToken, bearerToken, queryToken].filter((v) => v.length > 0);
       const expectedDigest = createHash('sha256').update(rtdnSecret, 'utf8').digest();
-      const candidateDigest = createHash('sha256').update(candidate, 'utf8').digest();
-      if (!candidate || !timingSafeEqual(candidateDigest, expectedDigest)) {
+      let matched = false;
+      for (const candidate of candidates) {
+        const candidateDigest = createHash('sha256').update(candidate, 'utf8').digest();
+        if (timingSafeEqual(candidateDigest, expectedDigest)) {
+          matched = true;
+        }
+      }
+      if (!matched) {
         return reply.code(401).send({
           error: 'UNAUTHORIZED_RTDN_WEBHOOK',
           message: 'Credencial de webhook RTDN inválida o ausente'

@@ -349,6 +349,14 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
     });
     expect(invalidCoords.statusCode).toBe(400);
     expect(invalidCoords.json().error).toBe('INVALID_COORDINATES');
+
+    const emptyCoords = await app.inject({
+      method: 'GET',
+      url: '/v1/sos/nearby?lat=&lng=',
+      headers: { authorization: `Bearer ${rescuerToken}` }
+    });
+    expect(emptyCoords.statusCode).toBe(400);
+    expect(emptyCoords.json().error).toBe('INVALID_COORDINATES');
   });
 
   it('renderRideDetailHtml blocks javascript: social URLs and toEd25519PublicKey accepts PEM format', () => {

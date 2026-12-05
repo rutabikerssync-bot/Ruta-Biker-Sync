@@ -201,6 +201,15 @@ describe('Backend Audit — Security Hardening Followups', () => {
     expect(second.statusCode).toBe(200);
     const statuses = [first.json().status, second.json().status].sort();
     expect(statuses).toEqual(['duplicate_ignored', 'unknown_purchase_token_recorded']);
+
+    // Pub/Sub OIDC Bearer JWT + ?token=<secret> must succeed (not short-circuit on Bearer)
+    const pubSubWithQueryToken = await prodAppWithRtdnSecret.inject({
+      method: 'POST',
+      url: `/v1/play/rtdn?token=${encodeURIComponent(TEST_RTDN_SECRET)}`,
+      headers: { authorization: 'Bearer eyJhbGciOiJSUzI1NiJ9.fake-oidc.sig' },
+      payload: { ...payload, messageId: `rtdn-pubsub-${randomUUID()}` }
+    });
+    expect(pubSubWithQueryToken.statusCode).toBe(200);
   });
 
   it('Admin session enforces Secure flag in production, safely handles multi-byte UTF-8 CSRF tokens, and blocks cross-site logout', async () => {
@@ -241,6 +250,16 @@ describe('Backend Audit — Security Hardening Followups', () => {
     });
     expect(crossSiteLogout.statusCode).toBe(403);
     expect(crossSiteLogout.json().error).toBe('CROSS_SITE_LOGOUT_FORBIDDEN');
+
+    // Missing CSRF without Sec-Fetch-Site: same-origin on DELETE /v1/admin/session is rejected
+    const missingCsrfLogout = await prodAppWithRtdnSecret.inject({
+      method: 'DELETE',
+      url: '/v1/admin/session',
+      remoteAddress: '198.51.100.240',
+      headers: { cookie: cookiePair }
+    });
+    expect(missingCsrfLogout.statusCode).toBe(403);
+    expect(missingCsrfLogout.json().error).toBe('INVALID_CSRF_TOKEN');
 
     // Invalid CSRF header on logout is rejected
     const badCsrfLogout = await prodAppWithRtdnSecret.inject({

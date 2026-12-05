@@ -327,8 +327,8 @@ export function registerSosRoutes(
 
     const query = req.query as { lat?: string; lng?: string; radiusKm?: string };
     const hasExplicitCoords = query.lat !== undefined || query.lng !== undefined;
-    let userLat = query.lat !== undefined ? Number(query.lat) : NaN;
-    let userLng = query.lng !== undefined ? Number(query.lng) : NaN;
+    let userLat = query.lat !== undefined && query.lat.trim() !== '' ? Number(query.lat) : NaN;
+    let userLng = query.lng !== undefined && query.lng.trim() !== '' ? Number(query.lng) : NaN;
     if (
       hasExplicitCoords &&
       (!Number.isFinite(userLat) ||
