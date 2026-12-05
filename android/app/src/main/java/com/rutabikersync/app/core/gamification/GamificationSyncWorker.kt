@@ -23,6 +23,11 @@ class GamificationSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        val apiClient = com.rutabikersync.app.core.network.ClubApiClient.getInstance()
+        apiClient.initContext(applicationContext)
+        if (apiClient.accessToken.isNullOrBlank()) {
+            runCatching { apiClient.attemptSilentReauth() }
+        }
         val db = AppDatabase.getInstance(applicationContext)
         val dao = db.pendingGamificationEventDao()
         val client = DefaultTelemetryApiClient(applicationContext)

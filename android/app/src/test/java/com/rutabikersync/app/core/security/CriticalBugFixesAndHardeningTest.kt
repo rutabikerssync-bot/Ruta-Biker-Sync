@@ -327,4 +327,42 @@ class CriticalBugFixesAndHardeningTest {
         val dec = com.rutabikersync.app.core.mesh.audio.VoiceCrypto.decrypt(key, nonce, ct2)
         assertTrue(plain.contentEquals(dec))
     }
+
+    @Test
+    fun `ClubApiClient exportUserData and deleteUserAccount delegate cleanly and clear session tokens`() = runTest {
+        val store = InMemoryTokenStore().apply { saveRefreshToken("refresh-xyz") }
+        val api = ClubApiClient(
+            baseUrl = "http://127.0.0.1:1",
+            tokenStore = store,
+            ioDispatcher = mainDispatcherRule.testDispatcher,
+            requestExecutorOverride = { method, path, _ ->
+                when {
+                    method == "GET" && path == "/v1/users/me/export" -> Result.success(
+                        ClubApiClient.ApiResponse(
+                            200,
+                            kotlinx.serialization.json.buildJsonObject {
+                                put("gdprCompliance", kotlinx.serialization.json.JsonPrimitive("ok"))
+                            }
+                        )
+                    )
+                    method == "DELETE" && path == "/v1/users/me" -> Result.success(
+                        ClubApiClient.ApiResponse(200, null)
+                    )
+                    else -> Result.success(ClubApiClient.ApiResponse(404, null))
+                }
+            }
+        )
+        api.accessToken = "access-abc"
+        api.currentUserId = "user-123"
+
+        val exportRes = api.exportUserData()
+        assertTrue(exportRes.isSuccess)
+        assertTrue(exportRes.getOrNull().orEmpty().contains("gdprCompliance"))
+
+        val deleteRes = api.deleteUserAccount()
+        assertTrue(deleteRes.getOrNull()?.isSuccess == true)
+        assertEquals(null, api.accessToken)
+        assertEquals(null, api.refreshToken)
+        assertEquals(null, api.currentUserId)
+    }
 }

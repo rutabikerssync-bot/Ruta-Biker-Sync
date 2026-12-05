@@ -153,8 +153,10 @@ class ClubApiClient(
             }
         }
 
+    @Volatile
     var currentUserId: String? = null
 
+    @Volatile
     var appContext: android.content.Context? = null
 
     fun initContext(context: android.content.Context) {
@@ -741,33 +743,19 @@ class ClubApiClient(
         executeRequest("POST", "/v1/users/me/consents", payload)
     }
 
-    suspend fun exportUserData(): Result<String> = withContext(ioDispatcher) {
-        try {
-            val url = URL("${baseUrl.trimEnd('/')}/v1/users/me/export")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5_000
-                readTimeout = 8_000
-                setRequestProperty("Accept", "application/json")
-                accessToken?.let { setRequestProperty("Authorization", "Bearer $it") }
-                currentUserId?.let { setRequestProperty("x-user-id", it) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
-            if (code in 200..299) {
-                Result.success(text)
-            } else {
-                Result.failure(IllegalStateException("HTTP $code: $text"))
-            }
-        } catch (e: Throwable) {
-            Result.failure(e)
+    suspend fun exportUserData(): Result<String> {
+        val res = exportMyData()
+        val apiRes = res.getOrNull() ?: return Result.failure(
+            res.exceptionOrNull() ?: IllegalStateException("Error exportando datos de usuario")
+        )
+        return if (apiRes.isSuccess) {
+            Result.success(apiRes.body?.toString().orEmpty())
+        } else {
+            Result.failure(IllegalStateException("HTTP ${apiRes.statusCode}: ${apiRes.body?.toString().orEmpty()}"))
         }
     }
 
-    suspend fun deleteUserAccount(): Result<ApiResponse> = withContext(ioDispatcher) {
-        executeRequest("DELETE", "/v1/users/me", null)
-    }
+    suspend fun deleteUserAccount(): Result<ApiResponse> = deleteMyAccount()
 
     suspend fun createModerationReport(
         groupId: String,
@@ -1078,9 +1066,10 @@ class ClubApiClient(
         }
         var conn: HttpURLConnection? = null
         var shouldRetryAfterReauth = false
-        val tokenUsedForRequest = accessToken
+        var tokenUsedForRequest: String? = null
         val firstAttemptResult: Result<ApiResponse> = try {
             ensureAuthenticatedUser()
+            tokenUsedForRequest = accessToken
             val safeBaseUrl = normalizeAndValidateBaseUrl(baseUrl)
             val url = URL("$safeBaseUrl$path")
             conn = (url.openConnection() as HttpURLConnection).apply {
@@ -1104,25 +1093,22 @@ class ClubApiClient(
             }
 
             val code = conn.responseCode
-
-            // Reintento transparente ante 401 UNAUTHORIZED (D35, D40): drenar/cerrar conexión antes de reintentar
-            if (code == 401 && !isRetry && path != "/v1/auth/login" && path != "/v1/auth/refresh") {
-                runCatching { conn.errorStream?.use { it.readBytes() } }
-                shouldRetryAfterReauth = true
-                Result.success(ApiResponse(code, null, null))
+            val retryAfterHeader = conn.getHeaderField("Retry-After")?.toLongOrNull()
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
+            val parsedJson = if (text.isNotBlank()) {
+                runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
             } else {
-                val retryAfterHeader = conn.getHeaderField("Retry-After")?.toLongOrNull()
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
-                val parsedJson = if (text.isNotBlank()) {
-                    runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                } else {
-                    null
-                }
-                val retryAfter = retryAfterHeader
-                    ?: parsedJson?.get("retryAfter")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                Result.success(ApiResponse(code, parsedJson, retryAfter))
+                null
             }
+            val retryAfter = retryAfterHeader
+                ?: parsedJson?.get("retryAfter")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+
+            // Reintento transparente ante 401 UNAUTHORIZED (D35, D40): conexión se cierra en finally antes de reintentar
+            if (code == 401 && !isRetry && path != "/v1/auth/login" && path != "/v1/auth/refresh") {
+                shouldRetryAfterReauth = true
+            }
+            Result.success(ApiResponse(code, parsedJson, retryAfter))
         } catch (e: Throwable) {
             Result.failure(e)
         } finally {
