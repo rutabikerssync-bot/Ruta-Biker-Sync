@@ -46,6 +46,47 @@ class ReleaseSecurityBuildConfigTest {
             content.contains("variantBuilder.productFlavors.any { it.second == \"uxTest\" } && variantBuilder.buildType == \"release\"") &&
                     content.contains("variantBuilder.enable = false")
         )
+        assertTrue(
+            "standard flavor debe mantener UX_TEST_MODE = false",
+            content.contains("""buildConfigField("boolean", "UX_TEST_MODE", "false")""")
+        )
+        assertTrue(
+            "El build debe bloquear assemble/bundle release sin keystore",
+            content.contains("isReleaseSigningTaskRequested") && content.contains("B5-4 FALLO DE FIRMA RELEASE")
+        )
+    }
+
+    @Test
+    fun `MainActivity y VaultBiometricGate restringen QA login, demo history y test unlock a DEBUG`() {
+        val mainActivityCandidates = listOf(
+            File("src/main/java/com/rutabikersync/app/MainActivity.kt"),
+            File("android/app/src/main/java/com/rutabikersync/app/MainActivity.kt"),
+            File("../app/src/main/java/com/rutabikersync/app/MainActivity.kt")
+        )
+        val mainActivity = mainActivityCandidates.firstOrNull { it.exists() }
+        assertTrue("MainActivity.kt debe existir", mainActivity != null)
+        val mainText = mainActivity!!.readText()
+        assertTrue(
+            "handleDebugDeepLink debe cortar en !BuildConfig.DEBUG",
+            mainText.contains("if (!BuildConfig.DEBUG) return")
+        )
+        assertTrue(
+            "LOAD_DEMO_HISTORY debe estar acotado a BuildConfig.DEBUG",
+            mainText.contains("BuildConfig.DEBUG && intent.getBooleanExtra(\"LOAD_DEMO_HISTORY\", false)")
+        )
+
+        val vaultGateCandidates = listOf(
+            File("src/main/java/com/rutabikersync/app/feature/vault/VaultBiometricGate.kt"),
+            File("android/app/src/main/java/com/rutabikersync/app/feature/vault/VaultBiometricGate.kt"),
+            File("../app/src/main/java/com/rutabikersync/app/feature/vault/VaultBiometricGate.kt")
+        )
+        val vaultGate = vaultGateCandidates.firstOrNull { it.exists() }
+        assertTrue("VaultBiometricGate.kt debe existir", vaultGate != null)
+        val gateText = vaultGate!!.readText()
+        assertTrue(
+            "Desbloqueo modo prueba en Bóveda debe exigir BuildConfig.DEBUG",
+            gateText.contains("if (com.rutabikersync.app.BuildConfig.DEBUG)")
+        )
     }
 
     @Test

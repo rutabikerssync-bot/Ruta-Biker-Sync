@@ -105,15 +105,21 @@ android {
         .map { (p, e) -> "-P$p / $e" }
     val releaseSigningReady = releaseSigningMissing.isEmpty()
     val releaseSigningKeystoreMissingFile = releaseSigningReady && !file(releaseKeystorePath).exists()
-    val isReleaseTaskRequested = gradle.startParameter.taskNames.any { rawName ->
+    val releasePackagingPrefixes = listOf(
+        "assemble", "bundle", "package", "sign", "install", "publish"
+    )
+    val isReleaseSigningTaskRequested = gradle.startParameter.taskNames.any { rawName ->
         val task = rawName.substringAfterLast(':')
-        task.contains("Release", ignoreCase = true) ||
+        val lower = task.lowercase()
+        (lower.contains("release") && releasePackagingPrefixes.any { lower.startsWith(it) }) ||
+            task.equals("verifyReleaseSigningConfigured", ignoreCase = true) ||
+            task.equals("verifyStandardReleaseSecurity", ignoreCase = true) ||
             task.equals("assembleStandard", ignoreCase = true) ||
             task.equals("bundleStandard", ignoreCase = true) ||
             task.equals("assemble", ignoreCase = true) ||
             task.equals("bundle", ignoreCase = true)
     }
-    if (isReleaseTaskRequested) {
+    if (isReleaseSigningTaskRequested) {
         if (!releaseSigningReady) {
             error(
                 "B5-4 FALLO DE FIRMA RELEASE (configuraci?n): faltan secretos/propiedades: ${releaseSigningMissing.joinToString(", ")}. " +

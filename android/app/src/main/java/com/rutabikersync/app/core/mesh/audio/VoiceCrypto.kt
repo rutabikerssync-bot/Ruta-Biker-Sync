@@ -68,9 +68,10 @@ object VoiceCrypto {
         return try {
             cipher.init(mode, keySpec, ivSpec)
             cipher
-        } catch (_: java.security.InvalidKeyException) {
-            // SunJCE forbids re-initializing the same Cipher instance with an identical (key, nonce)
-            // pair back-to-back (e.g., deterministic retry tests); allocate a fresh instance without re-probing.
+        } catch (_: java.security.GeneralSecurityException) {
+            // SunJCE/Conscrypt forbid re-initializing the same Cipher instance with an identical (key, nonce)
+            // pair back-to-back (throwing InvalidKeyException or InvalidAlgorithmParameterException);
+            // allocate a fresh instance without re-probing.
             Cipher.getInstance(spec.transformation).apply {
                 init(mode, keySpec, ivSpec)
                 tl.set(this)

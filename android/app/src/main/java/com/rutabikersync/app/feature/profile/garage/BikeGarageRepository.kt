@@ -62,6 +62,12 @@ class BikeGarageRepository(
         return state
     }
 
+    /** Elimina todo el estado local del Garage (usado al borrar cuenta RGPD). */
+    fun clearAll() {
+        val prefs = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs?.edit()?.clear()?.apply()
+    }
+
     /**
      * Fase 3 Garage: descarga el respaldo remoto si existe y actualiza la caché local.
      * Offline-first: ante fallo de red retorna null y conserva el estado local intacto.

@@ -1014,7 +1014,6 @@ class RideSessionController(
         autoFallbackJob?.cancel()
         autoFallbackJob = null
         metricsObserveJob?.cancel()
-        metricsObserveJob?.cancel()
         metricsObserveJob = null
         uniqueAnnouncer?.cancelAllAndStop()
         uniqueAnnouncer = null
@@ -1050,16 +1049,14 @@ class RideSessionController(
             val isRealRide = !_state.value.isUsingSimulatedTransport
             if (pendingEvents.isNotEmpty()) {
                 gamificationDao?.let { dao ->
-                    scope.launch {
-                        runCatching { dao.insertAll(pendingEvents) }
-                            .onSuccess {
-                                appContextForWorker()?.let { ctx ->
-                                    runCatching {
-                                        com.rutabikersync.app.core.gamification.GamificationSyncWorker.schedule(ctx)
-                                    }
+                    runCatching { dao.insertAll(pendingEvents) }
+                        .onSuccess {
+                            appContextForWorker()?.let { ctx ->
+                                runCatching {
+                                    com.rutabikersync.app.core.gamification.GamificationSyncWorker.schedule(ctx)
                                 }
                             }
-                    }
+                        }
                 }
             }
             if (isRealRide && totalKm >= 0.05) {
@@ -2345,13 +2342,20 @@ class RideService : Service() {
         fallDetector?.stop()
         fallDetector = null
         SosRepository.getInstance(applicationContext).clearAllOnRideFinished()
-        serviceScope.launch {
-            controller.stopAll()
-            _sharedState.value = controller.state.value
-        }
         isPromotedToForeground = false
         releaseWakeLockIfHeld()
-        serviceScope.cancel()
+        val scopeToCancel = serviceScope
+        val controllerToStop = controller
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                controllerToStop.stopAll()
+                if (activeController == null) {
+                    _sharedState.value = controllerToStop.state.value
+                }
+            } finally {
+                scopeToCancel.cancel()
+            }
+        }
         super.onDestroy()
     }
 

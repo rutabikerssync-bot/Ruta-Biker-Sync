@@ -712,6 +712,7 @@ fun LiveMapScreen(
 
     BackHandler(enabled = true) {
         when {
+            showSpeedometerHud -> showSpeedometerHud = false
             showMeshMonitor -> showMeshMonitor = false
             showTacticalChat -> showTacticalChat = false
             showOfflineMapsScreen -> showOfflineMapsScreen = false

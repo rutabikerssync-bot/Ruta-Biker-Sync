@@ -6,11 +6,14 @@ import org.junit.Test
 class SpeedometerMathTest {
 
     @Test
-    fun `clampSpeed acota valores negativos y mayores al maximo`() {
+    fun `clampSpeed acota valores negativos, mayores al maximo y no finitos`() {
         assertEquals(0f, SpeedometerMath.clampSpeed(-15f), 0.001f)
         assertEquals(0f, SpeedometerMath.clampSpeed(0f), 0.001f)
         assertEquals(85f, SpeedometerMath.clampSpeed(85f), 0.001f)
         assertEquals(220f, SpeedometerMath.clampSpeed(260f), 0.001f)
+        assertEquals(0f, SpeedometerMath.clampSpeed(Float.NaN), 0.001f)
+        assertEquals(0f, SpeedometerMath.clampSpeed(Float.POSITIVE_INFINITY), 0.001f)
+        assertEquals(0f, SpeedometerMath.clampSpeed(Float.NEGATIVE_INFINITY), 0.001f)
     }
 
     @Test

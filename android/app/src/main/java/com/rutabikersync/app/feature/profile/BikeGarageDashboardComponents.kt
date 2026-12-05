@@ -742,15 +742,16 @@ fun QuickFuelDialog(
             }
         },
         confirmButton = {
+            val parsedAmount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
             Button(
+                enabled = parsedAmount > 0.0,
                 onClick = {
-                    val amount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
-                    if (amount > 0.0) {
+                    if (parsedAmount > 0.0) {
                         val parts = mutableListOf<String>()
                         if (litersText.isNotBlank()) parts.add("${litersText.trim()} L")
                         if (stationNote.isNotBlank()) parts.add(stationNote.trim())
                         val finalNote = if (parts.isEmpty()) "Tanqueo de combustible" else parts.joinToString(" · ")
-                        onSave(amount, finalNote)
+                        onSave(parsedAmount, finalNote)
                         onDismiss()
                     }
                 },

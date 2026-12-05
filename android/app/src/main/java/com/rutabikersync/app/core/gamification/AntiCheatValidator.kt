@@ -1,10 +1,6 @@
 package com.rutabikersync.app.core.gamification
 
 import com.rutabikersync.app.core.mesh.sos.Ed25519SosCrypto
-import java.security.KeyFactory
-import java.security.PublicKey
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
 import kotlin.math.abs
 
 /**
@@ -195,15 +191,6 @@ class AntiCheatValidator(
             isAudited = consensus.isAudited,
             rejectionReason = if (consensus.isAudited) "AUDITORÍA: Discrepancia entre testigos (${(consensus.maxDiscrepancy * 100).toInt()}%) > 20%" else null
         )
-    }
-
-    private fun parseEd25519PublicKey(rawOrSpki: ByteArray): PublicKey {
-        val spkiBytes = if (rawOrSpki.size == 32) {
-            Ed25519SosCrypto.ED25519_SPKI_HEADER + rawOrSpki
-        } else {
-            rawOrSpki
-        }
-        return KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(spkiBytes))
     }
 
     companion object {

@@ -129,6 +129,7 @@ class MeshOdometer(
         longitude: Double,
         nowMs: Long = System.currentTimeMillis()
     ): Double {
+        if (!latitude.isFinite() || !longitude.isFinite()) return 0.0
         synchronized(lock) {
             val convoyActive = isConvoyActive(nowMs)
 
@@ -207,9 +208,9 @@ class MeshOdometer(
             val r = 6371000.0 // Radio medio de la Tierra en metros
             val dLat = Math.toRadians(lat2 - lat1)
             val dLon = Math.toRadians(lon2 - lon1)
-            val a = sin(dLat / 2.0).let { it * it } +
+            val a = (sin(dLat / 2.0).let { it * it } +
                     cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
-                    sin(dLon / 2.0).let { it * it }
+                    sin(dLon / 2.0).let { it * it }).coerceIn(0.0, 1.0)
             val c = 2.0 * atan2(sqrt(a), sqrt(1.0 - a))
             return r * c
         }

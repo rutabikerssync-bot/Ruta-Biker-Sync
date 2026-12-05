@@ -373,4 +373,17 @@ class MeshOdometerSyncTest {
         assertTrue(syncResult is GamificationSyncEngine.SyncResult.Success)
         assertTrue("Los eventos sincronizados deben haber sido purgados de la cola Room", dao.getAllEvents().isEmpty())
     }
+
+    @Test
+    fun testOdometerIgnoresNonFiniteCoordinatesAndClampsAntipodalHaversine() {
+        val odometer = MeshOdometer()
+        odometer.onLocationUpdate(19.4326, -99.1332, nowMs = 1_000L)
+        assertEquals(0.0, odometer.onLocationUpdate(Double.NaN, -99.1332, nowMs = 2_000L), 0.0)
+        assertEquals(0.0, odometer.onLocationUpdate(19.4326, Double.POSITIVE_INFINITY, nowMs = 3_000L), 0.0)
+        assertTrue(odometer.totalAccumulatedMeters.isFinite())
+        assertEquals(0.0, odometer.totalAccumulatedMeters, 0.0)
+
+        val antipodal = MeshOdometer.haversineDistanceMeters(0.0, 0.0, 0.0, 180.0)
+        assertTrue("Antipodal Haversine must stay finite", antipodal.isFinite() && antipodal > 20_000_000.0)
+    }
 }

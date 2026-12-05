@@ -172,12 +172,16 @@ fun ProfileEditScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val res = ImageCompressor.compressFromUri(context, uri)
-            res.onSuccess { (_, b64) ->
-                photoBase64 = b64
-                Toast.makeText(context, "Foto de piloto comprimida y lista", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(context, "Error al procesar foto: ${it.message}", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ImageCompressor.compressFromUri(context, uri)
+                }
+                res.onSuccess { (_, b64) ->
+                    photoBase64 = b64
+                    Toast.makeText(context, "Foto de piloto comprimida y lista", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "Error al procesar foto: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -186,12 +190,16 @@ fun ProfileEditScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val res = ImageCompressor.compressFromUri(context, uri)
-            res.onSuccess { (_, b64) ->
-                motorcyclePhotoBase64 = b64
-                Toast.makeText(context, "Foto de moto comprimida y lista", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(context, "Error al procesar foto: ${it.message}", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ImageCompressor.compressFromUri(context, uri)
+                }
+                res.onSuccess { (_, b64) ->
+                    motorcyclePhotoBase64 = b64
+                    Toast.makeText(context, "Foto de moto comprimida y lista", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "Error al procesar foto: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }

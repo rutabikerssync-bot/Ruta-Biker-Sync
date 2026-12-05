@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import com.rutabikersync.app.BuildConfig
 import com.rutabikersync.app.core.network.ClubApiClient
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -53,7 +56,8 @@ class DefaultTelemetryApiClient(
     },
     private val userIdProvider: (() -> String?)? = {
         runCatching { ClubApiClient.getInstance().currentUserId }.getOrNull()
-    }
+    },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : TelemetryApiClient {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -85,35 +89,39 @@ class DefaultTelemetryApiClient(
             return false
         }
 
-        return try {
-            val normalizedBase = baseUrl.trimEnd('/')
-            val url = URL("$normalizedBase/v1/rides/$rideId/telemetry-summary")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "application/json")
-                accessTokenProvider?.invoke()?.takeIf { it.isNotBlank() }?.let {
-                    setRequestProperty("Authorization", "Bearer $it")
+        return withContext(ioDispatcher) {
+            var conn: HttpURLConnection? = null
+            try {
+                val normalizedBase = baseUrl.trimEnd('/')
+                val url = URL("$normalizedBase/v1/rides/$rideId/telemetry-summary")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "application/json")
+                    accessTokenProvider?.invoke()?.takeIf { it.isNotBlank() }?.let {
+                        setRequestProperty("Authorization", "Bearer $it")
+                    }
+                    userIdProvider?.invoke()?.takeIf { it.isNotBlank() }?.let {
+                        setRequestProperty("x-user-id", it)
+                    }
                 }
-                userIdProvider?.invoke()?.takeIf { it.isNotBlank() }?.let {
-                    setRequestProperty("x-user-id", it)
+
+                OutputStreamWriter(conn.outputStream).use { writer ->
+                    writer.write(jsonString)
+                    writer.flush()
                 }
-            }
 
-            OutputStreamWriter(conn.outputStream).use { writer ->
-                writer.write(jsonString)
-                writer.flush()
+                val responseCode = conn.responseCode
+                responseCode in 200..299
+            } catch (e: Exception) {
+                Log.w("TelemetryApiClient", "Error de red transmitiendo telemetría resumida: ${e.message}")
+                false
+            } finally {
+                conn?.disconnect()
             }
-
-            val responseCode = conn.responseCode
-            conn.disconnect()
-            responseCode in 200..299
-        } catch (e: Exception) {
-            Log.w("TelemetryApiClient", "Error de red transmitiendo telemetría resumida: ${e.message}")
-            false
         }
     }
 }
