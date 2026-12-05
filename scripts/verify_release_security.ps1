@@ -40,17 +40,26 @@ function Get-ComponentStatus {
     [string]$Tag,          # service|activity
     [string[]]$Names       # short and fqcn
   )
-  $patternNames = ($Names | ForEach-Object { [regex]::Escape($_) }) -join '|'
-  $blockPattern = "(?is)<$Tag\b(?:(?!</$Tag>).)*?\bandroid:name\s*=\s*`"($patternNames)`"(?:(?!</$Tag>).)*?</$Tag>"
-  $matches = [regex]::Matches($Xml, $blockPattern)
-  if ($matches.Count -eq 0) { return @{ found = $false; ok = $false; bad = $false } }
-  $ok = $false; $bad = $false
-  foreach ($m in $matches) {
-    $b = $m.Value
-    if ($b -match '(?is)\bandroid:exported\s*=\s*"false"') { $ok = $true }
-    elseif ($b -match '(?is)\bandroid:exported\s*=\s*"true"' -or $b -notmatch '(?is)\bandroid:exported\s*=') { $bad = $true }
+  [xml]$doc = $Xml
+  $androidNs = "http://schemas.android.com/apk/res/android"
+  $nodes = $doc.SelectNodes("//$Tag")
+  $found = $false; $ok = $false; $bad = $false
+  foreach ($node in $nodes) {
+    $compName = $node.GetAttribute("name", $androidNs)
+    if ($Names -notcontains $compName) { continue }
+    $found = $true
+    if (-not $node.HasAttribute("exported", $androidNs)) {
+      $bad = $true
+    } else {
+      $exported = $node.GetAttribute("exported", $androidNs)
+      if ($exported.Equals("false", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $ok = $true
+      } else {
+        $bad = $true
+      }
+    }
   }
-  return @{ found = $true; ok = $ok; bad = $bad }
+  return @{ found = $found; ok = $ok; bad = $bad }
 }
 
 $merged = Get-MergedManifests

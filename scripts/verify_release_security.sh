@@ -16,7 +16,7 @@ ok() { echo "OK: $*"; }
 # 6) grep de StrongLeaderPass!2026/StrongMemberPass!2026 en src/main y en outputs/apk = 0 -> PASS
 # Debe FALLAR si falta manifest o BuildConfig (sin falso verde por ausencia de artefacto).
 
-mapfile -t MERGED < <(find android/app/build -type f \( -path "*standardRelease*merged_manifest*/AndroidManifest.xml" -o -path "*standardRelease*merged_manifests*/AndroidManifest.xml" \) 2>/dev/null | sort -u || true)
+mapfile -t MERGED < <(find android/app/build -type f -name "AndroidManifest.xml" -path "*standardRelease*" \( -path "*merged_manifest*" -o -path "*merged_manifests*" \) 2>/dev/null | sort -u || true)
 [ ${#MERGED[@]} -gt 0 ] || fail "falta manifest fusionado de standardRelease. Genera el build/manifest primero (artefacto requerido, sin falso verde)."
 
 for mf in "${MERGED[@]}"; do
@@ -30,28 +30,30 @@ check_component() {
   local names=("$@")
   local rc=0
   python3 - "$display" "$tag" "${MERGED[@]}" -- "${names[@]}" <<'PY' || rc=$?
-import re, sys
+import sys
+import xml.etree.ElementTree as ET
 
+ANDROID_NS = '{http://schemas.android.com/apk/res/android}'
 display = sys.argv[1]
 tag = sys.argv[2]
 args = sys.argv[3:]
 sep = args.index('--')
 mfs = args[:sep]
-names = args[sep + 1:]
+names = set(args[sep + 1:])
 
 found = ok = bad = False
 for mf in mfs:
-    xml = open(mf, encoding='utf-8', errors='replace').read()
-    for name in names:
-        pat = r'<%s\b(?:(?!</%s>).)*?\bandroid:name\s*=\s*"%s"(?:(?!</%s>).)*?</%s>' % (
-            tag, tag, re.escape(name), tag, tag
-        )
-        for b in re.findall(pat, xml, flags=re.I | re.S):
-            found = True
-            if re.search(r'android:exported\s*=\s*"false"', b, flags=re.I):
-                ok = True
-            elif re.search(r'android:exported\s*=\s*"true"', b, flags=re.I) or not re.search(r'android:exported\s*=', b, flags=re.I):
-                bad = True
+    root = ET.parse(mf).getroot()
+    for elem in root.iter(tag):
+        comp_name = elem.attrib.get(f'{ANDROID_NS}name')
+        if comp_name not in names:
+            continue
+        found = True
+        exported = elem.attrib.get(f'{ANDROID_NS}exported')
+        if exported is not None and exported.lower() == 'false':
+            ok = True
+        else:
+            bad = True
 if not found:
     print('NF')
     sys.exit(10)
