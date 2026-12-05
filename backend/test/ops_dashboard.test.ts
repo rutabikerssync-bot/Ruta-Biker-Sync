@@ -324,4 +324,70 @@ describe('Panel unificado de Operaciones, Backoffice y Soporte', () => {
       await app.close();
     }
   });
+
+  it('patchKeyedRows no duplica filas al refrescar y safeHttpUrl rechaza rutas relativas o esquemas inseguros', async () => {
+    const dom = (await import('../public/js/lib/dom.js')) as {
+      safeHttpUrl: (v: unknown) => string | null;
+      patchKeyedRows: (
+        tbody: unknown,
+        items: Array<{ id: string; label: string }>,
+        keyFn: (it: { id: string }) => string,
+        renderRow: (it: { id: string; label: string }) => unknown,
+        emptyMessage: string,
+        colspan: number
+      ) => void;
+    };
+
+    expect(dom.safeHttpUrl('https://rutabikersync.com/path')).toBe('https://rutabikersync.com/path');
+    expect(dom.safeHttpUrl('http://127.0.0.1:3000/ok')).toBe('http://127.0.0.1:3000/ok');
+    expect(dom.safeHttpUrl('not-a-url')).toBeNull();
+    expect(dom.safeHttpUrl('/relative/path')).toBeNull();
+    expect(dom.safeHttpUrl('//evil.example/x')).toBeNull();
+    expect(dom.safeHttpUrl('javascript:alert(1)')).toBeNull();
+
+    // Minimal DOM stub for tbody + row nodes
+    const makeRow = (label: string) => {
+      const attrs = new Map<string, string>();
+      const row = {
+        label,
+        parent: null as null | { children: unknown[] },
+        setAttribute(k: string, v: string) { attrs.set(k, v); },
+        getAttribute(k: string) { return attrs.get(k) ?? null; },
+        remove() {
+          if (!this.parent) return;
+          const idx = this.parent.children.indexOf(this);
+          if (idx >= 0) this.parent.children.splice(idx, 1);
+          this.parent = null;
+        }
+      };
+      return row;
+    };
+    const tbody = {
+      children: [] as Array<ReturnType<typeof makeRow>>,
+      insertBefore(node: ReturnType<typeof makeRow>, ref: ReturnType<typeof makeRow> | null) {
+        if (node.parent) node.remove();
+        node.parent = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, node);
+        else this.children.push(node);
+      },
+      replaceChildren(...nodes: Array<ReturnType<typeof makeRow>>) {
+        this.children.splice(0, this.children.length);
+        for (const n of nodes) this.insertBefore(n, null);
+      }
+    };
+
+    const items = [
+      { id: 'r1', label: 'Row 1' },
+      { id: 'r2', label: 'Row 2' }
+    ];
+    dom.patchKeyedRows(tbody, items, (x) => x.id, (x) => makeRow(x.label), 'Vacío', 2);
+    expect(tbody.children).toHaveLength(2);
+
+    // Calling patchKeyedRows repeatedly with fresh row nodes must replace, never append duplicates
+    dom.patchKeyedRows(tbody, items, (x) => x.id, (x) => makeRow(`${x.label} v2`), 'Vacío', 2);
+    dom.patchKeyedRows(tbody, items, (x) => x.id, (x) => makeRow(`${x.label} v3`), 'Vacío', 2);
+    expect(tbody.children).toHaveLength(2);
+    expect(tbody.children.map((r) => r.label)).toEqual(['Row 1 v3', 'Row 2 v3']);
+  });
 });

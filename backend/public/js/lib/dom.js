@@ -68,9 +68,9 @@ export function safeColorHex(value, fallback = '#E5B869') {
 export function safeHttpUrl(value) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (!trimmed) return null;
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
   try {
-    const parsed = new URL(trimmed, window.location.origin);
+    const parsed = new URL(trimmed);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
       return parsed.href;
     }
@@ -114,14 +114,10 @@ export function patchKeyedRows(tbody, items, keyFn, renderRow, emptyMessage, col
     nextNodes.push(row);
   }
 
-  // Remove stale rows
-  for (const [key, row] of existingByKey.entries()) {
-    if (!nextKeys.has(key)) row.remove();
-  }
-
-  // Remove non-keyed placeholder rows (skeleton/empty)
+  // Remove any obsolete, replaced, or non-keyed placeholder rows before reconciling order
+  const nextNodeSet = new Set(nextNodes);
   for (const child of Array.from(tbody.children)) {
-    if (!child.getAttribute('data-row-key')) child.remove();
+    if (!nextNodeSet.has(child)) child.remove();
   }
 
   // Insert or reorder cleanly

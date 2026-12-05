@@ -570,7 +570,8 @@ export function initSupportControls() {
         document.getElementById('promo-image-url')?.focus();
         return;
       }
-      if (ctaTargetRaw && !ctaTargetRaw.startsWith('/') && !safeHttpUrl(ctaTargetRaw)) {
+      const isSafeInternalPath = ctaTargetRaw.startsWith('/') && !ctaTargetRaw.startsWith('//');
+      if (ctaTargetRaw && !isSafeInternalPath && !safeHttpUrl(ctaTargetRaw)) {
         showFormError('El destino CTA debe ser una ruta interna (/...) o una URL http(s):// válida.');
         document.getElementById('promo-cta-target')?.focus();
         return;

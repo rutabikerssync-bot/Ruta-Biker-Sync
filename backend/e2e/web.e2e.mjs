@@ -13,10 +13,8 @@ import { buildApp } from '../dist/app.js';
 import { createPgPool, runMigrations } from '../dist/db/pool.js';
 import { issueSessionToken } from '../dist/lib/auth.js';
 
-const PLAYWRIGHT_PATH =
-  process.env.PLAYWRIGHT_MODULE ||
-  '/home/josemfcheo/.local/share/mise/installs/npm-playwright/1.64.1/node_modules/playwright/index.mjs';
-const CHROMIUM_BIN = process.env.CHROMIUM_BIN || '/home/josemfcheo/.local/bin/chromium';
+const PLAYWRIGHT_MODULE = process.env.PLAYWRIGHT_MODULE || 'playwright';
+const CHROMIUM_BIN = process.env.CHROMIUM_BIN || '';
 const DATABASE_URL =
   process.env.DATABASE_URL ||
   process.env.PG_TEST_URL ||
@@ -156,7 +154,11 @@ async function cleanupFixtures(db, fx, createdReportIds = []) {
 
 async function main() {
   process.env.TMPDIR = '/tmp';
-  const pwModule = await import(pathToFileURL(PLAYWRIGHT_PATH).href);
+  const pwSpecifier =
+    PLAYWRIGHT_MODULE.startsWith('/') || PLAYWRIGHT_MODULE.startsWith('.')
+      ? pathToFileURL(path.resolve(PLAYWRIGHT_MODULE)).href
+      : PLAYWRIGHT_MODULE;
+  const pwModule = await import(pwSpecifier);
   const chromium = pwModule.chromium || pwModule.default?.chromium;
   assert.ok(chromium, 'Playwright chromium export not found');
 
@@ -179,11 +181,14 @@ async function main() {
   const baseUrl = address.replace('0.0.0.0', '127.0.0.1');
   console.log(`\nLive E2E server listening on ${baseUrl}`);
 
-  const browser = await chromium.launch({
-    executablePath: CHROMIUM_BIN,
+  const launchOptions = {
     headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage']
-  });
+  };
+  if (CHROMIUM_BIN) {
+    launchOptions.executablePath = CHROMIUM_BIN;
+  }
+  const browser = await chromium.launch(launchOptions);
 
   const guardBucket = { cspViolations: [], pageErrors: [] };
   const metrics = {
