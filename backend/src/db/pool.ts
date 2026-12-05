@@ -56,7 +56,9 @@ export const MIGRATION_FILES = [
   '0031_public_rides_country.sql',
   '0032_query_indexes.sql',
   '0033_hot_indexes_and_fixes.sql',
-  '0034_pilot_telemetry.sql'
+  '0034_pilot_telemetry.sql',
+  '0035_ride_telemetry_events.sql',
+  '0036_support_report_replies.sql'
 ] as const;
 
 interface LoadedMigration {
