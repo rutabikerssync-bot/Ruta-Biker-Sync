@@ -2,7 +2,7 @@
 
 **Estado:** RESPUESTAS PREPARADAS; **NO enviadas**. La clasificación definitiva la emite Play Console.
 **Fecha:** 2026-11-27 · **Package:** `com.rutabikersync.app`
-**Fuentes:** `docs/play_store/iarc.md`, `docs/play_store/data_safety_form.md`, `docs/BUSINESS_MODEL.md`, `docs/BACKEND_LICENSING.md`.
+**Fuentes:** `docs/play_store/iarc.md`, `docs/play_store/data_safety_form.md`, `BUSINESS_MODEL.md`, `BACKEND_LICENSING.md`.
 
 ## 1. Respuestas por bloque
 
@@ -16,7 +16,7 @@
 | **Interacción social** | **Sí** | Chat, invitaciones, RSVP de rodadas, miembros del club y voz PTT entre pilotos. |
 | **Contenido generado por usuarios** | **Sí** | Mensajes, nombres, avatares y clips PTT; moderación por líderes del club según `RULES` §13–14. |
 | **Ubicación** | **Sí, en primer plano durante la rodada; no se almacena en el servidor** | No es una pregunta de clasificación IARC, pero debe ser coherente con Data Safety: `ACCESS_FINE_LOCATION`/`COARSE_LOCATION` + `FOREGROUND_SERVICE_LOCATION`; sin `ACCESS_BACKGROUND_LOCATION`. |
-| **Compras en la app** | **Sí** | Suscripción de Líder `$15/mes` y de Miembro `$2.50/mes`, gestionadas por Google Play (`docs/BACKEND_LICENSING.md`, `docs/BUSINESS_MODEL.md`). |
+| **Compras en la app** | **Sí** | Suscripción de Líder `$15/mes` y de Miembro `$2.50/mes`, gestionadas por Google Play (`BACKEND_LICENSING.md`, `BUSINESS_MODEL.md`). |
 | **Anuncios** | **No** | Sin SDK publicitario en el cliente Android; los banners propios son del sitio web. |
 | **Público objetivo** | **Solo adultos (18+)** | Aplicación exclusiva para mayores de 18 años por seguridad vial, chat/PTT, ubicación en rodada y ficha médica. |
 

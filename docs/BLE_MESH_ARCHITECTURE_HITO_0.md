@@ -486,7 +486,7 @@ Durante las horas de carretera sin internet, los eventos de gamificación se acu
 Al finalizar la rodada y detectar reconexión a Internet (Wi-Fi de hotel, gasolinera o datos móviles):
 1. El cliente Android envía un payload agregado firmado al endpoint:
    `POST /v1/rides/:id/telemetry-summary`
-2. El backend procesa las métricas, actualiza el nivel de XP del usuario en `users.rank_xp`, incrementa las rachas mensuales y desbloquea las insignias correspondientes de [`GAMIFICATION.md`](file:///d:/Ruta-Biker-Sync/docs/GAMIFICATION.md).
+2. El backend procesa las métricas, actualiza el nivel de XP del usuario en `users.rank_xp`, incrementa las rachas mensuales y desbloquea las insignias correspondientes de [`GAMIFICATION.md`](../GAMIFICATION.md).
 3. **Resiliencia ante Cierre Forzado de la App:**
    - Si el motero apaga su teléfono o cierra la aplicación antes de que haya cobertura celular, los eventos permanecen inmutables en la tabla local SQLite/Room `pending_gamification_events`.
    - Se registra una tarea en segundo plano mediante **Android `WorkManager`** (`OneTimeWorkRequestBuilder<SyncGamificationWorker>()`) con la restricción `setRequiredNetworkType(NetworkType.CONNECTED)` y política de reintento exponencial (`BackoffPolicy.EXPONENTIAL`).
@@ -689,10 +689,10 @@ El pliego establece un cronograma de pruebas físicas escalonadas antes de cualq
 3. **RFC 8032:** *Edwards-Curve Digital Signature Algorithm (Ed25519)*.
 4. **RFC 8439:** *ChaCha20 and Poly1305 for IETF Protocols*.
 5. **Ruta Biker Sync Documentation:**
-   - [`RULES.md`](file:///d:/Ruta-Biker-Sync/docs/RULES.md) (Reglas de Gobernanza y Convivencia R1 a R15).
-   - [`GAMIFICATION.md`](file:///d:/Ruta-Biker-Sync/docs/GAMIFICATION.md) (Sistema de Rangos, Logros y Kilometraje).
-   - [`DESIGN.md`](file:///d:/Ruta-Biker-Sync/docs/DESIGN.md) (Especificación de Arquitectura y UI).
-   - [`MEMORY.md`](file:///d:/Ruta-Biker-Sync/MEMORY.md) (Bitácora Oficial de Decisiones Técnicas D1 a D76).
+   - [`RULES.md`](../RULES.md) (Reglas de Gobernanza y Convivencia R1 a R15).
+   - [`GAMIFICATION.md`](../GAMIFICATION.md) (Sistema de Rangos, Logros y Kilometraje).
+   - [`DESIGN.md`](../DESIGN.md) (Especificación de Arquitectura y UI).
+   - [`MEMORY.md`](../MEMORY.md) (Bitácora Oficial de Decisiones Técnicas D1 a D76).
 
 ---
 

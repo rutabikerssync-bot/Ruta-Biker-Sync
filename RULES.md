@@ -88,7 +88,7 @@ Cargos de la Mesa Directiva: **Presidente**, **Vicepresidente**, **Sargento de A
   - **Insignias de Rango y Logros:** Automáticas y personales (Novato, Rider, Veterano, Élite, Leyenda, Rodada Nocturna, 500 km, Sin Cobertura, 3 Grupos, etc.).
   - **Insignias de Honor:** Las otorga un líder del grupo y llevan el logo del grupo emisor. **SÍ son cruzables** hacia usuarios de otros grupos, con el requisito estricto de que el receptor haya participado previamente como invitado en al menos una rodada del grupo emisor (`trg_badges_honor_requires_guest_ride`). Quedan registradas en su expediente.
 - R8.5 Las insignias de honor no suman para el rango. Hay límite mensual de entrega y registro de auditoría de quién las otorgó.
-- R8.6 **Gamificación y Logros (Fase 6):** El sistema integral de logros de kilometraje acumulativo (10 km a 100.000 km), constancia (racha mensual ininterrumpida), logros de experiencia e hitos únicos, y el cálculo de rangos mediante XP se especifican en detalle en [GAMIFICATION.md](file:///d:/Ruta-Biker-Sync/docs/GAMIFICATION.md).
+- R8.6 **Gamificación y Logros (Fase 6):** El sistema integral de logros de kilometraje acumulativo (10 km a 100.000 km), constancia (racha mensual ininterrumpida), logros de experiencia e hitos únicos, y el cálculo de rangos mediante XP se especifican en detalle en [GAMIFICATION.md](GAMIFICATION.md).
 
 ## 9. Voz
 - R9.1 Solo por **clips** (máx. 15 s) y solo dentro de rodadas.
@@ -156,3 +156,6 @@ Integrada dentro del alcance oficial en Fase 6 (Gamificación y documentos), reg
 | **Gang** | Gang (Transición) | Etapa de transición previa a MC. Requiere mínimo 3 años previos como MG, cilindrada superior a 500cc en todas las motos de los miembros y participación en eventos regionales/aniversarios. | Parche de 3 piezas pero sin las letras "MC". |
 | **MC** | MotoClub | Máximo estatus tradicional. Requiere apadrinamiento formal por un MC padrino registrado (`sponsor_group_id`), aprobación del comité de líderes del MC padrino y directiva completa. | Parche de 3 piezas tradicional con corte territorial y las letras "MC". Estatutos estrictos de hermandad. |
 
+## 17. Generación y Compartición de Código QR de Invitación
+- R17.1 (Confirmada por Oscar, 2026-10-26): El código QR para invitar y afiliar miembros a un grupo únicamente puede ser generado y compartido por el **Presidente** y el **Vicepresidente** del club (`ClubRole.PRESIDENT`, `ClubRole.VICE_PRESIDENT` o Fundador). Los demás miembros y cargos de directiva (Tesorero, Capitán de Ruta, Sargento de Armas, Secretario) tienen la función bloqueada.
+- R17.2 Respaldo Alfanumérico: Si la cámara o condiciones de iluminación no permiten escanear el QR, se mantiene el código alfanumérico manual (ej. `RUTA-TEST-01`) como canal de entrada alternativo.

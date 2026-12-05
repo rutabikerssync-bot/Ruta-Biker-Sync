@@ -19,21 +19,11 @@ El sistema de **Administración, Soporte y Analítica** de Ruta Biker Sync propo
 
 ## 2. Acceso y Ejecución del Dashboard Web
 
-El Backoffice puede ejecutarse de dos formas:
-
-### A. Integrado con el Servidor Node.js (Recomendado para Producción)
-El servidor Fastify sirve automáticamente el panel web en:
+El servidor Fastify sirve automáticamente el panel web Backoffice en:
 ```bash
 http://localhost:3000/admin
 ```
-Los archivos estáticos se encuentran en `backend/public/`.
-
-### B. Modo Standalone (Para Moderadores o Entornos Desacoplados)
-La carpeta `admin-dashboard/` contiene la aplicación web estática autónoma, la cual puede abrirse directamente con cualquier navegador o servirse con:
-```bash
-cd admin-dashboard
-npx serve .
-```
+Los archivos estáticos canónicos se encuentran en `backend/public/` (`admin.html`, `js/api.js`, `js/admin.js`, `js/charts.js`, `css/admin.css`).
 
 ---
 

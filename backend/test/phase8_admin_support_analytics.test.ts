@@ -54,9 +54,7 @@ describe('Fase 8 — Sistema de Administración, Soporte y Analítica', () => {
     expect(existsSync(join(process.cwd(), 'public', 'admin', 'index.html'))).toBe(false);
     const files = [
       join(process.cwd(), 'public', 'admin.html'),
-      join(process.cwd(), 'public', 'js', 'api.js'),
-      join(process.cwd(), '..', 'admin-dashboard', 'index.html'),
-      join(process.cwd(), '..', 'admin-dashboard', 'js', 'api.js')
+      join(process.cwd(), 'public', 'js', 'api.js')
     ];
     for (const file of files) {
       const content = readFileSync(file, 'utf8');

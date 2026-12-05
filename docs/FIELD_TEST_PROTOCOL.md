@@ -2,7 +2,7 @@
 
 **Versión:** 2.0 · Noviembre 2026  
 **Aprobación:** Fase 7.2 (Validación Empírica en Carretera · Opción B)  
-**Referencias Normativas:** `ROADMAP.md` (Fase 7.2), `DESIGN.md`, `RULES.md` (R10–R15), `BLE_MESH_ARCHITECTURE_HITO_0.md`, `GAMIFICATION.md` y `docs/MEMORY.md` (D78–D92).
+**Referencias Normativas:** `ROADMAP.md` (Fase 7.2), `DESIGN.md`, `RULES.md` (R10–R15), `BLE_MESH_ARCHITECTURE_HITO_0.md`, `GAMIFICATION.md` y `MEMORY.md` (D78–D92).
 
 ---
 
