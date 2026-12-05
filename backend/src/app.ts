@@ -5145,6 +5145,98 @@ export async function buildApp({
 
     return reply.code(200).send(rows[0]);
   });
+  app.post('/v1/rides/:id/telemetry-summary', async (req, reply) => {
+    const uid = requireUserId(req, reply);
+    if (!uid) return;
+    const { id: rawRideId } = req.params as { id: string };
+    const rideIdParam = String(rawRideId ?? '').trim();
+    if (!rideIdParam || rideIdParam.length > 128) {
+      return reply.code(400).send({ error: 'INVALID_RIDE_ID' });
+    }
+
+    const body = (req.body ?? {}) as {
+      rideId?: string;
+      events?: Array<{ eventId?: string; eventType?: string; value?: number; timestamp?: number }>;
+      xpEarned?: number;
+    };
+    const events = Array.isArray(body.events) ? body.events.slice(0, 100) : [];
+    if (events.length === 0) {
+      return reply.code(400).send({ error: 'EMPTY_EVENTS' });
+    }
+
+    const MAX_EVENT_METERS = 2_000_000; // tope anti-abuso: 2 000 km por evento
+    const MAX_BONUS_XP = 500;
+
+    let totalPersonalKmDelta = 0;
+    let totalXpDelta = 0;
+    let accepted = 0;
+    let duplicated = 0;
+
+    for (const ev of events) {
+      const eventId = String(ev?.eventId ?? '').trim();
+      const eventType = String(ev?.eventType ?? '').trim().toUpperCase();
+      const rawValue = Math.floor(Number(ev?.value ?? 0));
+      if (!Number.isFinite(rawValue) || rawValue < 0) continue;
+      const value = Math.min(rawValue, MAX_EVENT_METERS);
+      if (!eventId || eventId.length > 128 || !eventType) continue;
+
+      let deltaKm = 0;
+      let deltaXp = 0;
+      if (eventType === 'PERSONAL_KM') {
+        deltaKm = Math.max(0, Number((value / 1000).toFixed(3)));
+        deltaXp = Math.max(0, Math.floor(deltaKm / 50));
+      } else if (eventType === 'MESH_KM') {
+        // Métrica anti-cheat de convoy: se guarda para auditoría, no suma km personal para evitar doble conteo.
+        deltaKm = 0;
+        deltaXp = 0;
+      } else if (eventType === 'RELAY_COUNT') {
+        deltaXp = Math.max(0, Math.min(200, Math.floor(value / 10)));
+      } else if (eventType === 'SOS_ASSIST') {
+        deltaXp = Math.max(0, Math.min(200, value * 10));
+      }
+
+      const ins = await db.query(
+        `INSERT INTO ride_telemetry_events (event_id, ride_id, user_id, event_type, value, xp_awarded)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (event_id) DO NOTHING
+         RETURNING event_id`,
+        [eventId, rideIdParam, uid, eventType, value, deltaXp]
+      );
+      if (ins.rows.length === 0) {
+        duplicated += 1;
+        continue;
+      }
+      accepted += 1;
+      totalPersonalKmDelta += deltaKm;
+      totalXpDelta += deltaXp;
+    }
+
+    const rawBonusXp = Math.floor(Number(body.xpEarned ?? 0));
+    const bonusXp = accepted > 0 && Number.isFinite(rawBonusXp)
+      ? Math.max(0, Math.min(MAX_BONUS_XP, rawBonusXp))
+      : 0;
+    const xpToApply = totalXpDelta + bonusXp;
+
+    if (accepted > 0 && (totalPersonalKmDelta > 0 || xpToApply > 0)) {
+      await db.query(
+        `INSERT INTO rank_progress (user_id, valid_rides, total_km, xp)
+         VALUES ($1, 0, $2, $3)
+         ON CONFLICT (user_id) DO UPDATE
+           SET total_km = rank_progress.total_km + EXCLUDED.total_km,
+               xp = rank_progress.xp + EXCLUDED.xp`,
+        [uid, totalPersonalKmDelta, xpToApply]
+      );
+    }
+
+    return reply.code(200).send({
+      ok: true,
+      rideId: rideIdParam,
+      accepted,
+      duplicated,
+      totalKmDelta: Number(totalPersonalKmDelta.toFixed(3)),
+      xpDelta: xpToApply
+    });
+  });
 
   // ---------------------------------------------------------------------------
   // 17. Fase 3 (Bloque 3.1) — Ciclo de vida de la Rodada, Manifiesto firmado Ed25519
