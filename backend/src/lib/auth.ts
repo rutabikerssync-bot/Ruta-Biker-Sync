@@ -125,6 +125,75 @@ export function validateProductionAuthConfig(env: NodeJS.ProcessEnv = process.en
   };
 }
 
+const ADMIN_KEY_MIN_LENGTH = 32;
+const FORBIDDEN_ADMIN_KEY_EXACT = new Set([
+  'admin',
+  'test',
+  'dev',
+  'changeme',
+  'password',
+  'secret',
+  'default',
+  'example',
+  '123456',
+  'qwerty',
+  'admin@rutabikersync.com'
+]);
+const FORBIDDEN_ADMIN_KEY_SUBSTRINGS = [
+  'rbs-dev',
+  'rbs_dev',
+  'rbs-admin-secret',
+  'reemplaza_esto',
+  'test-admin-key'
+];
+
+/**
+ * En producción (`NODE_ENV === 'production'` y fuera de `VITEST`), exige una `ADMIN_API_KEY`
+ * presente, de al menos 32 caracteres, distinta de valores dev/placeholder conocidos y
+ * distinta de los secretos de `AUTH_TOKEN_KEYS_JSON`. Nunca expone la clave en el error.
+ */
+export function validateProductionAdminKeyConfig(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.NODE_ENV !== 'production' || Boolean(env.VITEST)) {
+    return;
+  }
+
+  const trimmed = env.ADMIN_API_KEY?.trim() ?? '';
+  if (!trimmed) {
+    throw new Error('FATAL_ADMIN_KEY_CONFIG: ADMIN_API_KEY es obligatoria en producción y no puede estar vacía.');
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (
+    FORBIDDEN_ADMIN_KEY_EXACT.has(lower) ||
+    FORBIDDEN_ADMIN_KEY_SUBSTRINGS.some((sub) => lower.includes(sub))
+  ) {
+    throw new Error('FATAL_ADMIN_KEY_CONFIG: ADMIN_API_KEY contiene un valor de desarrollo o placeholder prohibido en producción.');
+  }
+
+  if (trimmed.length < ADMIN_KEY_MIN_LENGTH) {
+    throw new Error('FATAL_ADMIN_KEY_CONFIG: ADMIN_API_KEY debe tener al menos 32 caracteres en producción.');
+  }
+
+  const rawAuthKeys = env.AUTH_TOKEN_KEYS_JSON?.trim();
+  if (rawAuthKeys) {
+    try {
+      const parsed = JSON.parse(rawAuthKeys) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const secrets = Object.values(parsed as Record<string, unknown>);
+        if (secrets.some((secret) => typeof secret === 'string' && secret.trim() === trimmed)) {
+          throw new Error('FATAL_ADMIN_KEY_CONFIG: ADMIN_API_KEY no puede reutilizar un secreto de AUTH_TOKEN_KEYS_JSON.');
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('FATAL_ADMIN_KEY_CONFIG:')) {
+        throw err;
+      }
+      // JSON inválido lo reporta validateProductionAuthConfig; no enmascarar ni lanzar SyntaxError aquí.
+      return;
+    }
+  }
+}
+
 let currentKeyring: SessionKeyring = validateProductionAuthConfig();
 
 export function getSessionKeyring(): SessionKeyring {
