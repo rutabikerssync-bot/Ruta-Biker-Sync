@@ -6481,6 +6481,16 @@ export async function buildApp({
     return reply.type('text/plain; charset=utf-8').send(tail);
   });
 
+  // Endpoint temporal (Issue #14 / 4b) para medir hops reales de proxy en Render;
+  // se elimina en el PR definitivo de 4b.
+  app.get('/v1/admin/debug/ip', { preHandler: requireAdminAuth }, async (req) => ({
+    ip: req.ip,
+    ips: req.ips,
+    xff: req.headers['x-forwarded-for'] ?? null,
+    proto: req.headers['x-forwarded-proto'] ?? null,
+    trustProxy: env.TRUST_PROXY ?? null
+  }));
+
   // 17.1 Analítica y Visión General de la Plataforma
   app.get('/v1/admin/analytics/overview', { preHandler: requireAdminAuth }, async () => {
     const overview = await getAdminAnalyticsOverview(db);
