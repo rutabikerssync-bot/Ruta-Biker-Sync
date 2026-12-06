@@ -750,11 +750,11 @@ export async function buildApp({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", 'https://unpkg.com'],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://unpkg.com'],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'https://tiles.openfreemap.org'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://tiles.openfreemap.org'],
-        connectSrc: ["'self'", 'https://unpkg.com', 'https://tiles.openfreemap.org'],
+        connectSrc: ["'self'", 'https://tiles.openfreemap.org'],
         workerSrc: ["'self'", 'blob:'],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],

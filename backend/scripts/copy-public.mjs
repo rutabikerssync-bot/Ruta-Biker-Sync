@@ -35,4 +35,24 @@ for (const entry of readdirSync(source)) {
   cpSync(srcPath, dstPath, { recursive: true, force: true });
 }
 
+const MAPLIBRE_DIST_DIR = resolve(root, 'node_modules', 'maplibre-gl', 'dist');
+const MAPLIBRE_FILES = ['maplibre-gl.mjs', 'maplibre-gl-worker.mjs', 'maplibre-gl.css'];
+
+if (!existsSync(MAPLIBRE_DIST_DIR)) {
+  throw new Error(`No existe maplibre-gl/dist en node_modules: ${MAPLIBRE_DIST_DIR}`);
+}
+for (const vendorDest of [
+  resolve(source, 'vendor', 'maplibre'),
+  resolve(target, 'vendor', 'maplibre')
+]) {
+  mkdirSync(vendorDest, { recursive: true });
+  for (const filename of MAPLIBRE_FILES) {
+    const srcFile = resolve(MAPLIBRE_DIST_DIR, filename);
+    if (!existsSync(srcFile)) {
+      throw new Error(`Falta asset de MapLibre en node_modules: ${srcFile}`);
+    }
+    cpSync(srcFile, resolve(vendorDest, filename), { force: true });
+  }
+}
+
 console.log(`Recursos públicos sincronizados (sin duplicar videos/downloads): ${source} -> ${target}`);
