@@ -577,11 +577,13 @@ export class LoginAttemptTracker {
 export type TrustProxyConfig = boolean | string | string[] | ((address: string, hop: number) => boolean);
 
 /**
- * Crea una función de `trustProxy` para Fastify que confía exactamente en `maxHops` saltos de proxy.
+ * Crea una función de `trustProxy` para Fastify (`proxy-addr`) que confía exactamente en `maxHops` saltos de proxy.
+ * Nota: `proxy-addr` invoca `trust(address, hop)` con `hop` 0-indexado (`0` = primer proxy, `1` = segundo, etc.),
+ * por lo que confiar en `N` saltos corresponde estrictamente a `hop < safeHops`.
  */
 export function createHopLimitTrustProxy(maxHops: number): (address: string, hop: number) => boolean {
   const safeHops = Math.max(0, Math.floor(maxHops));
-  return (_address: string, hop: number) => hop <= safeHops;
+  return (_address: string, hop: number) => hop < safeHops;
 }
 
 /**
