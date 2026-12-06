@@ -6,8 +6,8 @@ El backend `/v1/ops/*` es un módulo independiente y no altera la lógica de `/a
 
 1. Abrir `https://ruta-biker-sync.onrender.com/soportAdminrbs?tab=ops` (o `http://localhost:3000/soportAdminrbs?tab=ops` en desarrollo).
    - La URL antigua `/ops/` queda como redirect ligero a esa misma ruta.
-2. En **Ajustes & Conexión API**, introducir `ADMIN_API_KEY` y pulsar **Guardar Clave**. Es la misma clave del panel admin, guardada en `localStorage` como `rbs_admin_key`.
-3. Seleccionar **Operaciones & Monitoreo** en el sidebar. La pestaña consulta `/v1/ops/*` con la cabecera `x-admin-key`. Sin clave válida, muestra el error en lugar de inventar datos.
+2. En el modal de **Sesión & Seguridad**, introducir `ADMIN_API_KEY` e iniciar sesión. El backend (`POST /v1/admin/session`) emite una cookie `HttpOnly; SameSite=Strict` (`rbs_admin_session`, TTL **30 minutos**) y un token CSRF (`rbs_admin_csrf` en `sessionStorage`). **Nunca se guarda `ADMIN_API_KEY` en `localStorage` ni `sessionStorage`.**
+3. Seleccionar **Operaciones & Monitoreo** en el sidebar. El panel consulta `/v1/ops/*` con la cookie de sesión (`credentials: 'same-origin'`) y envía `x-csrf-token` en mutaciones. Sin sesión válida, muestra el error en lugar de inventar datos. *(El acceso por cabecera `x-admin-key` queda solo como compatibilidad legacy para monitores/CLI y emite un aviso `DEPRECATED`; ver [Issue #15](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/issues/15)).*
 
 La pestaña se actualiza automáticamente cada **30 s**; el botón **🔄 Actualizar ahora** fuerza una lectura inmediata.
 
@@ -73,8 +73,9 @@ curl.exe -H "x-admin-key: $env:ADMIN_API_KEY" `
 ## Archivos
 
 - Backend: `backend/src/lib/ops.ts`, `backend/src/lib/opsMetrics.ts`, registro en `backend/src/app.ts`.
-- Panel unificado: `backend/public/admin.html` (`tab-ops`), `backend/public/js/admin.js` (enganche de pestaña) y `backend/public/js/ops.js` (cliente `/v1/ops/*`).
+- Panel unificado: `backend/public/admin.html` (`tab-ops`), `backend/public/js/api.js` (cliente HttpOnly + CSRF) y `backend/public/js/admin/{main,opsPanel,opsErrors}.js`.
 - Redirect: `backend/public/ops/index.html` → `/soportAdminrbs?tab=ops`. Ya no hay CSS/JS propios duplicados.
-- Tests: `backend/test/ops_endpoints.test.ts`, `backend/test/ops_dashboard.test.ts`.
+- Tests: `backend/test/ops_endpoints.test.ts`, `backend/test/ops_dashboard.test.ts`, `backend/test/admin_session_hardening.test.ts`.
+- Rotación de claves: [admin-key-rotation.md](./admin-key-rotation.md).
 - Política UGC: [ugc_moderation.md](./ugc_moderation.md).
 - Monitoreo externo: [monitoring.md](./monitoring.md).

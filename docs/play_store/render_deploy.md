@@ -55,3 +55,12 @@ El `404` es esperado hasta que el Push/redeploy incluya el commit `6650eb6`.
 - Push a GitHub: inmediato.
 - Auto-deploy de Render: **~1–2 min** (puede extenderse si hay cola o build cache).
 - Verificación `curl`: inmediata tras el deploy.
+
+## 5. Requisitos técnicos del build y de la base de datos en Render
+
+1. **`devDependencies` obligatorias en fase de build:**
+   - `npm run build` ejecuta `tsc -p tsconfig.json && node scripts/copy-public.mjs`.
+   - Tanto `typescript` (`tsc`) como `maplibre-gl` (`6.20.0`, copiado por `copy-public.mjs` a `dist/public/vendor/maplibre/` para servir MapLibre y su Web Worker desde `'self'`) viven en `devDependencies`.
+   - **No configurar `--omit=dev` ni `NODE_ENV=production` bloqueando devDeps durante la fase de instalación/build en Render**; si faltan `devDependencies`, `tsc` y `copy-public.mjs` fallarán.
+2. **Conexión PostgreSQL y TLS (`sslmode` en `pg`):**
+   - `node-postgres` (`pg`) **no** activa automáticamente la configuración `ssl` de `pg.Pool` únicamente por el parámetro `sslmode` en la URL en todas las versiones/modos; el endurecimiento explícito de `ssl` en `backend/src/db/pool.ts` está trackeado como **Deuda #4** en [SECURITY_DEBT.md](../../SECURITY_DEBT.md).
