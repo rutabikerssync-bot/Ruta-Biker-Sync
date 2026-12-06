@@ -804,6 +804,44 @@ export async function buildApp({
   const __appDirname = path.dirname(__appFilename);
   const publicDir = path.resolve(__appDirname, '..', 'public');
   if (fs.existsSync(publicDir)) {
+    const BLOCKED_ROOT_EXACT_PATHS = new Set([
+      '/admin',
+      '/admin.html',
+      '/css/admin.css',
+      '/js/api.js',
+      '/js/charts.js',
+      '/downloads/readme.md'
+    ]);
+
+    app.addHook('onRequest', async (req, reply) => {
+      const rawPath = (req.url || '/').split('?', 1)[0];
+      if (rawPath.includes('\0') || /%00/i.test(rawPath)) {
+        return reply.code(400).send({ error: 'INVALID_PATH' });
+      }
+      let decodedPath = rawPath;
+      try {
+        decodedPath = decodeURIComponent(rawPath);
+      } catch {
+        return reply.code(400).send({ error: 'INVALID_PATH' });
+      }
+      if (decodedPath.includes('\0')) {
+        return reply.code(400).send({ error: 'INVALID_PATH' });
+      }
+      const normalized =
+        path.posix
+          .normalize(decodedPath.replace(/\\/g, '/'))
+          .replace(/\/+$/, '')
+          .toLowerCase() || '/';
+
+      if (
+        BLOCKED_ROOT_EXACT_PATHS.has(normalized) ||
+        normalized === '/js/admin' ||
+        normalized.startsWith('/js/admin/')
+      ) {
+        return reply.code(404).send({ error: 'NOT_FOUND' });
+      }
+    });
+
     await app.register(fastifyStatic, {
       root: publicDir,
       prefix: '/'
@@ -819,17 +857,31 @@ export async function buildApp({
     });
     app.get('/soportAdminrbs/css/:filename', async (req, reply) => {
       const { filename } = req.params as { filename: string };
-      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..')) {
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..') || filename.includes('/')) {
         return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
       }
       return reply.sendFile(`css/${filename}`);
     });
     app.get('/soportAdminrbs/js/:filename', async (req, reply) => {
       const { filename } = req.params as { filename: string };
-      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..')) {
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..') || filename.includes('/')) {
         return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
       }
       return reply.sendFile(`js/${filename}`);
+    });
+    app.get('/soportAdminrbs/js/admin/:filename', async (req, reply) => {
+      const { filename } = req.params as { filename: string };
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..') || filename.includes('/')) {
+        return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
+      }
+      return reply.sendFile(`js/admin/${filename}`);
+    });
+    app.get('/soportAdminrbs/js/lib/:filename', async (req, reply) => {
+      const { filename } = req.params as { filename: string };
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..') || filename.includes('/')) {
+        return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
+      }
+      return reply.sendFile(`js/lib/${filename}`);
     });
     if (fs.existsSync(path.join(publicDir, 'soporte.html'))) {
       app.get('/soporte', async (_req, reply) => reply.sendFile('soporte.html'));
