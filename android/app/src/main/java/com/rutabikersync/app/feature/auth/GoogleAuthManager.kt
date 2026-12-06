@@ -12,7 +12,7 @@ import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.rutabikersync.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -114,14 +114,13 @@ class GoogleAuthManager(private val context: Context) {
         }
 
         try {
-            val googleIdOption = GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setServerClientId(webClientId)
-                .setAutoSelectEnabled(false)
+            // API oficial para el botón explícito "Continuar con Google": siempre muestra el
+            // selector completo de cuentas sin depender de One Tap ni sufrir cooldowns OEM.
+            val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId)
                 .build()
 
             val request = GetCredentialRequest.Builder()
-                .addCredentialOption(googleIdOption)
+                .addCredentialOption(signInWithGoogleOption)
                 .build()
 
             val response: GetCredentialResponse = credentialManager.getCredential(
