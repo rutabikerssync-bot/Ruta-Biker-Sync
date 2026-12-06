@@ -10,6 +10,8 @@ import {
   extractAdminKeyFromRequest,
   issueAdminSession,
   parseCookieHeader,
+  pruneExpiredRevokedJtis,
+  type RevokedAdminSessionStore,
   verifyAdminSessionCookie,
   verifyCsrfTokenConstantTime
 } from './adminAuth.js';
@@ -24,7 +26,7 @@ export interface RegisterAdminSessionRoutesOptions {
   env: NodeJS.ProcessEnv;
   isProduction: boolean;
   tracker: AdminAuthLockoutTracker;
-  revokedSessionJtis: Set<string>;
+  revokedSessionJtis: RevokedAdminSessionStore;
 }
 
 /**
@@ -60,7 +62,9 @@ export function registerAdminSessionRoutes(
     }
 
     tracker.reset(ip);
-    const session = issueAdminSession(env.ADMIN_API_KEY!.trim());
+    const nowSec = Math.floor(now / 1000);
+    pruneExpiredRevokedJtis(revokedSessionJtis, nowSec);
+    const session = issueAdminSession(env.ADMIN_API_KEY!.trim(), nowSec);
     reply.header(
       'Set-Cookie',
       buildAdminSessionCookieHeader(session.cookieValue, session.maxAgeSeconds, isProduction)
@@ -98,11 +102,12 @@ export function registerAdminSessionRoutes(
             message: 'Token CSRF inválido o ausente para cerrar la sesión administrativa'
           });
         }
+        pruneExpiredRevokedJtis(revokedSessionJtis, Math.floor(Date.now() / 1000));
         if (revokedSessionJtis.size >= MAX_REVOKED_SESSIONS) {
-          const oldest = revokedSessionJtis.values().next().value;
+          const oldest = revokedSessionJtis.keys().next().value;
           if (oldest !== undefined) revokedSessionJtis.delete(oldest);
         }
-        revokedSessionJtis.add(verified.jti);
+        revokedSessionJtis.set(verified.jti, verified.exp);
       }
     }
     reply.header('Set-Cookie', buildClearAdminSessionCookieHeader(isProduction));

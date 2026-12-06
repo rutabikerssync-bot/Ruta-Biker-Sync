@@ -594,7 +594,7 @@ export async function buildApp({
 
   // Guardia administrativa unificada (compartida entre /v1/admin/*, /v1/ops/* y certificaciones)
   const adminLockoutTracker = new AdminAuthLockoutTracker();
-  const revokedAdminSessionJtis = new Set<string>();
+  const revokedAdminSessionJtis = new Map<string, number>();
   const requireAdminAuth = createAdminAuthGuard({
     env,
     tracker: adminLockoutTracker,
