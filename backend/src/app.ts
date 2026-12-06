@@ -819,9 +819,39 @@ export async function buildApp({
   app.addContentTypeParser(['application/x-www-form-urlencoded', 'text/plain', 'application/octet-stream'], (_req, _payload, done) => {
     done(null, null);
   });
+  const parsedGlobalRateLimit = Number.parseInt(env.RATE_LIMIT_GLOBAL_MAX ?? '', 10);
+  const globalRateLimitMax =
+    Number.isFinite(parsedGlobalRateLimit) && parsedGlobalRateLimit > 0
+      ? parsedGlobalRateLimit
+      : 3000;
+  const INFRA_EXEMPT_PATHS = new Set(['/health', '/readyz', '/v1/play/rtdn']);
+
+  const SAFE_HOST_REGEX = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
+
+  if (isProduction) {
+    app.addHook('onRequest', async (req, reply) => {
+      if (req.method === 'OPTIONS') return;
+      const rawUrl = req.url || '/';
+      const pathname = rawUrl.split('?')[0] || '/';
+      if (INFRA_EXEMPT_PATHS.has(pathname)) return;
+      const rawProto = req.headers['x-forwarded-proto'];
+      const protoValue = Array.isArray(rawProto) ? rawProto[0] : rawProto;
+      const firstProto = typeof protoValue === 'string' ? protoValue.split(',')[0]?.trim().toLowerCase() : '';
+      if (firstProto !== 'http') return;
+      const host = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
+      if (!SAFE_HOST_REGEX.test(host)) return;
+      if (!rawUrl.startsWith('/') || rawUrl.startsWith('//') || /[\r\n]|%0[ad]/i.test(rawUrl)) return;
+      return reply.code(307).header('Location', `https://${host}${rawUrl}`).send();
+    });
+  }
+
   await app.register(rateLimit, {
-    max: 10000,
+    max: globalRateLimitMax,
     timeWindow: '1 minute',
+    allowList: (req) => {
+      const pathname = (req.url || '/').split('?')[0] || '/';
+      return INFRA_EXEMPT_PATHS.has(pathname);
+    },
     // Clave por IP verificada (nunca cabecera falsificable x-user-id); en piloto, por huella de clave válida.
     keyGenerator: (req) => pilotRateLimitKey(pilot, req, (r) => getClientIp(r))
   });
@@ -6480,16 +6510,6 @@ export async function buildApp({
     const tail = await readRedactedLogTailAsync(logPath, lines);
     return reply.type('text/plain; charset=utf-8').send(tail);
   });
-
-  // Endpoint temporal (Issue #14 / 4b) para medir hops reales de proxy en Render;
-  // se elimina en el PR definitivo de 4b.
-  app.get('/v1/admin/debug/ip', { preHandler: requireAdminAuth }, async (req) => ({
-    ip: req.ip,
-    ips: req.ips,
-    xff: req.headers['x-forwarded-for'] ?? null,
-    proto: req.headers['x-forwarded-proto'] ?? null,
-    trustProxy: env.TRUST_PROXY ?? null
-  }));
 
   // 17.1 Analítica y Visión General de la Plataforma
   app.get('/v1/admin/analytics/overview', { preHandler: requireAdminAuth }, async () => {
