@@ -64,6 +64,7 @@ import {
   issueSessionToken,
   parseTrustProxyConfig,
   setSessionKeyring,
+  validateProductionAdminKeyConfig,
   validateProductionAuthConfig,
   verifyPasswordAsync,
   verifySessionToken,
@@ -526,8 +527,9 @@ export async function buildApp({
     ? DEFAULT_SCRYPT_OPTIONS
     : (scryptOptions ?? DEFAULT_SCRYPT_OPTIONS);
 
-  // En producción, exigir AUTH_TOKEN_KEYS_JSON explícito y rechazar arranque con claves por defecto
+  // En producción, exigir AUTH_TOKEN_KEYS_JSON y ADMIN_API_KEY fuertes al arrancar
   const verifiedKeyring = validateProductionAuthConfig(env);
+  validateProductionAdminKeyConfig({ ...env, VITEST: env.VITEST ?? process.env.VITEST });
   if (isProduction) {
     setSessionKeyring(verifiedKeyring);
   }
