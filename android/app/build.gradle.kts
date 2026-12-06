@@ -33,6 +33,9 @@ android {
         }
     }
     val mapboxToken = localProperties.getProperty("mapbox.token") ?: System.getenv("MAPBOX_TOKEN") ?: ""
+    val googleWebClientId = localProperties.getProperty("google.web.client.id")
+        ?: System.getenv("GOOGLE_WEB_CLIENT_ID")
+        ?: ""
 
     defaultConfig {
         applicationId = "com.rutabikersync.app"
@@ -44,6 +47,7 @@ android {
         buildConfigField("boolean", "GIT_DIRTY", "$gitDirty")
         buildConfigField("boolean", "UX_TEST_MODE", "false")
         buildConfigField("String", "MAPBOX_ACCESS_TOKEN", "\"$mapboxToken\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

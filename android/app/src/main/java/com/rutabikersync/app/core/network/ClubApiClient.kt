@@ -177,52 +177,35 @@ class ClubApiClient(
 
     private val reauthMutex = Mutex()
 
+    @Volatile
+    var onSessionExpired: (() -> Unit)? = null
+
+    /**
+     * Reautentica silenciosamente usando únicamente rotación de refreshToken (/v1/auth/refresh)
+     * con Mutex single-flight para evitar stampedes de refresh concurrentes (D35, D40).
+     * Nunca hace fallback a /v1/auth/login con password = null.
+     */
     suspend fun attemptSilentReauth(failedAccessToken: String? = null): Boolean = reauthMutex.withLock {
         // Single-flight: si otra corrutina ya rotó el token mientras esperábamos el lock, reutilizarlo.
         val currentToken = accessToken
         if (!currentToken.isNullOrBlank() && failedAccessToken != null && currentToken != failedAccessToken) {
             return@withLock true
         }
-        // 1. Intentar refresh si existe refreshToken (D40)
+        // Intentar refresh únicamente si existe refreshToken (D40)
         val rt = refreshToken
         if (!rt.isNullOrBlank()) {
             val refRes = refreshSession(rt)
             if (refRes.getOrNull()?.isSuccess == true && !accessToken.isNullOrBlank()) {
                 return@withLock true
             }
-        }
-        // 2. Intentar silent login si hay usuario autenticado en preferencias privadas
-        val ctx = appContext ?: return@withLock false
-        try {
-            val prefs = ctx.getSharedPreferences("rbs_auth_prefs", android.content.Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("is_authenticated", false)) return@withLock false
-            val email = prefs.getString("user_email", null) ?: return@withLock false
-            val displayName = prefs.getString("user_display_name", null) ?: email.substringBefore("@")
-            val isLeader = prefs.getString("account_type", "") == "LEADER"
-            val loginRes = login(
-                email = email,
-                password = null,
-                displayName = displayName,
-                countryCode = "VE",
-                acceptedTermsAndConvivencia = true,
-                activateLeaderDemo = isLeader
-            )
-            val success = loginRes.getOrNull()?.isSuccess == true
-            if (success) {
-                loginRes.getOrNull()?.body?.let { b ->
-                    val backendUid: String? = (b["user"] as? JsonObject)?.get("id")?.let { elem ->
-                        runCatching { elem.jsonPrimitive.contentOrNull }.getOrNull()
-                    } ?: runCatching { b["token"]?.jsonPrimitive?.contentOrNull }.getOrNull()
-                    if (!backendUid.isNullOrBlank()) {
-                        currentUserId = backendUid
-                        prefs.edit().putString("user_id", backendUid).apply()
-                    }
-                }
+            val status = refRes.getOrNull()?.statusCode
+            if (status == 401 || status == 403) {
+                accessToken = null
+                refreshToken = null
+                onSessionExpired?.invoke()
             }
-            success
-        } catch (_: Throwable) {
-            false
         }
+        false
     }
 
     data class ApiResponse(
@@ -231,6 +214,41 @@ class ClubApiClient(
         val retryAfterSeconds: Long? = null
     ) {
         val isSuccess: Boolean get() = statusCode in 200..299
+    }
+
+    suspend fun loginWithGoogle(
+        idToken: String,
+        countryCode: String = "VE",
+        acceptedTermsAndConvivencia: Boolean = true,
+        isAdultConfirmed: Boolean = true,
+        policyVersion: String = "2026-01"
+    ): Result<ApiResponse> = withContext(ioDispatcher) {
+        val payload = buildJsonObject {
+            put("idToken", idToken)
+            put("countryCode", countryCode)
+            put("acceptedTermsAndConvivencia", acceptedTermsAndConvivencia)
+            put("isAdultConfirmed", isAdultConfirmed)
+            put("policyVersion", policyVersion)
+        }
+        val res = executeRequest("POST", "/v1/auth/google", payload)
+        res.getOrNull()?.let { apiRes ->
+            if (apiRes.isSuccess && apiRes.body != null) {
+                apiRes.body["accessToken"]?.let {
+                    accessToken = (it as? kotlinx.serialization.json.JsonPrimitive)?.content ?: accessToken
+                }
+                apiRes.body["refreshToken"]?.let {
+                    val rt = (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    if (!rt.isNullOrBlank()) refreshToken = rt
+                }
+                val backendUid: String? = (apiRes.body["user"] as? JsonObject)?.get("id")?.let { elem ->
+                    runCatching { elem.jsonPrimitive.contentOrNull }.getOrNull()
+                } ?: runCatching { apiRes.body["token"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                if (!backendUid.isNullOrBlank()) {
+                    currentUserId = backendUid
+                }
+            }
+        }
+        res
     }
 
     suspend fun login(

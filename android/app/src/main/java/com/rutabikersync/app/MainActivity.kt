@@ -214,6 +214,20 @@ class MainActivity : FragmentActivity() {
                     } else {
                         when (val state = authState) {
                             is AuthState.NotAuthenticated -> {
+                                val authError by authViewModel.authError.collectAsState()
+                                val isAuthenticating by authViewModel.isAuthenticating.collectAsState()
+                                val debugLoginCallback: ((String, String) -> Unit)? = if (BuildConfig.DEBUG) {
+                                    { email, displayName ->
+                                        authViewModel.onDebugEmailLogin(
+                                            uid = "google-${email.lowercase()}",
+                                            email = email.lowercase(),
+                                            displayName = displayName,
+                                            photoUrl = null
+                                        )
+                                    }
+                                } else {
+                                    null
+                                }
                                 WelcomeAuthScreen(
                                     activity = this@MainActivity,
                                     isDarkMode = isDarkMode,
@@ -222,14 +236,19 @@ class MainActivity : FragmentActivity() {
                                         isDarkMode = newMode
                                         prefs.edit().putBoolean("dark_mode", newMode).apply()
                                     },
-                                    onGoogleAuthSuccess = { email, displayName ->
+                                    authErrorFromServer = authError,
+                                    isAuthenticating = isAuthenticating,
+                                    onDismissServerError = { authViewModel.clearAuthError() },
+                                    onGoogleAuthSuccess = { idToken, email, displayName, photoUrl ->
                                         authViewModel.onGoogleLoginSuccess(
+                                            idToken = idToken,
                                             uid = "google-${email.lowercase()}",
                                             email = email.lowercase(),
                                             displayName = displayName,
-                                            photoUrl = null
+                                            photoUrl = photoUrl
                                         )
-                                    }
+                                    },
+                                    onDebugEmailLogin = debugLoginCallback
                                 )
                             }
                             is AuthState.ProfileIncomplete -> {
@@ -267,13 +286,20 @@ class MainActivity : FragmentActivity() {
                                     clubRepository.syncWithLocalProfile(applicationContext)
                                     val authApiClient = com.rutabikersync.app.core.network.ClubApiClient
                                         .getInstance()
-                                    // El UID local de rbs_auth_prefs no existe en PostgreSQL: sin esta
-                                    // reconciliación el backend responde 403 al crear clubes y la app
-                                    // revierte la creación. Reautenticar con el email guardado para
-                                    // usar el UID real del backend en x-user-id / Bearer.
-                                    if (authApiClient.attemptSilentReauth()) {
-                                        clubRepository.syncWithRealBackend()
+                                    authApiClient.onSessionExpired = {
+                                        // onSessionExpired puede invocarse desde Dispatchers.IO;
+                                        // authViewModel.logout() solo limpia estado en memoria y SharedPreferences.
+                                        runOnUiThread {
+                                            authViewModel.logout()
+                                        }
                                     }
+                                    val hasValidSession = !authApiClient.accessToken.isNullOrBlank() ||
+                                        authApiClient.attemptSilentReauth()
+                                    if (!hasValidSession) {
+                                        authViewModel.logout()
+                                        return@LaunchedEffect
+                                    }
+                                    clubRepository.syncWithRealBackend()
                                     authApiClient.ensureAuthenticatedUser()
                                     // Restaura perfil y fotos desde PostgreSQL cuando el
                                     // almacenamiento local quedó vacío (p. ej. reinstalación).
