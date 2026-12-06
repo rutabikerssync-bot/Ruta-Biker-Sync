@@ -763,8 +763,8 @@ export async function buildApp({
       }
     },
     crossOriginEmbedderPolicy: false,
-    crossOriginOpenerPolicy: false,
-    crossOriginResourcePolicy: false
+    crossOriginOpenerPolicy: { policy: 'same-origin' },
+    crossOriginResourcePolicy: { policy: 'same-origin' }
   });
   // P2: en producción o modo piloto solo se responden peticiones CORS de orígenes explícitamente permitidos.
   // Las apps nativas y curl no envían Origin, por lo que no se ven afectadas.
