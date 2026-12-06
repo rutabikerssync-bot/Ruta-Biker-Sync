@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
@@ -185,5 +188,46 @@ describe('Endurecimiento de sesión admin (Ítem 5/7: TTL 30m, dual 400, purga j
     });
     expect(res.statusCode).toBe(401);
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('T8: DELETE /v1/admin/session con Content-Type application/json y body vacío devuelve 400 FST_ERR_CTP_EMPTY_JSON_BODY y api.js no envía Content-Type en DELETE', async () => {
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/v1/admin/session',
+      remoteAddress: '198.51.100.18',
+      payload: { apiKey: TEST_ADMIN_KEY }
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const { csrfToken } = loginRes.json() as { csrfToken: string };
+    const cookiePair = String(loginRes.headers['set-cookie']).split(';')[0];
+
+    // Aserción A: contrato explícito de Fastify para DELETE con Content-Type: application/json y body vacío
+    const emptyJsonLogout = await app.inject({
+      method: 'DELETE',
+      url: '/v1/admin/session',
+      remoteAddress: '198.51.100.18',
+      headers: {
+        cookie: cookiePair,
+        'x-csrf-token': csrfToken,
+        'content-type': 'application/json'
+      },
+      payload: ''
+    });
+    expect(emptyJsonLogout.statusCode).toBe(400);
+    expect(emptyJsonLogout.json().error).toBe('FST_ERR_CTP_EMPTY_JSON_BODY');
+
+    // Aserción B: el cliente api.js no envía Content-Type ni body en DELETE /v1/admin/session
+    const backendRoot = fileURLToPath(new URL('..', import.meta.url));
+    const apiJs = readFileSync(path.join(backendRoot, 'public', 'js', 'api.js'), 'utf8');
+    const destroyMatch = apiJs.match(/async\s+destroySession\s*\([\s\S]*?(?=\n\s*async\s+|\n\}\s*$)/);
+    expect(destroyMatch, 'destroySession() debe existir en public/js/api.js').not.toBeNull();
+    const destroyBlock = destroyMatch![0];
+    expect(destroyBlock).toContain("method: 'DELETE'");
+    expect(destroyBlock).not.toMatch(/content-type/i);
+    expect(destroyBlock).not.toMatch(/\bbody\s*:/);
+
+    const httpJs = readFileSync(path.join(backendRoot, 'public', 'js', 'lib', 'http.js'), 'utf8');
+    expect(httpJs).toContain("if (body !== undefined && body !== null");
+    expect(httpJs).toContain("finalHeaders['Content-Type'] = 'application/json'");
   });
 });
