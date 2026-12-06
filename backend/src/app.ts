@@ -594,7 +594,7 @@ export async function buildApp({
 
   // Guardia administrativa unificada (compartida entre /v1/admin/*, /v1/ops/* y certificaciones)
   const adminLockoutTracker = new AdminAuthLockoutTracker();
-  const revokedAdminSessionJtis = new Set<string>();
+  const revokedAdminSessionJtis = new Map<string, number>();
   const requireAdminAuth = createAdminAuthGuard({
     env,
     tracker: adminLockoutTracker,
@@ -750,11 +750,11 @@ export async function buildApp({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", 'https://unpkg.com'],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://unpkg.com'],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'https://tiles.openfreemap.org'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://tiles.openfreemap.org'],
-        connectSrc: ["'self'", 'https://unpkg.com', 'https://tiles.openfreemap.org'],
+        connectSrc: ["'self'", 'https://tiles.openfreemap.org'],
         workerSrc: ["'self'", 'blob:'],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
@@ -763,8 +763,8 @@ export async function buildApp({
       }
     },
     crossOriginEmbedderPolicy: false,
-    crossOriginOpenerPolicy: false,
-    crossOriginResourcePolicy: false
+    crossOriginOpenerPolicy: { policy: 'same-origin' },
+    crossOriginResourcePolicy: { policy: 'same-origin' }
   });
   // P2: en producción o modo piloto solo se responden peticiones CORS de orígenes explícitamente permitidos.
   // Las apps nativas y curl no envían Origin, por lo que no se ven afectadas.
@@ -804,6 +804,44 @@ export async function buildApp({
   const __appDirname = path.dirname(__appFilename);
   const publicDir = path.resolve(__appDirname, '..', 'public');
   if (fs.existsSync(publicDir)) {
+    const BLOCKED_ROOT_EXACT_PATHS = new Set([
+      '/admin',
+      '/admin.html',
+      '/css/admin.css',
+      '/js/api.js',
+      '/js/charts.js',
+      '/downloads/readme.md'
+    ]);
+
+    app.addHook('onRequest', async (req, reply) => {
+      const rawPath = (req.url || '/').split('?', 1)[0];
+      if (rawPath.includes('\0') || /%00/i.test(rawPath)) {
+        return reply.code(400).send({ error: 'INVALID_PATH' });
+      }
+      let decodedPath = rawPath;
+      try {
+        decodedPath = decodeURIComponent(rawPath);
+      } catch {
+        return reply.code(400).send({ error: 'INVALID_PATH' });
+      }
+      if (decodedPath.includes('\0')) {
+        return reply.code(400).send({ error: 'INVALID_PATH' });
+      }
+      const normalized =
+        path.posix
+          .normalize(decodedPath.replace(/\\/g, '/'))
+          .replace(/\/+$/, '')
+          .toLowerCase() || '/';
+
+      if (
+        BLOCKED_ROOT_EXACT_PATHS.has(normalized) ||
+        normalized === '/js/admin' ||
+        normalized.startsWith('/js/admin/')
+      ) {
+        return reply.code(404).send({ error: 'NOT_FOUND' });
+      }
+    });
+
     await app.register(fastifyStatic, {
       root: publicDir,
       prefix: '/'
@@ -819,17 +857,31 @@ export async function buildApp({
     });
     app.get('/soportAdminrbs/css/:filename', async (req, reply) => {
       const { filename } = req.params as { filename: string };
-      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..')) {
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..') || filename.includes('/')) {
         return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
       }
       return reply.sendFile(`css/${filename}`);
     });
     app.get('/soportAdminrbs/js/:filename', async (req, reply) => {
       const { filename } = req.params as { filename: string };
-      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..')) {
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..') || filename.includes('/')) {
         return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
       }
       return reply.sendFile(`js/${filename}`);
+    });
+    app.get('/soportAdminrbs/js/admin/:filename', async (req, reply) => {
+      const { filename } = req.params as { filename: string };
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..') || filename.includes('/')) {
+        return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
+      }
+      return reply.sendFile(`js/admin/${filename}`);
+    });
+    app.get('/soportAdminrbs/js/lib/:filename', async (req, reply) => {
+      const { filename } = req.params as { filename: string };
+      if (!SAFE_ASSET_FILENAME_REGEX.test(filename) || filename.includes('..') || filename.includes('/')) {
+        return reply.code(400).send({ error: 'INVALID_ASSET_NAME' });
+      }
+      return reply.sendFile(`js/lib/${filename}`);
     });
     if (fs.existsSync(path.join(publicDir, 'soporte.html'))) {
       app.get('/soporte', async (_req, reply) => reply.sendFile('soporte.html'));
@@ -5262,6 +5314,42 @@ export async function buildApp({
 
     return reply.code(200).send(rows[0]);
   });
+  const telemetrySummaryEventSchema = z.object({
+    eventId: z.string().trim().min(1).max(128),
+    eventType: z.string().trim().min(1).max(64),
+    value: z.number().finite().min(0).max(2_000_000),
+    timestamp: z.number().finite().optional()
+  });
+
+  const telemetrySummaryBodySchema = z.object({
+    rideId: z.string().trim().max(128).optional(),
+    events: z.array(telemetrySummaryEventSchema).min(1).max(100),
+    xpEarned: z.number().finite().min(0).max(500).optional()
+  });
+
+  /**
+   * Prioridad determinista de errores (independiente del orden de `error.issues`):
+   * 1. Si el body crudo no es un objeto plano -> VALIDATION_ERROR.
+   * 2. Si `events` está ausente o es `[]` y no hay otros issues fuera de `events` -> EMPTY_EVENTS.
+   * 3. Cualquier otro fallo de esquema (>100 eventos, tipos/rangos inválidos) -> VALIDATION_ERROR.
+   */
+  const mapTelemetrySummaryZodError = (
+    rawBody: unknown,
+    error: z.ZodError
+  ): 'EMPTY_EVENTS' | 'VALIDATION_ERROR' => {
+    if (rawBody === null || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return 'VALIDATION_ERROR';
+    }
+    const rawEvents = (rawBody as Record<string, unknown>).events;
+    const isMissingOrEmptyEvents =
+      rawEvents === undefined || (Array.isArray(rawEvents) && rawEvents.length === 0);
+    const hasNonEventsIssue = error.issues.some((issue) => issue.path[0] !== 'events');
+    if (isMissingOrEmptyEvents && !hasNonEventsIssue) {
+      return 'EMPTY_EVENTS';
+    }
+    return 'VALIDATION_ERROR';
+  };
+
   app.post('/v1/rides/:id/telemetry-summary', async (req, reply) => {
     const uid = requireUserId(req, reply);
     if (!uid) return;
@@ -5271,15 +5359,12 @@ export async function buildApp({
       return reply.code(400).send({ error: 'INVALID_RIDE_ID' });
     }
 
-    const body = (req.body ?? {}) as {
-      rideId?: string;
-      events?: Array<{ eventId?: string; eventType?: string; value?: number; timestamp?: number }>;
-      xpEarned?: number;
-    };
-    const events = Array.isArray(body.events) ? body.events.slice(0, 100) : [];
-    if (events.length === 0) {
-      return reply.code(400).send({ error: 'EMPTY_EVENTS' });
+    const rawBody = req.body ?? {};
+    const parsed = telemetrySummaryBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: mapTelemetrySummaryZodError(rawBody, parsed.error) });
     }
+    const body = parsed.data;
 
     const ALLOWED_TELEMETRY_EVENT_TYPES = new Set([
       'PERSONAL_KM',
@@ -5299,13 +5384,11 @@ export async function buildApp({
     }
 
     const normalizedEvents: ValidatedTelemetryEvent[] = [];
-    for (const ev of events) {
-      const eventId = String(ev?.eventId ?? '').trim();
-      const eventType = String(ev?.eventType ?? '').trim().toUpperCase();
-      const rawValue = Math.floor(Number(ev?.value ?? 0));
-      if (!Number.isFinite(rawValue) || rawValue < 0) continue;
-      const value = Math.min(rawValue, MAX_EVENT_METERS);
-      if (!eventId || eventId.length > 128 || !ALLOWED_TELEMETRY_EVENT_TYPES.has(eventType)) continue;
+    for (const ev of body.events) {
+      const eventId = ev.eventId;
+      const eventType = ev.eventType.toUpperCase();
+      const value = Math.min(Math.floor(ev.value), MAX_EVENT_METERS);
+      if (!ALLOWED_TELEMETRY_EVENT_TYPES.has(eventType)) continue;
 
       let deltaKm = 0;
       let deltaXp = 0;
@@ -6383,25 +6466,48 @@ export async function buildApp({
     return { success: true, reportId: id, status: body.status };
   });
 
+  const adminSupportReplyBodySchema = z.object({
+    reply: z.string().trim().min(2).max(3000),
+    status: z.union([z.literal(''), z.enum(['open', 'in_progress', 'resolved', 'closed'])]).optional(),
+    adminEmail: z.string().trim().optional()
+  });
+
+  /**
+   * Prioridad determinista de errores (independiente del orden de `error.issues`):
+   * 1. Si el body crudo no es un objeto plano -> VALIDATION_ERROR.
+   * 2. Si existe algún issue en `reply` -> INVALID_REPLY.
+   * 3. Si existe algún issue en `status` -> INVALID_STATUS.
+   * 4. Cualquier otro fallo (p. ej. `adminEmail` no-string) -> VALIDATION_ERROR.
+   */
+  const mapAdminSupportReplyZodError = (
+    rawBody: unknown,
+    error: z.ZodError
+  ): 'INVALID_REPLY' | 'INVALID_STATUS' | 'VALIDATION_ERROR' => {
+    if (rawBody === null || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return 'VALIDATION_ERROR';
+    }
+    const fields = new Set(error.issues.map((issue) => issue.path[0]));
+    if (fields.has('reply')) return 'INVALID_REPLY';
+    if (fields.has('status')) return 'INVALID_STATUS';
+    return 'VALIDATION_ERROR';
+  };
+
   app.post('/v1/admin/support/reports/app/:id/reply', { preHandler: requireAdminAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isValidUuid(id)) {
       return reply.code(400).send({ error: 'INVALID_ID' });
     }
-    const body = (req.body ?? {}) as { reply?: string; status?: string; adminEmail?: string };
-    const replyText = typeof body.reply === 'string' ? body.reply.trim() : '';
-    if (replyText.length < 2 || replyText.length > 3000) {
-      return reply.code(400).send({ error: 'INVALID_REPLY' });
+    const rawBody = req.body ?? {};
+    const parsed = adminSupportReplyBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: mapAdminSupportReplyZodError(rawBody, parsed.error) });
     }
-    const allowed = ['open', 'in_progress', 'resolved', 'closed'];
-    if (body.status !== undefined && body.status !== '' && !allowed.includes(body.status)) {
-      return reply.code(400).send({ error: 'INVALID_STATUS' });
-    }
-    const nextStatus = body.status && allowed.includes(body.status) ? body.status : undefined;
-    const adminEmail =
-      typeof body.adminEmail === 'string' && body.adminEmail.trim()
-        ? body.adminEmail.trim().slice(0, 160)
-        : 'admin@rutabikersync.com';
+    const body = parsed.data;
+    const replyText = body.reply;
+    const nextStatus = body.status || undefined;
+    const adminEmail = body.adminEmail
+      ? body.adminEmail.slice(0, 160)
+      : 'admin@rutabikersync.com';
     const updated = await replyToAppSupportReport(db, id, replyText, adminEmail, nextStatus);
     if (!updated) return reply.code(404).send({ error: 'REPORT_NOT_FOUND' });
     await logAdminAction(db, {

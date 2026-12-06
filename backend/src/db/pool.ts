@@ -90,9 +90,77 @@ function loadMigrations(): LoadedMigration[] {
   return cachedMigrations;
 }
 
-function resolveDefaultConnectionString(): string {
-  if (process.env.DATABASE_URL || process.env.PG_TEST_URL) {
-    return (process.env.DATABASE_URL ?? process.env.PG_TEST_URL)!;
+const FORBIDDEN_PROD_DB_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  '[::1]',
+  '0.0.0.0',
+  'host.docker.internal'
+]);
+
+/**
+ * Valida en modo fail-closed que una cadena de conexión PostgreSQL sea segura para producción.
+ * Rechaza URLs vacías/malformadas, protocolos ajenos a PostgreSQL, la contraseña de desarrollo
+ * (`rbs_dev_password`, case-insensitive y tras decodificar percent-encoding) y hosts locales.
+ */
+export function assertProductionConnectionStringSafe(connectionString: string): void {
+  if (typeof connectionString !== 'string' || !connectionString.trim()) {
+    throw new Error('FATAL_DB_CONFIG: DATABASE_URL vacía en producción');
+  }
+  const trimmed = connectionString.trim();
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('FATAL_DB_CONFIG: DATABASE_URL malformada en producción');
+  }
+
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    throw new Error(`FATAL_DB_CONFIG: protocolo de DATABASE_URL inválido en producción (${parsed.protocol})`);
+  }
+
+  const schemeSep = trimmed.indexOf('://');
+  if (schemeSep === -1) {
+    throw new Error('FATAL_DB_CONFIG: DATABASE_URL malformada en producción');
+  }
+  const authority = trimmed.slice(schemeSep + 3).split(/[/?#]/, 1)[0] ?? '';
+  if ((authority.match(/@/g) ?? []).length > 1) {
+    throw new Error('FATAL_DB_CONFIG: DATABASE_URL malformada en producción (carácter @ sin encodear en credenciales)');
+  }
+
+  let decodedPassword = parsed.password;
+  try {
+    decodedPassword = decodeURIComponent(parsed.password);
+  } catch {
+    // Si contiene algún '%' inválido, decodificar igualmente las secuencias %XX válidas
+    decodedPassword = parsed.password.replace(/%([0-9a-fA-F]{2})/g, (_m, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+  }
+  if (/rbs_dev_password/i.test(trimmed) || /rbs_dev_password/i.test(decodedPassword)) {
+    throw new Error('FATAL_DB_CONFIG: credenciales de desarrollo prohibidas en producción');
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!host || FORBIDDEN_PROD_DB_HOSTS.has(host)) {
+    throw new Error(`FATAL_DB_CONFIG: host de base de datos local prohibido en producción (${host || 'vacío'})`);
+  }
+}
+
+export function resolveDefaultConnectionString(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.NODE_ENV === 'production') {
+    const prodUrl = env.DATABASE_URL?.trim();
+    if (!prodUrl) {
+      throw new Error('FATAL_DB_CONFIG: DATABASE_URL es obligatoria cuando NODE_ENV=production');
+    }
+    assertProductionConnectionStringSafe(prodUrl);
+    return prodUrl;
+  }
+
+  if (env.DATABASE_URL || env.PG_TEST_URL) {
+    return (env.DATABASE_URL ?? env.PG_TEST_URL)!;
   }
   for (const filename of ['.env', '.env.example']) {
     const filePath = path.join(process.cwd(), filename);
@@ -130,6 +198,10 @@ export function createPgPool(
 ): Pool {
   const resolvedConnectionString = connectionString
     ?? (process.env.VITEST ? resolveTestDefaultConnectionString() : resolveDefaultConnectionString());
+
+  if (process.env.NODE_ENV === 'production' && !process.env.VITEST) {
+    assertProductionConnectionStringSafe(resolvedConnectionString);
+  }
 
   // Salvaguarda: las suites de tests no deben truncar nunca la BD principal.
   if (process.env.VITEST) {

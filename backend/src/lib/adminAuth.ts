@@ -4,10 +4,26 @@ import { verifyAdminAccess } from './admin.js';
 
 export const ADMIN_SESSION_COOKIE_NAME = 'rbs_admin_session';
 export const ADMIN_CSRF_HEADER_NAME = 'x-csrf-token';
-const ADMIN_SESSION_TTL_SECONDS = 8 * 60 * 60; // 8 horas
+export const ADMIN_SESSION_TTL_SECONDS = 30 * 60; // 30 minutos
 const ADMIN_AUTH_MAX_FAILURES = 5;
 const ADMIN_AUTH_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOCKOUT_ENTRIES = 10_000;
+
+export type RevokedAdminSessionStore = Map<string, number>;
+
+/**
+ * Purga perezosa de `jti` expirados (`exp <= nowSec`) sin depender de reloj global.
+ */
+export function pruneExpiredRevokedJtis(
+  revokedSessionJtis: RevokedAdminSessionStore,
+  nowSec: number
+): void {
+  for (const [jti, exp] of revokedSessionJtis.entries()) {
+    if (exp <= nowSec) {
+      revokedSessionJtis.delete(jti);
+    }
+  }
+}
 
 interface AdminSessionPayload {
   v: 1;
@@ -224,13 +240,14 @@ export interface CreateAdminAuthGuardOptions {
   env: NodeJS.ProcessEnv;
   tracker: AdminAuthLockoutTracker;
   unauthorizedErrorCode: 'UNAUTHORIZED_ADMIN' | 'UNAUTHORIZED_OPS';
-  revokedSessionJtis: Set<string>;
+  revokedSessionJtis: RevokedAdminSessionStore;
 }
 
 /**
  * Guardia unificada para `/v1/admin/*` y `/v1/ops/*`:
  * - Misma protección contra fuerza bruta por IP con límite acotado y TTL.
- * - Misma verificación en tiempo constante para `x-admin-key` / `Authorization: Bearer`.
+ * - Rechaza autenticación dual ambigua (cookie + `x-admin-key`/`Authorization: Bearer`) con 400.
+ * - Misma verificación en tiempo constante para `x-admin-key` / `Authorization: Bearer` (con aviso de deprecación en éxito).
  * - Acepta cookie `HttpOnly; SameSite=Strict` emitida por `POST /v1/admin/session`
  *   (exigiendo `x-csrf-token` en peticiones mutantes autenticadas por cookie).
  */
@@ -243,6 +260,7 @@ export function createAdminAuthGuard({
   return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const ip = req.ip || 'unknown';
     const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
 
     if (tracker.isLockedOut(ip, now)) {
       reply.code(429).send({
@@ -252,11 +270,26 @@ export function createAdminAuthGuard({
       return;
     }
 
-    // 1. Verificar clave explícita por cabecera (API / CLI / tests existentes)
     const headerKey = extractAdminKeyFromRequest(req);
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const sessionCookie = cookies[ADMIN_SESSION_COOKIE_NAME];
+
+    // 1. Rechazar autenticación dual ambigua (cookie + cabecera) antes de autenticar
+    if (headerKey !== undefined && sessionCookie) {
+      reply.code(400).send({
+        error: 'AMBIGUOUS_ADMIN_AUTH',
+        message: 'No envíes cookie de sesión y cabecera x-admin-key/Authorization al mismo tiempo.'
+      });
+      return;
+    }
+
+    // 2. Verificar clave explícita por cabecera (legacy API / CLI / tests existentes)
     if (headerKey !== undefined) {
       if (verifyAdminAccess(headerKey, env.ADMIN_API_KEY)) {
         tracker.reset(ip);
+        console.warn(
+          `[admin.auth] DEPRECATED: autenticación administrativa por cabecera en ${req.method} ${(req.url || '/').split('?', 1)[0]}; migra a cookie HttpOnly (POST /v1/admin/session).`
+        );
         return;
       }
       tracker.recordFailure(ip, now);
@@ -267,11 +300,10 @@ export function createAdminAuthGuard({
       return;
     }
 
-    // 2. Verificar cookie de sesión administrativa HttpOnly
-    const cookies = parseCookieHeader(req.headers.cookie);
-    const sessionCookie = cookies[ADMIN_SESSION_COOKIE_NAME];
+    // 3. Verificar cookie de sesión administrativa HttpOnly
     if (sessionCookie) {
-      const session = verifyAdminSessionCookie(sessionCookie, env.ADMIN_API_KEY);
+      pruneExpiredRevokedJtis(revokedSessionJtis, nowSec);
+      const session = verifyAdminSessionCookie(sessionCookie, env.ADMIN_API_KEY, nowSec);
       if (session && !revokedSessionJtis.has(session.jti)) {
         if (isMutatingMethod(req.method)) {
           const providedCsrf = req.headers[ADMIN_CSRF_HEADER_NAME];

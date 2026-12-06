@@ -1,6 +1,6 @@
 // Rodadas Abiertas — mapa informativo (MapLibre GL JS + OpenStreetMap) y alta de solicitudes.
 // NUNCA solicita geolocalización ni muestra posiciones GPS en vivo.
-import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.20.0/dist/maplibre-gl.mjs';
+import * as maplibregl from '/vendor/maplibre/maplibre-gl.mjs';
 
 const data = JSON.parse(document.getElementById('rideData')?.textContent ?? '{}');
 

@@ -35,8 +35,8 @@ describe('Panel unificado de Operaciones, Backoffice y Soporte', () => {
     expect(html).toContain('<th>Esperados</th>');
     expect(html).toContain('<th>Inesperados</th>');
     expect(html).toContain('/css/tokens.css');
-    expect(html).toContain('/css/admin.css');
-    expect(html).toContain('type="module" src="/js/admin/main.js');
+    expect(html).toContain('/soportAdminrbs/css/admin.css');
+    expect(html).toContain('type="module" src="/soportAdminrbs/js/admin/main.js');
     // Strict CSP compliance: zero inline scripts or onclick handlers, zero hardcoded fake KPIs
     expect(html).not.toMatch(/<script(?:\s[^>]*)?>[\s\S]+?<\/script>/i);
     expect(html).not.toContain('onclick=');
@@ -127,11 +127,11 @@ describe('Panel unificado de Operaciones, Backoffice y Soporte', () => {
       expect(publicSupport.statusCode).toBe(200);
       expect(publicSupport.body).toContain('id="public-support-form"');
 
-      const css = await app.inject({ method: 'GET', url: '/css/admin.css' });
+      const css = await app.inject({ method: 'GET', url: '/soportAdminrbs/css/admin.css' });
       expect(css.statusCode).toBe(200);
       const tokens = await app.inject({ method: 'GET', url: '/css/tokens.css' });
       expect(tokens.statusCode).toBe(200);
-      const opsModule = await app.inject({ method: 'GET', url: '/js/admin/opsPanel.js' });
+      const opsModule = await app.inject({ method: 'GET', url: '/soportAdminrbs/js/admin/opsPanel.js' });
       expect(opsModule.statusCode).toBe(200);
 
       const redirect = await app.inject({ method: 'GET', url: '/ops/' });

@@ -68,6 +68,8 @@ stress-tests/exit_*.txt
 
 # Mapas offline generados en pruebas
 public/maps/*.pmtiles
+# Assets vendorizados en build desde node_modules (scripts/copy-public.mjs)
+backend/public/vendor/maplibre/
 
 # Evidencia cruda pesada de pruebas de campo (~79 MB) y logs temporales locales
 # (se conservan intactos en disco, fuera del historial de Git)
