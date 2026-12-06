@@ -12,8 +12,9 @@ import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.rutabikersync.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -25,6 +26,7 @@ sealed class GoogleSignInResult {
         val googleId: String,
         val email: String,
         val displayName: String,
+        val idToken: String,
         val profilePictureUri: String? = null
     ) : GoogleSignInResult()
 
@@ -50,11 +52,12 @@ class GoogleAuthManager(private val context: Context) {
 
     companion object {
         private const val TAG = "GoogleAuthManager"
-        const val WEB_CLIENT_ID = "YOUR_WEB_CLIENT_ID.apps.googleusercontent.com"
+
+        fun configuredWebClientId(): String = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
 
         /**
          * Crea el Intent del sistema operativo para elegir cuenta de Google del teléfono.
-         * Compatible con todas las versiones de Android (minSdk 26 hasta Android 15).
+         * Solo se usa en modo depuración/herramientas locales (no entrega idToken).
          */
         fun createAccountPickerIntent(): Intent {
             return AccountManager.newChooseAccountIntent(
@@ -90,6 +93,7 @@ class GoogleAuthManager(private val context: Context) {
                 googleId = cleanEmail,
                 email = cleanEmail,
                 displayName = displayName,
+                idToken = "",
                 profilePictureUri = null
             )
         }
@@ -98,24 +102,25 @@ class GoogleAuthManager(private val context: Context) {
     private val credentialManager = CredentialManager.create(context)
 
     /**
-     * Intenta autenticación via Credential Manager.
+     * Autenticación oficial con Google via Credential Manager obteniendo un Google ID Token firmado.
      */
     suspend fun signIn(activity: Activity): GoogleSignInResult = withContext(Dispatchers.Main) {
-        // Si aún es el placeholder por defecto, delegar directamente al selector nativo del sistema
-        if (WEB_CLIENT_ID.startsWith("YOUR_WEB_CLIENT_ID")) {
-            Log.i(TAG, "Web Client ID placeholder detectado. Usando selector nativo de cuentas Google.")
-            return@withContext GoogleSignInResult.NoAccounts
+        val webClientId = configuredWebClientId()
+        if (webClientId.isBlank() || webClientId.startsWith("YOUR_WEB_CLIENT_ID")) {
+            Log.e(TAG, "GOOGLE_WEB_CLIENT_ID no configurado en BuildConfig.")
+            return@withContext GoogleSignInResult.Error(
+                "El inicio de sesión con Google no está configurado en esta compilación."
+            )
         }
 
         try {
-            val googleIdOption = GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setServerClientId(WEB_CLIENT_ID)
-                .setAutoSelectEnabled(false)
+            // API oficial para el botón explícito "Continuar con Google": siempre muestra el
+            // selector completo de cuentas sin depender de One Tap ni sufrir cooldowns OEM.
+            val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId)
                 .build()
 
             val request = GetCredentialRequest.Builder()
-                .addCredentialOption(googleIdOption)
+                .addCredentialOption(signInWithGoogleOption)
                 .build()
 
             val response: GetCredentialResponse = credentialManager.getCredential(
@@ -127,9 +132,12 @@ class GoogleAuthManager(private val context: Context) {
             GoogleSignInResult.Cancelled
         } catch (e: NoCredentialException) {
             GoogleSignInResult.NoAccounts
+        } catch (e: GetCredentialException) {
+            Log.w(TAG, "Credential Manager error: ${e.type}")
+            GoogleSignInResult.Error("No se pudo completar el inicio de sesión con Google. Reintenta.")
         } catch (e: Exception) {
-            Log.w(TAG, "Credential Manager no disponible: ${e.message}. Fallback a selector nativo.")
-            GoogleSignInResult.NoAccounts
+            Log.w(TAG, "Error inesperado en Google Sign-In: ${e.javaClass.simpleName}")
+            GoogleSignInResult.Error("No se pudo conectar con los servicios de Google. Reintenta.")
         }
     }
 
@@ -140,10 +148,15 @@ class GoogleAuthManager(private val context: Context) {
                     try {
                         val token = GoogleIdTokenCredential.createFrom(credential.data)
                         val email = token.id.trim().lowercase()
+                        val idToken = token.idToken.trim()
+                        if (idToken.isBlank()) {
+                            return GoogleSignInResult.Error("Google no devolvió un token de identidad válido.")
+                        }
                         GoogleSignInResult.Success(
                             googleId = email,
                             email = email,
                             displayName = token.displayName ?: email.substringBefore("@"),
+                            idToken = idToken,
                             profilePictureUri = token.profilePictureUri?.toString()
                         )
                     } catch (e: Exception) {

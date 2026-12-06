@@ -14,6 +14,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.Locale
 
 /**
  * ViewModel que gobierna la máquina de estados de autenticación y onboarding de Ruta Biker Sync.
@@ -47,6 +52,16 @@ class AuthViewModel @JvmOverloads constructor(
 
     private val _authState = MutableStateFlow<AuthState>(AuthState.NotAuthenticated)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
+
+    private val _isAuthenticating = MutableStateFlow(false)
+    val isAuthenticating: StateFlow<Boolean> = _isAuthenticating.asStateFlow()
+
+    fun clearAuthError() {
+        _authError.value = null
+    }
 
     init {
         checkSession()
@@ -96,36 +111,97 @@ class AuthViewModel @JvmOverloads constructor(
     }
 
     /**
-     * Recibe los datos autenticados de la cuenta de Google del dispositivo.
+     * Intercambia el Google ID Token en el backend (POST /v1/auth/google) y solo transiciona
+     * fuera de NotAuthenticated si el servidor emite accessToken + refreshToken válidos.
      */
     fun onGoogleLoginSuccess(
+        idToken: String,
+        uid: String,
+        email: String,
+        displayName: String?,
+        photoUrl: String?,
+        // Fallback al país del dispositivo (ISO-3166-1 alpha-2) y 'VE' si no está disponible;
+        // el piloto puede ajustar su configuración regional posteriormente desde su perfil.
+        countryCode: String = Locale.getDefault().country
+            .uppercase(Locale.ROOT)
+            .takeIf { it.length == 2 } ?: "VE"
+    ) {
+        viewModelScope.launch {
+            _isAuthenticating.value = true
+            _authError.value = null
+            val res = withContext(ioDispatcher) {
+                apiClientProvider().loginWithGoogle(
+                    idToken = idToken,
+                    countryCode = countryCode,
+                    acceptedTermsAndConvivencia = true,
+                    isAdultConfirmed = true,
+                    policyVersion = "2026-01"
+                )
+            }
+            _isAuthenticating.value = false
+            val apiRes = res.getOrNull()
+            if (apiRes == null || !apiRes.isSuccess) {
+                val code = apiRes?.statusCode
+                _authError.value = when (code) {
+                    401 -> "No pudimos verificar tu cuenta de Google. Intenta de nuevo."
+                    403 -> "Tu cuenta no se encuentra activa o no cumple el requisito de edad."
+                    429 -> "Demasiados intentos de acceso. Espera unos minutos e intenta de nuevo."
+                    503 -> "El inicio de sesión con Google no está disponible temporalmente."
+                    else -> "Sin conexión con el servidor (HTTP ${code ?: "red"}). Reintenta."
+                }
+                _authState.value = AuthState.NotAuthenticated
+                return@launch
+            }
+            val backendUid = (apiRes.body?.get("user") as? JsonObject)
+                ?.get("id")?.let { elem ->
+                    runCatching { elem.jsonPrimitive.contentOrNull }.getOrNull()
+                }
+                ?: runCatching { apiRes.body?.get("token")?.jsonPrimitive?.contentOrNull }.getOrNull()
+                ?: uid
+            transitionAfterAuthenticated(backendUid, email, displayName, photoUrl)
+        }
+    }
+
+    /**
+     * Acceso local solo para builds de depuración (BuildConfig.DEBUG).
+     */
+    fun onDebugEmailLogin(
+        uid: String,
+        email: String,
+        displayName: String?,
+        photoUrl: String? = null
+    ) {
+        viewModelScope.launch {
+            transitionAfterAuthenticated(uid, email, displayName, photoUrl)
+        }
+    }
+
+    private fun transitionAfterAuthenticated(
         uid: String,
         email: String,
         displayName: String?,
         photoUrl: String?
     ) {
-        viewModelScope.launch {
-            repository.setAuthenticated(uid, email, displayName, photoUrl)
+        repository.setAuthenticated(uid, email, displayName, photoUrl)
 
-            val existingProfile = repository.getUserProfile()
-            if (existingProfile == null || !repository.isProfileComplete()) {
-                _authState.value = AuthState.ProfileIncomplete(
-                    uid = uid,
-                    email = email,
-                    displayName = displayName ?: email.substringBefore("@"),
-                    photoUrl = photoUrl
-                )
+        val existingProfile = repository.getUserProfile()
+        if (existingProfile == null || !repository.isProfileComplete()) {
+            _authState.value = AuthState.ProfileIncomplete(
+                uid = uid,
+                email = email,
+                displayName = displayName ?: email.substringBefore("@"),
+                photoUrl = photoUrl
+            )
+        } else {
+            val role = repository.getUserRole()
+            if (role == null) {
+                _authState.value = AuthState.RoleNotChosen(existingProfile)
             } else {
-                val role = repository.getUserRole()
-                if (role == null) {
-                    _authState.value = AuthState.RoleNotChosen(existingProfile)
-                } else {
-                    _authState.value = AuthState.Ready(
-                        profile = existingProfile,
-                        role = role,
-                        clubId = repository.getClubId()
-                    )
-                }
+                _authState.value = AuthState.Ready(
+                    profile = existingProfile,
+                    role = role,
+                    clubId = repository.getClubId()
+                )
             }
         }
     }

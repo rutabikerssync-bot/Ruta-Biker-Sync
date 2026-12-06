@@ -45,7 +45,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,10 +87,16 @@ fun WelcomeAuthScreen(
     activity: Activity,
     isDarkMode: Boolean,
     onToggleDarkMode: () -> Unit,
-    onGoogleAuthSuccess: (email: String, displayName: String) -> Unit
+    authErrorFromServer: String? = null,
+    isAuthenticating: Boolean = false,
+    onDismissServerError: () -> Unit = {},
+    onGoogleAuthSuccess: (idToken: String, email: String, displayName: String, photoUrl: String?) -> Unit,
+    onDebugEmailLogin: ((email: String, displayName: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val authPrefs = remember { context.getSharedPreferences("rbs_auth_prefs", Context.MODE_PRIVATE) }
+    val coroutineScope = rememberCoroutineScope()
+    val googleAuthManager = remember(context) { GoogleAuthManager(context) }
 
     var rememberedGoogleEmail by remember {
         mutableStateOf(authPrefs.getString("user_email", null) ?: authPrefs.getString("google_email_last", null))
@@ -107,55 +115,52 @@ fun WelcomeAuthScreen(
     var authErrorMessage by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
 
-    fun confirmAdultAndProceed(email: String, name: String) {
+    fun confirmAdultAndProceedDebug(email: String, name: String) {
         if (!isAdultConfirmed) {
             showAdultGateError = true
             isSigningIn = false
             return
         }
+        val debugCallback = onDebugEmailLogin ?: return
         authErrorMessage = null
-        isSigningIn = true
+        onDismissServerError()
         authPrefs.edit().putBoolean("is_adult_18_confirmed", true).apply()
-        onGoogleAuthSuccess(email, name)
+        debugCallback(email, name)
     }
 
-    // Selector nativo oficial de cuentas de Google de Android
-    val accountPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        isSigningIn = false
-        if (result.resultCode == Activity.RESULT_OK) {
-            when (val googleResult = GoogleAuthManager.parseAccountPickerResult(result.data)) {
+    fun launchGoogleSignIn() {
+        if (isSigningIn || isAuthenticating) return
+        if (!isAdultConfirmed) {
+            showAdultGateError = true
+            return
+        }
+        authErrorMessage = null
+        onDismissServerError()
+        isSigningIn = true
+        coroutineScope.launch {
+            val googleResult = googleAuthManager.signIn(activity)
+            isSigningIn = false
+            when (googleResult) {
                 is GoogleSignInResult.Success -> {
                     val email = googleResult.email.trim().lowercase()
-                    val name = googleResult.displayName
-                    confirmAdultAndProceed(email, name)
+                    authPrefs.edit().putBoolean("is_adult_18_confirmed", true).apply()
+                    onGoogleAuthSuccess(
+                        googleResult.idToken,
+                        email,
+                        googleResult.displayName,
+                        googleResult.profilePictureUri
+                    )
                 }
                 is GoogleSignInResult.Error -> {
                     authErrorMessage = googleResult.message
                 }
                 GoogleSignInResult.NoAccounts -> {
-                    authErrorMessage = "No hay ninguna cuenta de Google configurada en este dispositivo. Agrega una cuenta en Ajustes o verifica tu correo."
+                    authErrorMessage = "No hay ninguna cuenta de Google configurada en este dispositivo. Agrega una cuenta en Ajustes y reintenta."
                 }
                 GoogleSignInResult.Cancelled -> {
                     authErrorMessage = null
                 }
             }
-        }
-    }
-
-    fun launchGooglePicker() {
-        if (!isAdultConfirmed) {
-            showAdultGateError = true
-            return
-        }
-        authErrorMessage = null
-        isSigningIn = true
-        try {
-            accountPickerLauncher.launch(GoogleAuthManager.createAccountPickerIntent())
-        } catch (_: Exception) {
-            isSigningIn = false
-            authErrorMessage = "No se pudo abrir el selector de cuentas de Google en este dispositivo. Verifica los servicios de Google o reintenta."
         }
     }
 
@@ -310,16 +315,21 @@ fun WelcomeAuthScreen(
                     )
                 }
 
-                authErrorMessage?.let { errorMsg ->
+                val displayedError = authErrorFromServer ?: authErrorMessage
+                val isBusy = isSigningIn || isAuthenticating
+                displayedError?.let { errorMsg ->
                     AuthErrorRetryCard(
                         message = errorMsg,
-                        onRetry = { launchGooglePicker() },
-                        onDismiss = { authErrorMessage = null }
+                        onRetry = { launchGoogleSignIn() },
+                        onDismiss = {
+                            authErrorMessage = null
+                            onDismissServerError()
+                        }
                     )
                 }
 
                 AuthActionPillCard(
-                    title = if (isSigningIn) {
+                    title = if (isBusy) {
                         "Iniciando sesión..."
                     } else if (hasRememberedAccount) {
                         "Continuar con Google"
@@ -339,7 +349,7 @@ fun WelcomeAuthScreen(
                                 .background(Color.White),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isSigningIn) {
+                            if (isBusy) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(24.dp),
                                     strokeWidth = 2.5.dp,
@@ -356,28 +366,17 @@ fun WelcomeAuthScreen(
                     },
                     borderColor = Color(0xFFE5B869),
                     onClick = {
-                        if (isSigningIn) return@AuthActionPillCard
-                        if (!isAdultConfirmed) {
-                            showAdultGateError = true
-                            return@AuthActionPillCard
-                        }
-                        if (hasRememberedAccount) {
-                            val email = rememberedGoogleEmail!!
-                            val name = rememberedDisplayName ?: email.substringBefore("@")
-                            confirmAdultAndProceed(email, name)
-                        } else {
-                            launchGooglePicker()
-                        }
+                        launchGoogleSignIn()
                     },
                     modifier = Modifier.testTag("btn_google_auth")
                 )
 
-                if (BuildConfig.UX_TEST_MODE) {
+                if (BuildConfig.UX_TEST_MODE && onDebugEmailLogin != null) {
                     Surface(
                         onClick = {
                             isAdultConfirmed = true
                             showAdultGateError = false
-                            confirmAdultAndProceed(
+                            confirmAdultAndProceedDebug(
                                 QaDebugLoginParser.DEFAULT_QA_EMAIL,
                                 QaDebugLoginParser.DEFAULT_QA_ALIAS
                             )
@@ -408,12 +407,13 @@ fun WelcomeAuthScreen(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { launchGooglePicker() }
+                            .clickable { launchGoogleSignIn() }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
 
-                // Opción alternativa: Ingreso directo de correo o selección de cuenta de prueba
+                // Ingreso manual de correo estrictamente limitado a BuildConfig.DEBUG (eliminado en release)
+                if (BuildConfig.DEBUG && onDebugEmailLogin != null) {
                 if (!showManualEmailInput) {
                     Text(
                         text = "O verificar correo directamente",
@@ -475,7 +475,7 @@ fun WelcomeAuthScreen(
                                 onClick = {
                                     val cleaned = manualEmailInput.trim().lowercase()
                                     if (android.util.Patterns.EMAIL_ADDRESS.matcher(cleaned).matches()) {
-                                        confirmAdultAndProceed(cleaned, cleaned.substringBefore("@"))
+                                        confirmAdultAndProceedDebug(cleaned, cleaned.substringBefore("@"))
                                     } else {
                                         manualEmailError = true
                                     }
@@ -504,7 +504,7 @@ fun WelcomeAuthScreen(
                                     Surface(
                                         onClick = {
                                             manualEmailInput = "ozmartinezpaz@gmail.com"
-                                            confirmAdultAndProceed("ozmartinezpaz@gmail.com", "Rider Ozmar")
+                                            confirmAdultAndProceedDebug("ozmartinezpaz@gmail.com", "Rider Ozmar")
                                         },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(8.dp),
@@ -520,7 +520,7 @@ fun WelcomeAuthScreen(
                                     Surface(
                                         onClick = {
                                             manualEmailInput = "omartinezpaz@gmail.com"
-                                            confirmAdultAndProceed("omartinezpaz@gmail.com", "Capitán Oscar")
+                                            confirmAdultAndProceedDebug("omartinezpaz@gmail.com", "Capitán Oscar")
                                         },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(8.dp),
@@ -536,6 +536,7 @@ fun WelcomeAuthScreen(
                             }
                         }
                     }
+                }
                 }
             }
 
