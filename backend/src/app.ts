@@ -2136,8 +2136,6 @@ export async function buildApp({
       [uid, listLimit]
     );
 
-    console.log('GET /v1/groups called for UID:', uid);
-    console.log('memberRes rows count:', memberRes.rows.length, 'first row:', memberRes.rows[0]);
     return {
       ledGroups: ledRes.rows.map((r) => ({
         id: r.id,
