@@ -192,6 +192,39 @@ function resolveTestDefaultConnectionString(): string {
   return 'postgres://rbs:rbs_dev_password@localhost:5433/rbs_test';
 }
 
+const FORBIDDEN_PROD_SSL_MODES = new Set(['disable', 'allow', 'no-verify']);
+
+/**
+ * Resuelve la configuración TLS explícita para `pg.Pool`.
+ * En producción (`NODE_ENV=production` sin `VITEST`) fuerza `rejectUnauthorized: true`
+ * con independencia de cómo `pg` / `pg-connection-string` interprete `sslmode` en la URL
+ * (protegiendo también ante el cambio de semántica de `pg@9` / `pg-connection-string@3`).
+ */
+export function resolveProductionPoolSslConfig(
+  connectionString: string,
+  env: NodeJS.ProcessEnv = process.env
+): PoolConfig['ssl'] {
+  if (env.NODE_ENV !== 'production' || Boolean(env.VITEST)) {
+    return undefined;
+  }
+
+  let sslMode = '';
+  try {
+    sslMode = (new URL(connectionString.trim()).searchParams.get('sslmode') ?? '').trim().toLowerCase();
+  } catch {
+    throw new Error('FATAL_DB_CONFIG: DATABASE_URL malformada en producción');
+  }
+
+  if (sslMode && FORBIDDEN_PROD_SSL_MODES.has(sslMode)) {
+    throw new Error(`FATAL_DB_CONFIG: sslmode='${sslMode}' prohibido en producción`);
+  }
+
+  const rawCa = env.DB_SSL_CA_CERT?.trim();
+  const ca = rawCa ? rawCa.replace(/\\n/g, '\n') : undefined;
+
+  return ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true };
+}
+
 export function createPgPool(
   connectionString?: string,
   overrides: Partial<PoolConfig> = {}
@@ -202,6 +235,7 @@ export function createPgPool(
   if (process.env.NODE_ENV === 'production' && !process.env.VITEST) {
     assertProductionConnectionStringSafe(resolvedConnectionString);
   }
+  const prodSsl = resolveProductionPoolSslConfig(resolvedConnectionString, process.env);
 
   // Salvaguarda: las suites de tests no deben truncar nunca la BD principal.
   if (process.env.VITEST) {
@@ -221,6 +255,7 @@ export function createPgPool(
 
   const createdPool = new pg.Pool({
     connectionString: resolvedConnectionString,
+    ...(prodSsl !== undefined ? { ssl: prodSsl } : {}),
     max: defaultMax,
     min: process.env.VITEST ? 0 : 2,
     idleTimeoutMillis: 30000,
