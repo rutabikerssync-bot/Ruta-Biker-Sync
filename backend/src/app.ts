@@ -201,10 +201,16 @@ import { registerOpsRoutes } from './lib/ops.js';
 import { registerOpsMetrics } from './lib/opsMetrics.js';
 import { readAppConfig, readAppUpdate } from './lib/appUpdates.js';
 import { registerAppReleaseRoutes } from './lib/appReleaseRoutes.js';
+import {
+  createGoogleIdTokenVerifier,
+  GoogleAuthError,
+  type GoogleIdTokenVerifier,
+  type VerifiedGoogleIdentity
+} from './lib/googleAuth.js';
 
 export interface BuildAppOptions {
   db: DbExecutor;
-  logger?: boolean;
+  logger?: FastifyServerOptions['logger'];
   trustProxy?: boolean | number | string | string[];
   scryptLimiter?: ScryptConcurrencyLimiter;
   scryptOptions?: ScryptCostOptions;
@@ -218,6 +224,7 @@ export interface BuildAppOptions {
   rateLimitInviteMaxPerHour?: number;
   rateLimitSupportReportMaxPerHour?: number;
   fcmService?: FcmService;
+  googleTokenVerifier?: GoogleIdTokenVerifier;
 }
 
 const CountryCodeSchema = z
@@ -238,6 +245,16 @@ const LoginBodySchema = z.object({
 
 const RefreshTokenBodySchema = z.object({
   refreshToken: z.string().min(16)
+});
+
+const GoogleAuthBodySchema = z.object({
+  idToken: z.string().min(20).max(4096),
+  // Deuda menor (PR 2 Android): se conserva 'VE' como fallback para el mercado principal;
+  // el cliente Android debe enviar siempre el countryCode ISO-3166-1 alpha-2 explícito.
+  countryCode: CountryCodeSchema.default('VE'),
+  acceptedTermsAndConvivencia: z.boolean().optional(),
+  isAdultConfirmed: z.boolean(),
+  policyVersion: z.string().min(1).max(32)
 });
 
 const VisibilityEnum = z.enum(['PUBLIC', 'CLUB_ONLY', 'PRIVATE']);
@@ -517,8 +534,15 @@ export async function buildApp({
   rateLimitAuthMaxPerHour = 10,
   rateLimitInviteMaxPerHour = 5,
   rateLimitSupportReportMaxPerHour = 5,
-  fcmService = defaultFcmService
+  fcmService = defaultFcmService,
+  googleTokenVerifier
 }: BuildAppOptions): Promise<FastifyInstance> {
+  const configuredGoogleWebClientId = env.GOOGLE_WEB_CLIENT_ID?.trim() ?? '';
+  const resolvedGoogleVerifier: GoogleIdTokenVerifier | null =
+    googleTokenVerifier ??
+    (configuredGoogleWebClientId.length > 0
+      ? createGoogleIdTokenVerifier(configuredGoogleWebClientId)
+      : null);
   const isProduction = env.NODE_ENV === 'production';
   const useFakeBilling =
     useFakeBillingOption ?? (isProduction ? false : env.USE_FAKE_BILLING !== 'false');
@@ -1043,8 +1067,8 @@ export async function buildApp({
         }
         if (isProduction && !user.password_hash) {
           return reply.code(401).send({
-            error: 'PASSWORD_REQUIRED',
-            message: 'Esta cuenta requiere restablecimiento de contraseña para iniciar sesión'
+            error: 'GOOGLE_SIGNIN_REQUIRED',
+            message: 'Esta cuenta utiliza inicio de sesión con Google (/v1/auth/google)'
           });
         }
         const validPwd =
@@ -1132,6 +1156,120 @@ export async function buildApp({
 
   app.post('/v1/auth/login', handleLoginOrRegister);
   app.post('/v1/auth/register', handleLoginOrRegister);
+
+  // Autenticación federada con Google ID Token (verificación criptográfica contra JWKS de Google)
+  app.post('/v1/auth/google', async (req, reply) => {
+    if (!resolvedGoogleVerifier) {
+      return reply.code(503).send({
+        error: 'GOOGLE_AUTH_NOT_CONFIGURED',
+        message: 'Autenticación con Google no configurada en el servidor'
+      });
+    }
+
+    const parsed = GoogleAuthBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
+    }
+    const { idToken, countryCode, acceptedTermsAndConvivencia, isAdultConfirmed, policyVersion } = parsed.data;
+    if (!isAdultConfirmed) {
+      return reply.code(403).send({
+        error: 'UNDERAGE_USER_BLOCKED',
+        message: 'Ruta Biker Sync es una plataforma exclusiva para mayores de 18 años.'
+      });
+    }
+    if (acceptedTermsAndConvivencia !== true) {
+      return reply.code(400).send({
+        error: 'TERMS_REQUIRED',
+        message: 'Debes aceptar las reglas de convivencia y términos (RULES R13.6)'
+      });
+    }
+
+    const clientIp = getClientIp(req);
+    const authRateLimited = await checkAndEnforceAuthRateLimit(clientIp, reply);
+    if (authRateLimited) return;
+
+    let identity: VerifiedGoogleIdentity;
+    try {
+      identity = await resolvedGoogleVerifier(idToken);
+    } catch (err) {
+      const reasonCode = err instanceof GoogleAuthError ? err.code : 'INVALID_GOOGLE_TOKEN';
+      req.log.warn({ code: reasonCode }, 'Google ID token rechazado');
+      return reply.code(401).send({
+        error: 'INVALID_GOOGLE_TOKEN',
+        message: 'Token de Google inválido, expirado o no verificado'
+      });
+    }
+
+    const existing = await db.query(
+      `SELECT id, email, display_name, country_code, account_type, bike_model, map_color, status
+       FROM users WHERE LOWER(email) = LOWER($1)`,
+      [identity.email]
+    );
+
+    let user = existing.rows[0];
+    if (!user) {
+      const id = randomUUID();
+      const ins = await db.query(
+        `INSERT INTO users (id, email, password_hash, display_name, country_code, account_type, map_color, status)
+         VALUES ($1, $2, NULL, $3, $4, 'member', '#FFB300', 'active')
+         RETURNING id, email, display_name, country_code, account_type, bike_model, map_color, status`,
+        [id, identity.email, identity.displayName, countryCode]
+      );
+      user = ins.rows[0];
+
+      await db.query(`INSERT INTO rank_progress (user_id, valid_rides) VALUES ($1, 0)`, [user.id]);
+      await db.query(
+        `INSERT INTO consents (id, user_id, group_id, kind, granted, policy_version)
+         VALUES ($1, $2, NULL, 'terms', true, $3)`,
+        [randomUUID(), user.id, policyVersion]
+      );
+      await appendAudit(db, user.id, 'USER_REGISTERED', 'user', user.id, {
+        authProvider: 'google',
+        countryCode: user.country_code
+      });
+    } else if (user.status !== 'active') {
+      return reply.code(403).send({
+        error: 'ACCOUNT_INACTIVE',
+        status: user.status,
+        message: 'Tu cuenta no se encuentra activa'
+      });
+    }
+
+    const access = issueSessionToken(user.id, 'access');
+    const refresh = issueSessionToken(user.id, 'refresh');
+
+    await db.query(
+      `INSERT INTO refresh_tokens (token_hash, user_id, expires_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (token_hash) DO NOTHING`,
+      [refresh.tokenHash, user.id, refresh.expiresAtIso]
+    );
+
+    return reply.code(200).send({
+      token: user.id,
+      accessToken: access.token,
+      accessTokenExpiresAt: access.expiresAtIso,
+      refreshToken: refresh.token,
+      refreshTokenExpiresAt: refresh.expiresAtIso,
+      authPolicy: {
+        hashAlgorithm: AUTH_POLICY.HASH_ALGORITHM,
+        accessTokenTtlSeconds: AUTH_POLICY.ACCESS_TOKEN_TTL_SECONDS,
+        refreshTokenTtlSeconds: AUTH_POLICY.REFRESH_TOKEN_TTL_SECONDS,
+        maxFailedAttempts: AUTH_POLICY.MAX_FAILED_ATTEMPTS,
+        maxFailedAttemptsPerIp: AUTH_POLICY.MAX_FAILED_ATTEMPTS_PER_IP
+      },
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.display_name,
+        countryCode: user.country_code,
+        accountType: user.account_type,
+        bikeModel: user.bike_model ?? null,
+        mapColor: user.map_color ?? '#FFB300',
+        status: user.status
+      }
+    });
+  });
 
   // Rotación de refresh token (OWASP: cada refresh invalida atómicamente el anterior y emite uno nuevo)
   app.post('/v1/auth/refresh', async (req, reply) => {

@@ -246,7 +246,7 @@ describe('PR B — Endurecimiento de Seguridad y Rutas Críticas', () => {
       }
     });
     expect(pwdlessProd.statusCode).toBe(401);
-    expect(pwdlessProd.json().error).toBe('PASSWORD_REQUIRED');
+    expect(pwdlessProd.json().error).toBe('GOOGLE_SIGNIN_REQUIRED');
 
     // Limpieza usuario temporal
     await db.query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [createdId]);
