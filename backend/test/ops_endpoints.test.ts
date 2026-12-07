@@ -154,15 +154,15 @@ describe('Módulo Ops — /v1/ops/*', () => {
     }
   });
 
-  it('acepta x-admin-key y Authorization: Bearer', async () => {
+  it('acepta x-admin-key legacy y rechaza Bearer ADMIN_API_KEY en monitoreo (solo OPS_READONLY_TOKEN)', async () => {
     const byHeader = await app.inject({ method: 'GET', url: '/v1/ops/health', headers: headers(TEST_ADMIN_KEY) });
     expect(byHeader.statusCode).toBe(200);
-    const byBearer = await app.inject({
+    const byAdminBearer = await app.inject({
       method: 'GET',
       url: '/v1/ops/health',
       headers: { authorization: `Bearer ${TEST_ADMIN_KEY}` }
     });
-    expect(byBearer.statusCode).toBe(200);
+    expect(byAdminBearer.statusCode).toBe(401);
   });
 
   it('health devuelve DB, pool, uptime, versión y 200 cuando todo está bien', async () => {

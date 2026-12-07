@@ -197,7 +197,7 @@ import {
   isRideHostOrCohostLeader,
   isValidUuid
 } from './lib/clubAccessGuards.js';
-import { registerOpsRoutes } from './lib/ops.js';
+import { registerOpsRoutes, validateProductionOpsReadonlyTokenConfig } from './lib/ops.js';
 import { registerOpsMetrics } from './lib/opsMetrics.js';
 import { readAppConfig, readAppUpdate } from './lib/appUpdates.js';
 import { registerAppReleaseRoutes } from './lib/appReleaseRoutes.js';
@@ -553,7 +553,9 @@ export async function buildApp({
 
   // En producción, exigir AUTH_TOKEN_KEYS_JSON y ADMIN_API_KEY fuertes al arrancar
   const verifiedKeyring = validateProductionAuthConfig(env);
-  validateProductionAdminKeyConfig({ ...env, VITEST: env.VITEST ?? process.env.VITEST });
+  const envWithVitest = { ...env, VITEST: env.VITEST ?? process.env.VITEST };
+  validateProductionAdminKeyConfig(envWithVitest);
+  validateProductionOpsReadonlyTokenConfig(envWithVitest);
   if (isProduction) {
     setSessionKeyring(verifiedKeyring);
   }
