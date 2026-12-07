@@ -73,7 +73,7 @@ class Phase1ViewModelPollingAndRidesTest {
                         val path = requestLine.split(" ").getOrNull(1).orEmpty()
                         val body = when {
                             path == "/health" -> """{"status":"ok"}"""
-                            path == "/v1/groups" -> {
+                            path.substringBefore('?') == "/v1/groups" -> {
                                 groupsGetCount.incrementAndGet()
                                 """{"groups":[]}"""
                             }

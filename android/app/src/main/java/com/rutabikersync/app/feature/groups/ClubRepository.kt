@@ -453,7 +453,7 @@ class ClubRepository(
                         val region = gObj["directivaRegion"].asString() ?: ""
                         val motto = gObj["motto"].asString() ?: ""
                         val city = gObj["city"].asString() ?: ""
-                        val logoUrl = gObj["logoUrl"].asString()
+                        val logoUrl = apiClient.resolveLogoUrl(gObj["logoUrl"].asString())
                         val facebookUrl = gObj["facebookUrl"].asString()
                         val instagramUrl = gObj["instagramUrl"].asString()
                         val whatsappGroupUrl = gObj["whatsappGroupUrl"].asString()
@@ -955,7 +955,7 @@ class ClubRepository(
                 tier = ClubTier.fromCode(json["tier"].asString() ?: "RC"),
                 foundationDate = json["foundationDate"].asString() ?: "2018-05-15",
                 city = json["city"].asString(),
-                logoCustomUri = json["logoUrl"].asString(),
+                logoCustomUri = apiClient.resolveLogoUrl(json["logoUrl"].asString()),
                 colorsDescription = json["colorsDescription"].asString() ?: "Negro y Oro",
                 clubSiglas = json["clubSiglas"].asString().orEmpty(),
                 traditionType = json["traditionType"].asString().orEmpty(),
@@ -1556,7 +1556,7 @@ class ClubRepository(
         val motto = gObj["motto"].asString()
         val city = gObj["city"].asString()
         val foundationDate = gObj["foundationDate"].asString()
-        val logoUrl = gObj["logoUrl"].asString()
+        val logoUrl = apiClient.resolveLogoUrl(gObj["logoUrl"].asString())
         val tierCode = gObj["tier"].asString()
         val facebookUrl = gObj["facebookUrl"].asString()
         val instagramUrl = gObj["instagramUrl"].asString()

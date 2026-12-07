@@ -390,6 +390,17 @@ class ClubApiClient(
      */
     fun resolveAppUpdateUrl(apkUrl: String): String? = AppUpdateUrls.resolve(baseUrl, apkUrl)
 
+    fun resolveLogoUrl(rawLogoUrl: String?): String? {
+        val trimmed = rawLogoUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            trimmed.startsWith("data:image", ignoreCase = true) -> trimmed
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("/") && !trimmed.startsWith("//") ->
+                "${normalizeAndValidateBaseUrl(baseUrl)}$trimmed"
+            else -> null
+        }
+    }
+
     suspend fun updateEnrichedProfile(profile: com.rutabikersync.app.feature.auth.UserProfile): Result<ApiResponse> =
         withContext(ioDispatcher) {
             val payload = buildJsonObject {
@@ -458,7 +469,7 @@ class ClubApiClient(
     }
 
     suspend fun getMyGroups(): Result<ApiResponse> = withContext(ioDispatcher) {
-        executeRequest("GET", "/v1/groups", null)
+        executeRequest("GET", "/v1/groups?logoMode=url", null)
     }
 
     /**

@@ -11,9 +11,14 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.rutabikersync.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 
 /**
  * Shared LRU bitmap cache + off-Main-thread downsampled decoder.
@@ -23,6 +28,12 @@ import java.io.File
 object BitmapMemoryCache {
 
     private const val MAX_CACHE_KB = 24 * 1024 // 24 MB cap
+    private const val DISK_CACHE_DIR_NAME = "club_logos"
+    private const val MAX_DISK_CACHE_BYTES = 50L * 1024L * 1024L // 50 MB
+    private const val DISK_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L // 7 días
+    private const val MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024 // 5 MB
+    private const val CONNECT_TIMEOUT_MS = 5_000
+    private const val READ_TIMEOUT_MS = 10_000
 
     private val cache: LruCache<String, ImageBitmap> = object : LruCache<String, ImageBitmap>(
         ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(4 * 1024, MAX_CACHE_KB)
@@ -81,6 +92,112 @@ object BitmapMemoryCache {
         }
     }
 
+    internal fun isAllowedRemoteLogoUrl(
+        source: String,
+        allowDebugLoopback: Boolean = BuildConfig.DEBUG
+    ): Boolean {
+        val parsed = runCatching { URL(source.trim()) }.getOrNull() ?: return false
+        return when (parsed.protocol.lowercase()) {
+            "https" -> parsed.host.isNotBlank()
+            "http" -> allowDebugLoopback &&
+                (parsed.host.equals("127.0.0.1", ignoreCase = true) ||
+                    parsed.host.equals("localhost", ignoreCase = true))
+            else -> false
+        }
+    }
+
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun downloadImageBytes(url: String): ByteArray? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "image/webp,image/png,image/jpeg,*/*;q=0.5")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val contentType = conn.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+            if (!contentType.startsWith("image/") || contentType == "image/svg+xml") return null
+            val declaredLen = conn.contentLengthLong
+            if (declaredLen > MAX_DOWNLOAD_BYTES) return null
+
+            conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_DOWNLOAD_BYTES) return null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun trimDiskCacheIfNeeded(dir: File, maxBytes: Long) {
+        val files = dir.listFiles()?.filter { it.isFile } ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= maxBytes) return
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= maxBytes) break
+            val len = f.length()
+            if (f.delete()) {
+                total -= len
+            }
+        }
+    }
+
+    internal fun fetchRemoteImageBytesWithDiskCache(
+        url: String,
+        diskCacheDir: File?,
+        nowMs: Long = System.currentTimeMillis(),
+        allowDebugLoopback: Boolean = BuildConfig.DEBUG
+    ): ByteArray? {
+        if (!isAllowedRemoteLogoUrl(url, allowDebugLoopback)) return null
+        val cacheFile = diskCacheDir?.let { File(it, "${sha256Hex(url)}.img") }
+
+        if (cacheFile != null) {
+            val cached = runCatching {
+                if (cacheFile.isFile && (nowMs - cacheFile.lastModified()) <= DISK_CACHE_TTL_MS) {
+                    cacheFile.readBytes().takeIf { it.isNotEmpty() && it.size <= MAX_DOWNLOAD_BYTES }
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (cached != null) return cached
+        }
+
+        val downloaded = downloadImageBytes(url) ?: return null
+
+        if (cacheFile != null) {
+            runCatching {
+                val parentDir = cacheFile.parentFile
+                if (parentDir != null) {
+                    if (!parentDir.exists()) parentDir.mkdirs()
+                    if (parentDir.isDirectory) {
+                        cacheFile.writeBytes(downloaded)
+                        cacheFile.setLastModified(nowMs)
+                        trimDiskCacheIfNeeded(parentDir, MAX_DISK_CACHE_BYTES)
+                    }
+                }
+            }
+        }
+        return downloaded
+    }
+
     suspend fun decodeSourceAsync(
         context: Context,
         source: String?,
@@ -99,6 +216,12 @@ object BitmapMemoryCache {
                     file.exists() -> file.readBytes()
                     source.startsWith("content://") || source.startsWith("file://") ->
                         context.contentResolver.openInputStream(Uri.parse(source))?.use { it.readBytes() }
+                    source.startsWith("https://", ignoreCase = true) ||
+                        source.startsWith("http://", ignoreCase = true) ->
+                        fetchRemoteImageBytesWithDiskCache(
+                            url = source,
+                            diskCacheDir = File(context.cacheDir, DISK_CACHE_DIR_NAME)
+                        )
                     else -> Base64.decode(stripDataUriPrefix(source), Base64.DEFAULT)
                 } ?: return@runCatching null
                 decodeBytesSampled(bytes, maxDimPx)?.also { put(key, it) }
