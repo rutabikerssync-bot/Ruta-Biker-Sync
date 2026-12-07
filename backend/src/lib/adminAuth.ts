@@ -1,6 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { verifyAdminAccess } from './admin.js';
 
 export const ADMIN_SESSION_COOKIE_NAME = 'rbs_admin_session';
 export const ADMIN_CSRF_HEADER_NAME = 'x-csrf-token';
@@ -246,9 +245,9 @@ export interface CreateAdminAuthGuardOptions {
 /**
  * Guardia unificada para `/v1/admin/*` y `/v1/ops/*`:
  * - Misma protección contra fuerza bruta por IP con límite acotado y TTL.
- * - Rechaza autenticación dual ambigua (cookie + `x-admin-key`/`Authorization: Bearer`) con 400.
- * - Misma verificación en tiempo constante para `x-admin-key` / `Authorization: Bearer` (con aviso de deprecación en éxito).
- * - Acepta cookie `HttpOnly; SameSite=Strict` emitida por `POST /v1/admin/session`
+ * - Rechaza autenticación dual ambigua (cookie + cabecera `x-admin-key`/`Authorization: Bearer`) con 400.
+ * - Rechaza `x-admin-key` y `Authorization: Bearer <ADMIN_API_KEY>` con 401 (retirados en Issue #15 / Bloque 10C).
+ * - Acepta exclusivamente cookie `HttpOnly; SameSite=Strict` emitida por `POST /v1/admin/session`
  *   (exigiendo `x-csrf-token` en peticiones mutantes autenticadas por cookie).
  */
 export function createAdminAuthGuard({
@@ -283,19 +282,12 @@ export function createAdminAuthGuard({
       return;
     }
 
-    // 2. Verificar clave explícita por cabecera (legacy API / CLI / tests existentes)
+    // 2. Cabeceras legacy (x-admin-key / Authorization: Bearer <ADMIN_API_KEY>) retiradas en Bloque 10C (Issue #15)
     if (headerKey !== undefined) {
-      if (verifyAdminAccess(headerKey, env.ADMIN_API_KEY)) {
-        tracker.reset(ip);
-        console.warn(
-          `[admin.auth] DEPRECATED: autenticación administrativa por cabecera en ${req.method} ${(req.url || '/').split('?', 1)[0]}; migra a cookie HttpOnly (POST /v1/admin/session).`
-        );
-        return;
-      }
       tracker.recordFailure(ip, now);
       reply.code(401).send({
         error: unauthorizedErrorCode,
-        message: 'Clave de administración inválida o no proporcionada'
+        message: 'Autenticación por cabecera x-admin-key retirada; inicia sesión con cookie HttpOnly vía POST /v1/admin/session.'
       });
       return;
     }

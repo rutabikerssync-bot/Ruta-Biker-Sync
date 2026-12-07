@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 import { buildApp } from '../src/app.js';
 import { issueSessionToken } from '../src/lib/auth.js';
 import type { DbExecutor } from '../src/db/pool.js';
@@ -87,11 +88,12 @@ describe('Flujo bidireccional Soporte y Sugerencias (App <-> /soportAdminrbs)', 
       });
       expect(unauthReply.statusCode).toBe(401);
 
-      // 3. Soporte responde desde /soportAdminrbs
+      // 3. Soporte responde desde /soportAdminrbs con cookie HttpOnly + CSRF
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const replyRes = await app.inject({
         method: 'POST',
         url: `/v1/admin/support/reports/app/${reportId}/reply`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { reply: '¡Gracias piloto! Ya quedó incluido en la versión 0.2.7.' }
       });
       expect(replyRes.statusCode).toBe(200);

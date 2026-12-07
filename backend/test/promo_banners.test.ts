@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const TEST_ADMIN_KEY = 'test-admin-promo-banners-2026';
 
@@ -26,7 +27,7 @@ describe('Fase 1 Banners Promocionales — /v1/announcements/active y /v1/admin/
     if (db && isDbOnline) await db.end();
   });
 
-  it('rechaza acceso admin sin x-admin-key (HTTP 401)', async () => {
+  it('rechaza acceso admin sin sesión cookie HttpOnly (HTTP 401)', async () => {
     const res = await app.inject({
       method: 'GET',
       url: '/v1/admin/promo-banners'
@@ -35,10 +36,11 @@ describe('Fase 1 Banners Promocionales — /v1/announcements/active y /v1/admin/
   });
 
   it('crea, edita, filtra vigentes en /v1/announcements/active y elimina banners', async () => {
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const createRes = await app.inject({
       method: 'POST',
       url: '/v1/admin/promo-banners',
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: {
         title: 'Rodada Aniversario',
         subtitle: 'Del 26 al 30 de noviembre',
@@ -64,7 +66,7 @@ describe('Fase 1 Banners Promocionales — /v1/announcements/active y /v1/admin/
     const patchRes = await app.inject({
       method: 'PATCH',
       url: `/v1/admin/promo-banners/${createdId}`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { title: 'Rodada Editada', active: false }
     });
     expect(patchRes.statusCode).toBe(200);
@@ -80,7 +82,7 @@ describe('Fase 1 Banners Promocionales — /v1/announcements/active y /v1/admin/
     const delRes = await app.inject({
       method: 'DELETE',
       url: `/v1/admin/promo-banners/${createdId}`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY }
+      headers: admin.headers()
     });
     expect(delRes.statusCode).toBe(200);
     expect(delRes.json()).toEqual({ deleted: true, id: createdId });

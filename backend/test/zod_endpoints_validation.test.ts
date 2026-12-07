@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import type { DbExecutor } from '../src/db/pool.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const TEST_ADMIN_KEY = 'test-zod-endpoints-admin-key-2026';
 const VALID_USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -184,10 +185,11 @@ describe('Zod validation — telemetry-summary & admin support reply (Ítem 3/7)
 
   describe('Handler 2: POST /v1/admin/support/reports/app/:id/reply', () => {
     it('H: status: "" -> 200 (se trata como undefined, no "") y status: "open" -> 200 con "open"', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const resEmpty = await app.inject({
         method: 'POST',
         url: `/v1/admin/support/reports/app/${VALID_REPORT_ID}/reply`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { reply: 'Respuesta válida con status vacío', status: '' }
       });
       expect(resEmpty.statusCode).toBe(200);
@@ -196,7 +198,7 @@ describe('Zod validation — telemetry-summary & admin support reply (Ítem 3/7)
       const resOpen = await app.inject({
         method: 'POST',
         url: `/v1/admin/support/reports/app/${VALID_REPORT_ID}/reply`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { reply: 'Respuesta válida con status open', status: 'open' }
       });
       expect(resOpen.statusCode).toBe(200);
@@ -204,11 +206,12 @@ describe('Zod validation — telemetry-summary & admin support reply (Ítem 3/7)
     });
 
     it('I: adminEmail de 200 chars -> 200 con truncamiento a 160 chars (Opción A)', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const longEmail = 'a'.repeat(200);
       const res = await app.inject({
         method: 'POST',
         url: `/v1/admin/support/reports/app/${VALID_REPORT_ID}/reply`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { reply: 'Respuesta válida con email largo', adminEmail: longEmail }
       });
       expect(res.statusCode).toBe(200);
@@ -216,10 +219,11 @@ describe('Zod validation — telemetry-summary & admin support reply (Ítem 3/7)
     });
 
     it('M: adminEmail no-string (123) -> 400 VALIDATION_ERROR', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'POST',
         url: `/v1/admin/support/reports/app/${VALID_REPORT_ID}/reply`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { reply: 'Respuesta válida con email numérico', adminEmail: 123 }
       });
       expect(res.statusCode).toBe(400);
@@ -227,10 +231,11 @@ describe('Zod validation — telemetry-summary & admin support reply (Ítem 3/7)
     });
 
     it('J: reply de 1 char ("a") -> 400 INVALID_REPLY', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'POST',
         url: `/v1/admin/support/reports/app/${VALID_REPORT_ID}/reply`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { reply: 'a' }
       });
       expect(res.statusCode).toBe(400);
@@ -238,10 +243,11 @@ describe('Zod validation — telemetry-summary & admin support reply (Ítem 3/7)
     });
 
     it('K: status: "bogus" -> 400 INVALID_STATUS (conserva contrato de #10)', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'POST',
         url: `/v1/admin/support/reports/app/${VALID_REPORT_ID}/reply`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { reply: 'Respuesta válida', status: 'bogus' }
       });
       expect(res.statusCode).toBe(400);
@@ -249,13 +255,13 @@ describe('Zod validation — telemetry-summary & admin support reply (Ítem 3/7)
     });
 
     it('L2: body no-objeto ("string") -> 400 VALIDATION_ERROR', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'POST',
         url: `/v1/admin/support/reports/app/${VALID_REPORT_ID}/reply`,
-        headers: {
-          'x-admin-key': TEST_ADMIN_KEY,
+        headers: admin.headers({
           'content-type': 'application/json'
-        },
+        }),
         payload: '"string"'
       });
       expect(res.statusCode).toBe(400);
@@ -263,10 +269,11 @@ describe('Zod validation — telemetry-summary & admin support reply (Ítem 3/7)
     });
 
     it('UUID: id no-UUID -> 400 INVALID_ID (conserva isValidUuid de #10)', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'POST',
         url: '/v1/admin/support/reports/app/not-a-uuid/reply',
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { reply: 'Hola piloto' }
       });
       expect(res.statusCode).toBe(400);

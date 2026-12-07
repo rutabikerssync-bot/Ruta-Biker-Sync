@@ -31,7 +31,10 @@ La pantalla de creación todavía no permite elegir logo, así que los APK ≤ 0
 3. Avisar a los dispositivos:
 
 ```bash
-curl.exe -X POST -H "x-admin-key: $env:ADMIN_API_KEY" `
+# 1. Iniciar sesión admin (guarda cookie HttpOnly + obtiene csrfToken) y disparar broadcast:
+curl.exe -c cookies.txt -X POST -H "Content-Type: application/json" `
+  -d "{\"apiKey\":\"$env:ADMIN_API_KEY\"}" https://ruta-biker-sync.onrender.com/v1/admin/session
+curl.exe -b cookies.txt -X POST -H "x-csrf-token: <csrfToken>" `
   -H "Content-Type: application/json" `
   -d '{"type":"config_updated","title":"Aviso","message":"Mantenimiento programado"}' `
   https://ruta-biker-sync.onrender.com/v1/ops/app/notify
@@ -48,7 +51,10 @@ El banner de mantenimiento es informativo y no bloquea el uso de la app.
 5. Verificar `GET /v1/app/update` y avisar:
 
 ```bash
-curl.exe -X POST -H "x-admin-key: $env:ADMIN_API_KEY" `
+# 1. Iniciar sesión admin (guarda cookie HttpOnly + obtiene csrfToken) y disparar broadcast:
+curl.exe -c cookies.txt -X POST -H "Content-Type: application/json" `
+  -d "{\"apiKey\":\"$env:ADMIN_API_KEY\"}" https://ruta-biker-sync.onrender.com/v1/admin/session
+curl.exe -b cookies.txt -X POST -H "x-csrf-token: <csrfToken>" `
   -H "Content-Type: application/json" `
   -d '{"type":"app_update","title":"Nueva versión","message":"Ya disponible"}' `
   https://ruta-biker-sync.onrender.com/v1/ops/app/notify

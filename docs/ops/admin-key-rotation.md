@@ -18,8 +18,8 @@ En producción (`NODE_ENV=production`), el backend valida `ADMIN_API_KEY` al arr
 2. **Actualizar en Render:** `Dashboard → ruta-biker-sync → Environment → ADMIN_API_KEY` y guardar cambios (dispara redeploy automático en ~1–2 min).
    - **No hay que editar ningún archivo en el repositorio ni en Android.**
 3. **Actualizar integraciones externas (si aplica):**
-   - Monitores de uptime que consulten `/v1/ops/health` o `/v1/ops/metrics` con `x-admin-key` (ver [monitoring.md](./monitoring.md)).
-   - Scripts CLI locales (`curl`) y gestor de contraseñas del equipo.
+   - Gestor de contraseñas del equipo (para el inicio de sesión en `/soportAdminrbs`).
+   - *(El monitoreo externo de `/v1/ops/health` o `/v1/ops/metrics` usa `OPS_READONLY_TOKEN` independiente y no se ve afectado por la rotación de `ADMIN_API_KEY`; ver [monitoring.md](./monitoring.md)).*
 4. **Efectos colaterales esperados:**
    - La clave HMAC de las cookies `rbs_admin_session` deriva directamente de `ADMIN_API_KEY` (`deriveAdminSessionSecret`). Al rotarla, **todas las sesiones activas en `/soportAdminrbs` se invalidan al instante** (TTL máximo 30 min).
 5. **Verificación post-rotación:**

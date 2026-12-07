@@ -8,6 +8,7 @@ import { replyToAppSupportReport } from '../src/lib/admin.js';
 import { toEd25519PublicKey } from '../src/lib/credentials.js';
 import { renderRideDetailHtml } from '../src/lib/publicRidesPage.js';
 import { computeSosBoundingBoxDeltas } from '../src/lib/sosRoutes.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const TEST_DB_URL =
   process.env.PG_TEST_URL ?? 'postgresql://rbs:rbs_dev_password@127.0.0.1:5433/rbs_test';
@@ -147,10 +148,11 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
     expect(res?.repliedAt).toBe('2026-12-05T20:15:30.000Z');
 
     // Integration check on real Postgres: invalid UUID -> 400, invalid status -> 400, valid -> ISO repliedAt
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const badId = await app.inject({
       method: 'POST',
       url: '/v1/admin/support/reports/app/not-a-uuid/reply',
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { reply: 'Hola piloto' }
     });
     expect(badId.statusCode).toBe(400);
@@ -167,7 +169,7 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
     const badStatus = await app.inject({
       method: 'POST',
       url: `/v1/admin/support/reports/app/${reportId}/reply`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { reply: 'Respuesta válida', status: 'bogus_status' }
     });
     expect(badStatus.statusCode).toBe(400);
@@ -176,7 +178,7 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
     const okReply = await app.inject({
       method: 'POST',
       url: `/v1/admin/support/reports/app/${reportId}/reply`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { reply: 'Respuesta confirmada en PG real', status: 'resolved' }
     });
     expect(okReply.statusCode).toBe(200);
@@ -207,10 +209,11 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
       // Now hit a legitimate route
       await isolatedApp.inject({ method: 'GET', url: '/v1/app/version' });
 
+      const isolatedAdmin = await loginAdminAsCookie(isolatedApp, TEST_ADMIN_KEY);
       const metricsRes = await isolatedApp.inject({
         method: 'GET',
         url: '/v1/ops/metrics',
-        headers: { 'x-admin-key': TEST_ADMIN_KEY }
+        headers: isolatedAdmin.headers()
       });
       expect(metricsRes.statusCode).toBe(200);
       const routes = metricsRes.json().byRoute as Array<{ route: string; requests: number }>;
@@ -222,7 +225,7 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
       const recentRes = await isolatedApp.inject({
         method: 'GET',
         url: '/v1/ops/errors/recent?limit=5',
-        headers: { 'x-admin-key': TEST_ADMIN_KEY }
+        headers: isolatedAdmin.headers()
       });
       expect(recentRes.statusCode).toBe(200);
       const errors = recentRes.json().errors as Array<{ route: string }>;
@@ -235,10 +238,11 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
   });
 
   it('POST /v1/ops/ugc/reports/:id/resolve validates UUID and prevents concurrent double-resolution', async () => {
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const badId = await app.inject({
       method: 'POST',
       url: '/v1/ops/ugc/reports/not-a-uuid/resolve',
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { action: 'approve' }
     });
     expect(badId.statusCode).toBe(400);
@@ -273,13 +277,13 @@ describe('Backend Audit — Telemetry, Admin Support, Ops & SOS Fixes', () => {
       app.inject({
         method: 'POST',
         url: `/v1/ops/ugc/reports/${repId}/resolve`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { action: 'approve', notes: 'Concurrent check 1' }
       }),
       app.inject({
         method: 'POST',
         url: `/v1/ops/ugc/reports/${repId}/resolve`,
-        headers: { 'x-admin-key': TEST_ADMIN_KEY },
+        headers: admin.headers(),
         payload: { action: 'reject', notes: 'Concurrent check 2' }
       })
     ]);

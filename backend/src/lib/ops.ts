@@ -11,7 +11,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DbExecutor } from '../db/pool.js';
-import { logAdminAction, verifyAdminAccess } from './admin.js';
+import { logAdminAction } from './admin.js';
 import { isValidUuid } from './clubAccessGuards.js';
 import { parseListLimit } from './pagination.js';
 import { containsObjectionableContent } from './ugcFilter.js';
@@ -390,13 +390,6 @@ function safeEqualSecret(candidate: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-function parseAdminKey(req: FastifyRequest): string | undefined {
-  const fromHeader = req.headers['x-admin-key'] as string | undefined;
-  if (fromHeader) return fromHeader;
-  const authorization = req.headers.authorization;
-  return authorization?.startsWith('Bearer ') ? authorization.slice(7) : undefined;
-}
-
 export interface RegisterOpsRoutesOptions {
   db: DbExecutor;
   env: NodeJS.ProcessEnv;
@@ -492,18 +485,15 @@ export function registerOpsRoutes(
 ): void {
   const requireOpsAuth =
     injectedRequireOpsAuth ??
-    (async (req: FastifyRequest, reply: FastifyReply) => {
-      if (!verifyAdminAccess(parseAdminKey(req), env.ADMIN_API_KEY)) {
-        return reply.code(401).send({
-          error: 'UNAUTHORIZED_OPS',
-          message: 'Clave de administración inválida o no proporcionada'
-        });
-      }
+    (async (_req: FastifyRequest, reply: FastifyReply) => {
+      return reply.code(401).send({
+        error: 'UNAUTHORIZED_OPS',
+        message: 'Sesión administrativa por cookie HttpOnly requerida (POST /v1/admin/session)'
+      });
     });
 
-  // Bloque 10A (Issue #15): en las 5 rutas GET de monitoreo, Authorization: Bearer
-  // SOLO acepta OPS_READONLY_TOKEN (fail-closed; nunca ADMIN_API_KEY). Sin Bearer,
-  // delega en requireOpsAuth (cookie de sesión admin o x-admin-key hasta 10C).
+  // Bloque 10C (Issue #15): en las 5 rutas GET de monitoreo, Authorization: Bearer
+  // SOLO acepta OPS_READONLY_TOKEN (fail-closed). Sin Bearer, delega en requireOpsAuth (cookie HttpOnly).
   const requireOpsMonitoringAuth = async (req: FastifyRequest, reply: FastifyReply) => {
     const bearer = parseBearerToken(req);
     if (bearer !== undefined) {

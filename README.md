@@ -151,7 +151,7 @@ cd /mnt/d/Ruta-Biker-Sync/backend && mkdir -p logs
 nohup setsid env PORT=3000 DATABASE_URL=postgres://rbs:rbs_dev_password@localhost:5433/rbs PG_TEST_URL=postgres://rbs:rbs_dev_password@localhost:5433/rbs_test npm run dev >> logs/fastify_dev_20261118.log 2>&1 < /dev/null &
 ```
 
-**Endpoint debug opcional:** `GET /v1/debug/logs?date=YYYYMMDD&lines=200` con cabecera `x-admin-key`. Requiere `NODE_ENV != production`, `ENABLE_DEBUG_LOGS=true` y `ADMIN_API_KEY` configurado; responde `text/plain` con las últimas líneas redactadas (máx. 500). Si falta alguna condición devuelve 404; sin clave válida devuelve 401. En producción el endpoint no existe.
+**Endpoint debug opcional:** `GET /v1/debug/logs?date=YYYYMMDD&lines=200` con cookie de sesión administrativa (`POST /v1/admin/session`). Requiere `NODE_ENV != production`, `ENABLE_DEBUG_LOGS=true` y `ADMIN_API_KEY` configurado; responde `text/plain` con las últimas líneas redactadas (máx. 500). Si falta alguna condición devuelve 404; sin sesión válida devuelve 401. En producción el endpoint no existe.
 
 ---
 

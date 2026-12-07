@@ -4,6 +4,7 @@ import path from 'node:path';
 import { newDb } from 'pg-mem';
 import { buildApp } from '../src/app.js';
 import { isDebugLogDate, redactBackendLogLine, resolveDebugLogPath } from '../src/lib/debugLogs.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const FIXTURE_DATE = '20990101';
 const ADMIN_KEY = 'test-admin-key-1234567890';
@@ -64,10 +65,11 @@ describe('Endpoint debug de logs (Bloque D)', () => {
 
   it('devuelve 404 si no hay opt-in de entorno', async () => {
     const { app, pool } = await makeApp({ ADMIN_API_KEY: ADMIN_KEY });
+    const admin = await loginAdminAsCookie(app, ADMIN_KEY);
     const res = await app.inject({
       method: 'GET',
       url: `/v1/debug/logs?date=${FIXTURE_DATE}`,
-      headers: { 'x-admin-key': ADMIN_KEY }
+      headers: admin.headers()
     });
     expect(res.statusCode).toBe(404);
     await app.close();
@@ -93,10 +95,11 @@ describe('Endpoint debug de logs (Bloque D)', () => {
       ENABLE_DEBUG_LOGS: 'true',
       ADMIN_API_KEY: ADMIN_KEY
     });
+    const admin = await loginAdminAsCookie(app, ADMIN_KEY);
     const res = await app.inject({
       method: 'GET',
       url: `/v1/debug/logs?date=${FIXTURE_DATE}&lines=10`,
-      headers: { 'x-admin-key': ADMIN_KEY }
+      headers: admin.headers()
     });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('text/plain');
@@ -118,10 +121,11 @@ describe('Endpoint debug de logs (Bloque D)', () => {
       AUTH_TOKEN_ACTIVE_KID: 'k1',
       AUTH_TOKEN_KEYS_JSON: JSON.stringify({ k1: 'x'.repeat(48) })
     });
+    const admin = await loginAdminAsCookie(app, ADMIN_KEY);
     const res = await app.inject({
       method: 'GET',
       url: `/v1/debug/logs?date=${FIXTURE_DATE}`,
-      headers: { 'x-admin-key': ADMIN_KEY }
+      headers: admin.headers()
     });
     expect(res.statusCode).toBe(404);
     await app.close();

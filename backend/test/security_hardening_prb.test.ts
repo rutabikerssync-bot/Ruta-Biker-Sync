@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 import {
   LoginAttemptTracker,
   getSessionKeyring,
@@ -264,10 +265,11 @@ describe('PR B — Endurecimiento de Seguridad y Rutas Críticas', () => {
     });
     expect(unauth.statusCode).toBe(401);
 
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const badUuid = await app.inject({
       method: 'POST',
       url: `/v1/groups/not-a-uuid/certifications`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { certification_type: 'platform_support' }
     });
     expect(badUuid.statusCode).toBe(400);
@@ -275,7 +277,7 @@ describe('PR B — Endurecimiento de Seguridad y Rutas Críticas', () => {
     const badType = await app.inject({
       method: 'POST',
       url: `/v1/groups/${groupId}/certifications`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { certification_type: 'fake_type' }
     });
     expect(badType.statusCode).toBe(400);
@@ -283,7 +285,7 @@ describe('PR B — Endurecimiento de Seguridad y Rutas Críticas', () => {
     const ok = await app.inject({
       method: 'POST',
       url: `/v1/groups/${groupId}/certifications`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { certification_type: 'platform_support' }
     });
     expect(ok.statusCode).toBe(201);

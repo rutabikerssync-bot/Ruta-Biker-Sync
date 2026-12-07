@@ -1,6 +1,6 @@
 # Registro de Deuda de Seguridad — Ruta Biker Sync
 
-**Última actualización:** 2026-12-06 · **Base auditada:** `main` tras PR #13 (`89793dc`), PR #16 (`d0779a9`), PR #22 (`f71e932`), PR #23 (`326260a`), PR #24 (`cfaf902`), PR #25 (`b12ec38`), PR #26 (`902e882`), PR #27 (`a2b10e9`), PR #29 (`bde6103`) y PR #30 (`7fae00f`).
+**Última actualización:** 2026-12-07 · **Base auditada:** `main` tras PR #13 (`89793dc`), PR #16 (`d0779a9`), PR #22 (`f71e932`), PR #23 (`326260a`), PR #24 (`cfaf902`), PR #25 (`b12ec38`), PR #26 (`902e882`), PR #27 (`a2b10e9`), PR #29 (`bde6103`), PR #30 (`7fae00f`), PR #31 (`ba00ce8`), PR #32 (`6f6e36d`), PR #33 (`9e2e9ae`) y PR #34 (`42df0d1`).
 
 | # | Deuda | Estado | Esfuerzo | Bloqueante release | Decisión | Referencia / Issue |
 |---|---|---|---|---|---|---|
@@ -13,7 +13,7 @@
 | **7** | Test de `DELETE /v1/admin/session` con `Content-Type: application/json` y body vacío | **Resuelta** | S | No | Cerrada (`400 FST_ERR_CTP_EMPTY_JSON_BODY` + verificación estática de `api.js`/`http.js`) | [PR #22](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/pull/22) (`f71e932`) |
 | **8** | `ops_dashboard.test.ts` débil (`toContain` estáticos) y ausencia de smoke E2E en CI | **Resuelta** | S–M | No | Cerrada: suite Playwright E2E (20/20 en `backend/e2e/web.e2e.mjs`) integrada en CI mediante job `e2e` dedicado con PostgreSQL 16 | `backend/e2e/web.e2e.mjs` + `.github/workflows/ci.yml` |
 | **9** | Acoplamiento de `admin_session_hardening.test.ts` a `api.js` | **Ya resuelta** | — | No | Cerrada (desacoplada desde PR #13) | [PR #13](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/pull/13) (`89793dc`) |
-| **10** | `x-admin-key` legacy sigue aceptándose (`adminAuth.ts` + `ops.ts` + monitor externo + scripts CLI) | Pendiente | M–L | No | Plan de migración operativa a token solo-lectura antes de retirar cabecera | [Issue #15](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/issues/15) |
+| **10** | `x-admin-key` legacy sigue aceptándose (`adminAuth.ts` + `ops.ts` + monitor externo + scripts CLI) | **Resuelta** | M–L | No | Cerrada: `OPS_READONLY_TOKEN` solo lectura en monitoreo (PR #34 `42df0d1`), `x-admin-key` y `Bearer <ADMIN_API_KEY>` retirados de `adminAuth.ts` y `ops.ts`, 16 suites migradas a cookie HttpOnly | [PR #34](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/pull/34) (`42df0d1`), [Issue #15](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/issues/15) |
 | **11** | Procedimiento de rotación de `ADMIN_API_KEY` + `docs/ops/README.md` obsoleto (`localStorage`) | **Resuelta** | S | No | Runbook creado y `docs/ops/README.md` corregido | [admin-key-rotation.md](./docs/ops/admin-key-rotation.md) |
 | **12** | E2E Playwright de web/backend no commiteados al repo ni integrados en CI | **Resuelta** | S–M | No | Cerrada junto con #8 (`backend/e2e/web.e2e.mjs` integrado con `playwright` en `devDependencies`, `npm run test:e2e` y job `e2e` en CI) | Consolidada con #8 |
 | **13** | Documentación de `maplibre-gl` en `devDependencies` y requisito de build en Render | **Resuelta** | S | No | Documentado en `docs/play_store/render_deploy.md` | [render_deploy.md](./docs/play_store/render_deploy.md) |
@@ -21,6 +21,6 @@
 
 ## Resumen operativo
 
-- **Cerradas en esta fase (no requieren acción):** `#1` (`bde6103`), `#2` (`326260a`), `#4` (`a2b10e9`), `#6` (`d0779a9`), `#7` (`f71e932`), `#8` + `#12` (suite Playwright E2E en CI), `#9` (`89793dc`), `#11`, `#13`, `#14` (`89793dc` + `d0779a9`). (`#5` duplicada de `#1`).
+- **Cerradas en esta fase (100% del plan de seguridad resuelto):** `#1` (`bde6103`), `#2` (`326260a`), `#4` (`a2b10e9`), `#6` (`d0779a9`), `#7` (`f71e932`), `#8` + `#12` (`ba00ce8`), `#9` (`89793dc`), `#10` (PR #34 `42df0d1` + Bloque 10C, [Issue #15](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/issues/15)), `#11`, `#13`, `#14` (`89793dc` + `d0779a9`). (`#5` duplicada de `#1`).
 - **Aceptadas con documentación (no se arreglan ahora):** `#3` ([ADR single-instance](./docs/architecture/admin-session-single-instance.md)).
-- **Pendientes:** `#10` (retirada de `x-admin-key` legacy, no bloqueante, [Issue #15](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/issues/15)).
+- **Pendientes:** ninguna deuda de seguridad abierta.

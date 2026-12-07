@@ -29,7 +29,7 @@ Los archivos estáticos canónicos se encuentran en `backend/public/` (`admin.ht
 
 ## 3. Endpoints de la API Backend (`/v1/admin`)
 
-Todas las rutas administrativas requieren autenticación mediante el header `x-admin-key` o Bearer Token.
+Todas las rutas administrativas requieren sesión autenticada mediante cookie `HttpOnly; SameSite=Strict` emitida por `POST /v1/admin/session` (y cabecera `x-csrf-token` en mutaciones). Las cabeceras legacy `x-admin-key` y `Authorization: Bearer <ADMIN_API_KEY>` fueron retiradas (Issue #15).
 
 | Método | Endpoint | Descripción |
 | :--- | :--- | :--- |

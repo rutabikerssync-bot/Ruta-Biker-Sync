@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { issueSessionToken } from '../src/lib/auth.js';
 import type { DbExecutor } from '../src/db/pool.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const TEST_ADMIN_KEY = 'test-ops-dashboard-key-2026';
@@ -278,11 +279,12 @@ describe('Panel unificado de Operaciones, Backoffice y Soporte', () => {
       });
       expect(r2.statusCode).toBe(401);
 
-      // Consultamos /v1/ops/errors/recent con ADMIN_API_KEY
+      // Consultamos /v1/ops/errors/recent con cookie de sesión admin
+      const adminSession = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'GET',
         url: '/v1/ops/errors/recent?category=expected',
-        headers: { 'x-admin-key': TEST_ADMIN_KEY }
+        headers: adminSession.headers()
       });
       expect(res.statusCode).toBe(200);
       const body = res.json();
@@ -316,7 +318,7 @@ describe('Panel unificado de Operaciones, Backoffice y Soporte', () => {
       const unexpectedRes = await app.inject({
         method: 'GET',
         url: '/v1/ops/errors/recent?category=unexpected',
-        headers: { 'x-admin-key': TEST_ADMIN_KEY }
+        headers: adminSession.headers()
       });
       expect(unexpectedRes.statusCode).toBe(200);
       expect(unexpectedRes.json().errors).toHaveLength(0);

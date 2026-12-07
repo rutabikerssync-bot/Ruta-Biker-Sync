@@ -161,7 +161,7 @@ describe('Endurecimiento de sesión admin (Ítem 5/7: TTL 30m, dual 400, purga j
     expect(replayRes.statusCode).toBe(401);
   });
 
-  it('T6: emite console.warn de deprecación al autenticar con x-admin-key válida sin filtrar la clave', async () => {
+  it('T6: rechaza x-admin-key válida con 401 sin emitir console.warn de deprecación (retirada en 10C)', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const res = await app.inject({
@@ -170,14 +170,11 @@ describe('Endurecimiento de sesión admin (Ítem 5/7: TTL 30m, dual 400, purga j
       remoteAddress: '198.51.100.16',
       headers: { 'x-admin-key': TEST_ADMIN_KEY }
     });
-    expect(res.statusCode).toBe(200);
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    const loggedMessage = String(warnSpy.mock.calls[0]?.[0] ?? '');
-    expect(loggedMessage).toMatch(/DEPRECATED/i);
-    expect(loggedMessage).not.toContain(TEST_ADMIN_KEY);
+    expect(res.statusCode).toBe(401);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it('T7: NO emite console.warn de deprecación cuando x-admin-key es inválida', async () => {
+  it('T7: rechaza x-admin-key inválida con 401 sin emitir console.warn', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const res = await app.inject({
