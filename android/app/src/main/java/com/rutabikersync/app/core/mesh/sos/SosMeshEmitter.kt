@@ -46,9 +46,8 @@ object SosMeshEmitter {
     ): Boolean {
         if (!relay.isRunning) return false
         val packet = createLocalPacket(relay, latitude, longitude, incidentCode, bloodType)
-        relay.startSosBroadcaster(packet, scope) {
-            relay.emitSosPacket(packet)
-        }
+        // Usa la ruta por defecto del engine: primera emisi?n inmediata/sin jitter y prioridad sobre posici?n.
+        relay.startSosBroadcaster(packet, scope)
         return true
     }
 }
