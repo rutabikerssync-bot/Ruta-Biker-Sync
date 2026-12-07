@@ -2107,13 +2107,58 @@ export async function buildApp({
   // ---------------------------------------------------------------------------
   // 4. Listar mis grupos y detalle de grupo (SCREENS D1, D3)
   // ---------------------------------------------------------------------------
+  const GROUP_LOGO_DATA_URI_RE = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
+
+  function parseGroupLogoDataUri(raw: unknown): { contentType: string; buffer: Buffer } | null {
+    if (typeof raw !== 'string') return null;
+    const match = GROUP_LOGO_DATA_URI_RE.exec(raw.trim());
+    if (!match) return null;
+    const subtype = match[1].toLowerCase() === 'jpg' ? 'jpeg' : match[1].toLowerCase();
+    const cleanedBase64 = match[2].replace(/\s+/g, '');
+    if (!cleanedBase64) return null;
+    const buffer = Buffer.from(cleanedBase64, 'base64');
+    if (buffer.length === 0) return null;
+    return { contentType: `image/${subtype}`, buffer };
+  }
+
+  function parseSafeHttpsLogoUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || /[\r\n]/.test(trimmed)) return null;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  function formatGroupLogoForMode(
+    groupId: unknown,
+    rawLogoUrl: unknown,
+    profileVersion: unknown,
+    logoMode: string | undefined
+  ): string | null {
+    if (typeof rawLogoUrl !== 'string' || rawLogoUrl.trim().length === 0) return null;
+    if (logoMode !== 'url') return rawLogoUrl;
+    if (parseGroupLogoDataUri(rawLogoUrl)) {
+      const versionNum = Number(profileVersion);
+      const version = Number.isFinite(versionNum) && versionNum > 0 ? Math.floor(versionNum) : 1;
+      return `/v1/groups/${String(groupId)}/logo?v=${version}`;
+    }
+    return parseSafeHttpsLogoUrl(rawLogoUrl);
+  }
+
   app.get('/v1/groups', async (req, reply) => {
     const uid = requireUserId(req, reply);
     if (!uid) return;
-    const listLimit = parseListLimit((req.query as { limit?: string }).limit);
+    const query = req.query as { limit?: string; logoMode?: string };
+    const listLimit = parseListLimit(query.limit);
+    const logoMode = typeof query.logoMode === 'string' ? query.logoMode.trim().toLowerCase() : undefined;
 
     const ledRes = await db.query(
-      `SELECT g.id, g.country_code, g.name, g.logo_url, g.principal_leader, g.status,
+      `SELECT g.id, g.country_code, g.name, g.logo_url, g.profile_version, g.principal_leader, g.status,
               g.tier, g.foundation_date, g.colors_description, g.club_siglas, g.tradition_type,
               g.directiva_scope, g.directiva_region, g.motto, g.city,
               gl.is_principal
@@ -2125,7 +2170,7 @@ export async function buildApp({
     );
 
     const memberRes = await db.query(
-      `SELECT g.id, g.country_code, g.name, g.logo_url, g.principal_leader, g.status,
+      `SELECT g.id, g.country_code, g.name, g.logo_url, g.profile_version, g.principal_leader, g.status,
               g.tier, g.foundation_date, g.colors_description, g.club_siglas, g.tradition_type,
               g.directiva_scope, g.directiva_region, g.motto, g.city,
               m.status_kind, m.club_role, m.paid_until
@@ -2141,7 +2186,7 @@ export async function buildApp({
         id: r.id,
         countryCode: r.country_code,
         name: r.name,
-        logoUrl: r.logo_url,
+        logoUrl: formatGroupLogoForMode(r.id, r.logo_url, r.profile_version, logoMode),
         principalLeader: r.principal_leader,
         status: r.status,
         tier: r.tier,
@@ -2160,7 +2205,7 @@ export async function buildApp({
         id: r.id,
         countryCode: r.country_code,
         name: r.name,
-        logoUrl: r.logo_url,
+        logoUrl: formatGroupLogoForMode(r.id, r.logo_url, r.profile_version, logoMode),
         principalLeader: r.principal_leader,
         status: r.status,
         tier: r.tier,
@@ -2180,6 +2225,62 @@ export async function buildApp({
         )
       }))
     };
+  });
+
+  app.get('/v1/groups/:id/logo', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.code(400).send({ error: 'INVALID_ID' });
+    }
+
+    const res = await db.query(
+      `SELECT logo_url, profile_version
+       FROM groups
+       WHERE id = $1 AND status <> 'deleted'`,
+      [id]
+    );
+    const row = res.rows[0] as { logo_url?: unknown; profile_version?: unknown } | undefined;
+    if (!row || !row.logo_url) {
+      return reply.code(404).send({ error: 'LOGO_NOT_FOUND' });
+    }
+
+    const externalUrl = parseSafeHttpsLogoUrl(row.logo_url);
+    if (externalUrl) {
+      return reply.code(302).header('Location', externalUrl).send();
+    }
+
+    const parsedData = parseGroupLogoDataUri(row.logo_url);
+    if (!parsedData) {
+      return reply.code(404).send({ error: 'LOGO_NOT_FOUND' });
+    }
+
+    const versionNum = Number(row.profile_version);
+    const version = Number.isFinite(versionNum) && versionNum > 0 ? Math.floor(versionNum) : 1;
+    const hash = createHash('sha256').update(parsedData.buffer).digest('hex').slice(0, 16);
+    const etag = `"grp-logo-v${version}-${hash}"`;
+
+    const ifNoneMatch = req.headers['if-none-match'];
+    if (
+      typeof ifNoneMatch === 'string' &&
+      ifNoneMatch
+        .split(',')
+        .map((v) => v.trim().replace(/^W\//, ''))
+        .includes(etag)
+    ) {
+      return reply
+        .code(304)
+        .header('ETag', etag)
+        .header('Cache-Control', 'public, max-age=86400')
+        .send();
+    }
+
+    return reply
+      .code(200)
+      .header('Content-Type', parsedData.contentType)
+      .header('ETag', etag)
+      .header('Cache-Control', 'public, max-age=86400')
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(parsedData.buffer);
   });
 
   // ---------------------------------------------------------------------------
