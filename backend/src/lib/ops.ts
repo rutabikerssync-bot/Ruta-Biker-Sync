@@ -7,7 +7,7 @@
  */
 
 import fs from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DbExecutor } from '../db/pool.js';
@@ -315,6 +315,81 @@ async function readSupportSignals(db: DbExecutor): Promise<OpsAlertsSnapshot['su
   };
 }
 
+const OPS_READONLY_TOKEN_MIN_LENGTH = 32;
+const FORBIDDEN_OPS_TOKEN_EXACT = new Set([
+  'admin',
+  'test',
+  'dev',
+  'changeme',
+  'password',
+  'secret',
+  'default',
+  'example',
+  '123456',
+  'qwerty'
+]);
+const FORBIDDEN_OPS_TOKEN_SUBSTRINGS = [
+  'rbs-dev',
+  'rbs_dev',
+  'changeme',
+  'dev-ops',
+  'reemplaza_esto',
+  'test-ops'
+];
+
+/**
+ * En producción (`NODE_ENV === 'production'` y fuera de `VITEST`), si `OPS_READONLY_TOKEN`
+ * está configurado exige al menos 32 caracteres, ausencia de placeholders conocidos y que no
+ * reutilice `ADMIN_API_KEY`. Si está ausente/vacío se permite arrancar (fail-closed: Bearer -> 401).
+ */
+export function validateProductionOpsReadonlyTokenConfig(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.NODE_ENV !== 'production' || Boolean(env.VITEST)) {
+    return;
+  }
+
+  const trimmed = env.OPS_READONLY_TOKEN?.trim() ?? '';
+  if (!trimmed) {
+    return;
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (
+    FORBIDDEN_OPS_TOKEN_EXACT.has(lower) ||
+    FORBIDDEN_OPS_TOKEN_SUBSTRINGS.some((sub) => lower.includes(sub))
+  ) {
+    throw new Error(
+      'FATAL_OPS_READONLY_TOKEN_CONFIG: OPS_READONLY_TOKEN contiene un valor de desarrollo o placeholder prohibido en producción.'
+    );
+  }
+
+  if (trimmed.length < OPS_READONLY_TOKEN_MIN_LENGTH) {
+    throw new Error(
+      'FATAL_OPS_READONLY_TOKEN_CONFIG: OPS_READONLY_TOKEN debe tener al menos 32 caracteres en producción.'
+    );
+  }
+
+  const adminKey = env.ADMIN_API_KEY?.trim() ?? '';
+  if (adminKey && trimmed === adminKey) {
+    throw new Error(
+      'FATAL_OPS_READONLY_TOKEN_CONFIG: OPS_READONLY_TOKEN no puede reutilizar ADMIN_API_KEY.'
+    );
+  }
+}
+
+function parseBearerToken(req: FastifyRequest): string | undefined {
+  const authorization = req.headers.authorization;
+  if (typeof authorization !== 'string') return undefined;
+  const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
+  return match?.[1];
+}
+
+function safeEqualSecret(candidate: string, expected: string): boolean {
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 function parseAdminKey(req: FastifyRequest): string | undefined {
   const fromHeader = req.headers['x-admin-key'] as string | undefined;
   if (fromHeader) return fromHeader;
@@ -426,10 +501,31 @@ export function registerOpsRoutes(
       }
     });
 
+  // Bloque 10A (Issue #15): en las 5 rutas GET de monitoreo, Authorization: Bearer
+  // SOLO acepta OPS_READONLY_TOKEN (fail-closed; nunca ADMIN_API_KEY). Sin Bearer,
+  // delega en requireOpsAuth (cookie de sesión admin o x-admin-key hasta 10C).
+  const requireOpsMonitoringAuth = async (req: FastifyRequest, reply: FastifyReply) => {
+    const bearer = parseBearerToken(req);
+    if (bearer !== undefined) {
+      const cookieHeader = req.headers.cookie;
+      if (typeof cookieHeader === 'string' && cookieHeader.includes('rbs_admin_session=')) {
+        await requireOpsAuth(req, reply);
+        return;
+      }
+      const configured = env.OPS_READONLY_TOKEN?.trim() ?? '';
+      if (!configured || !safeEqualSecret(bearer, configured)) {
+        reply.code(401).send({ error: 'UNAUTHORIZED_OPS_TOKEN' });
+        return;
+      }
+      return;
+    }
+    await requireOpsAuth(req, reply);
+  };
+
   // ---------------------------------------------------------------------------
   // Snapshot consolidado (6 paneles en 1 petición) con soporte ETag / 304.
   // ---------------------------------------------------------------------------
-  app.get('/v1/ops/snapshot', { preHandler: requireOpsAuth }, async (req, reply) => {
+  app.get('/v1/ops/snapshot', { preHandler: requireOpsMonitoringAuth }, async (req, reply) => {
     const limit = parseListLimit((req.query as { limit?: unknown } | undefined)?.limit);
     const [dbOk, pool, sos, rateLimit, ugcSla, support, ugcReports, ugcBlocked, publicRides] =
       await Promise.all([
@@ -510,7 +606,7 @@ export function registerOpsRoutes(
   // ---------------------------------------------------------------------------
   // Salud extendida: 200 cuando todo está bien, 503 cuando falla la BD o el pool.
   // ---------------------------------------------------------------------------
-  app.get('/v1/ops/health', { preHandler: requireOpsAuth }, async (_req, reply) => {
+  app.get('/v1/ops/health', { preHandler: requireOpsMonitoringAuth }, async (_req, reply) => {
     const [dbOk, pool] = await Promise.all([pingDatabase(db), readPoolInfo(db, env)]);
     const healthy = dbOk && pool?.withinLimit !== false;
     reply.header('Cache-Control', 'no-store');
@@ -530,7 +626,7 @@ export function registerOpsRoutes(
   // ---------------------------------------------------------------------------
   // Métricas en vivo del proceso + conexiones PG observadas.
   // ---------------------------------------------------------------------------
-  app.get('/v1/ops/metrics', { preHandler: requireOpsAuth }, async (_req, reply) => {
+  app.get('/v1/ops/metrics', { preHandler: requireOpsMonitoringAuth }, async (_req, reply) => {
     const [snapshot, pool] = await Promise.all([
       Promise.resolve(metrics.snapshot()),
       readPoolInfo(db, env)
@@ -544,7 +640,7 @@ export function registerOpsRoutes(
   // ---------------------------------------------------------------------------
   // Señales de riesgo: SOS, abuso de rate-limit, SLA UGC, soporte y rutas.
   // ---------------------------------------------------------------------------
-  app.get('/v1/ops/alerts', { preHandler: requireOpsAuth }, async (_req, reply) => {
+  app.get('/v1/ops/alerts', { preHandler: requireOpsMonitoringAuth }, async (_req, reply) => {
     const [sos, rateLimit, ugcSla, support, snapshot] = await Promise.all([
       readSosSignals(db),
       readRateLimitSignals(db),
@@ -566,7 +662,7 @@ export function registerOpsRoutes(
   // ---------------------------------------------------------------------------
   // Últimos eventos de error (4xx / 5xx) en memoria, enriquecidos con piloto.
   // ---------------------------------------------------------------------------
-  app.get('/v1/ops/errors/recent', { preHandler: requireOpsAuth }, async (req, reply) => {
+  app.get('/v1/ops/errors/recent', { preHandler: requireOpsMonitoringAuth }, async (req, reply) => {
     const query = (req.query as { category?: unknown; limit?: unknown } | undefined) ?? {};
     const rawCat = typeof query.category === 'string' ? query.category.trim() : '';
     const category: OpsErrorCategory | undefined =

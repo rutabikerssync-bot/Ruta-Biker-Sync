@@ -8,14 +8,28 @@
 | Sonda pública básica | `GET https://ruta-biker-sync.onrender.com/health` | `200 {"status":"ok","db":"ok"}` | cualquier otro código |
 | Señales de riesgo | `GET https://ruta-biker-sync.onrender.com/v1/ops/alerts` | `200` con `sos`, `rateLimit`, `ugcSla`, `support` y `routes` | cualquier otro código; umbral de alerta: `sos.active > 0` o `ugcSla.oldestPendingHours > 24` |
 
-`/v1/ops/health` **está protegido** con `ADMIN_API_KEY`: el monitor debe enviar la cabecera `x-admin-key`. `/health` sigue público para una comprobación mínima sin secretos. No se debe publicar la clave en el dashboard del monitor ni en logs.
+## Autenticación de monitoreo (`OPS_READONLY_TOKEN` — recomendado)
+
+Las 5 rutas `GET` de monitoreo (`/v1/ops/health`, `/v1/ops/metrics`, `/v1/ops/alerts`, `/v1/ops/snapshot`, `/v1/ops/errors/recent`) aceptan un token dedicado de **solo lectura** vía cabecera estándar:
+
+```text
+Authorization: Bearer <OPS_READONLY_TOKEN>
+```
+
+- **Generación (≥ 32 caracteres aleatorios, distinto de `ADMIN_API_KEY`):**
+  ```bash
+  openssl rand -hex 32
+  ```
+- **Principio de mínimo privilegio:** `OPS_READONLY_TOKEN` **no** da acceso a rutas mutantes de moderación (`POST /v1/ops/ugc/*`), ni a lecturas de UGC (`/v1/ops/ugc/*`), ni al backoffice `/v1/admin/*`. Tampoco se acepta `Authorization: Bearer <ADMIN_API_KEY>` en monitoreo.
+- **Compatibilidad temporal (Issue #15 / Bloque 10C):** mientras se completa la migración operativa, `x-admin-key` y la cookie de sesión admin siguen funcionando; si `OPS_READONLY_TOKEN` no está configurado en Render, las peticiones con `Authorization: Bearer` responden `401 UNAUTHORIZED_OPS_TOKEN` (fail-closed).
+- `/health` sigue público para una comprobación mínima sin secretos. No se debe publicar ningún token en dashboards ni en logs.
 
 ## Configuración en UptimeRobot
 
 1. Crear un monitor de tipo **HTTP(S)** con la URL `https://ruta-biker-sync.onrender.com/v1/ops/health`.
-2. En *Advanced options*, añadir la cabecera personalizada:
-   - Header name: `x-admin-key`
-   - Header value: `<ADMIN_API_KEY>` (guardada como variable secreta del monitor; nunca en el repositorio).
+2. En *Advanced options*, añadir la cabecera:
+   - Header name: `Authorization`
+   - Header value: `Bearer <OPS_READONLY_TOKEN>` (guardada como variable secreta del monitor; nunca en el repositorio). *(Fallback temporal hasta 10C: `x-admin-key: <ADMIN_API_KEY>`).*
 3. Marcar como "DOWN" cuando:
    - el código sea distinto de `200`, **o**
    - el cuerpo no contenga `"status":"ok"`.
@@ -25,7 +39,7 @@
 ## Configuración en BetterStack (Uptime)
 
 1. Crear un *HTTP monitor* apuntando al mismo endpoint.
-2. En **Request headers**, añadir `x-admin-key: <ADMIN_API_KEY>`.
+2. En **Request headers**, añadir `Authorization: Bearer <OPS_READONLY_TOKEN>` *(o temporalmente `x-admin-key: <ADMIN_API_KEY>` hasta 10C)*.
 3. *Expected status code*: `200`.
 4. *Response assertions*: JSON path `status` = `ok` y `checks.db` = `ok`.
 5. Intervalo: 5 min; *regions*: al menos 2 para distinguir caída global de latencia regional.
@@ -69,9 +83,9 @@ El panel unificado `/soportAdminrbs?tab=ops` consulta `GET /v1/ops/metrics` cada
 ## Verificación manual rápida
 
 ```powershell
-$env:ADMIN_API_KEY='...'
-curl.exe -s -o NUL -w "%{http_code}`n" -H "x-admin-key: $env:ADMIN_API_KEY" https://ruta-biker-sync.onrender.com/v1/ops/health
-curl.exe -s -H "x-admin-key: $env:ADMIN_API_KEY" https://ruta-biker-sync.onrender.com/v1/ops/metrics
+$env:OPS_READONLY_TOKEN='...'
+curl.exe -s -o NUL -w "%{http_code}`n" -H "Authorization: Bearer $env:OPS_READONLY_TOKEN" https://ruta-biker-sync.onrender.com/v1/ops/health
+curl.exe -s -H "Authorization: Bearer $env:OPS_READONLY_TOKEN" https://ruta-biker-sync.onrender.com/v1/ops/metrics
 ```
 
-Sin clave debe devolver `401 UNAUTHORIZED_OPS`; con clave inválida también `401`. Eso confirma que el monitor necesita la cabecera y que la ruta no está expuesta.
+Sin credencial debe devolver `401`; con `Bearer` inválido o `Bearer <ADMIN_API_KEY>` devuelve `401 UNAUTHORIZED_OPS_TOKEN`. Eso confirma el modo fail-closed y que la ruta no está expuesta.
