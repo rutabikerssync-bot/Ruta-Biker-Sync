@@ -615,15 +615,30 @@ class MeshRelayEngine(
         scope: CoroutineScope,
         intervalMs: Long = 2000L,
         durationSeconds: Int = 60,
-        onTransmit: (ByteArray) -> Unit
+        onTransmit: ((ByteArray) -> Unit)? = null
     ): Job {
         stopSosBroadcaster()
         val job = scope.launch {
             val startTime = System.currentTimeMillis()
             val maxDurationMs = durationSeconds * 1000L
+            var first = true
             while (System.currentTimeMillis() - startTime < maxDurationMs) {
-                onTransmit(sosPacket.toByteArray())
-                kotlinx.coroutines.delay(intervalMs)
+                val bytes = sosPacket.toByteArray()
+                // Primera emisi?n local inmediata (sin jitter) y con prioridad sobre posici?n coalesced.
+                // Las repeticiones mantienen el intervalo configurado.
+                if (!first) {
+                    kotlinx.coroutines.delay(intervalMs)
+                }
+                first = false
+                if (onTransmit != null) {
+                    onTransmit(bytes)
+                } else {
+                    // Ruta por defecto: usa el canal autenticado/prioritario del engine.
+                    val sent = emitSosPacket(sosPacket)
+                    if (!sent) {
+                        (onAuthenticatedRelayTransmit ?: onTransmitRelay)?.invoke(wrapSensitiveControl(bytes) ?: bytes)
+                    }
+                }
             }
         }
         sosBroadcastJob = job

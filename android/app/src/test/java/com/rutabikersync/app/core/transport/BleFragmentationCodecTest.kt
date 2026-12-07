@@ -110,4 +110,40 @@ class BleFragmentationCodecTest {
             assertArrayEquals(payload, restored!!)
         }
     }
+
+
+    @Test
+    fun `misma sessionId de distintos emisores no colisiona cuando hay sourceKey`() {
+        val payloadA = ByteArray(40) { (it + 1).toByte() }
+        val payloadB = ByteArray(40) { (100 - it).toByte() }
+        val sessionId = 0x2222
+        val framesA = BleFragmentationCodec.fragment(payloadA, sessionId)
+        val framesB = BleFragmentationCodec.fragment(payloadB, sessionId)
+        val rx = BleFragmentationCodec.Reassembler()
+
+        // Interleave fragments from two different BLE sources that reused the same sessionId.
+        for (i in 0 until framesA.size - 1) {
+            assertNull(rx.feed(framesA[i], sourceKey = "AA:BB:CC:DD:EE:01"))
+            assertNull(rx.feed(framesB[i], sourceKey = "AA:BB:CC:DD:EE:02"))
+        }
+
+        val outA = rx.feed(framesA.last(), sourceKey = "AA:BB:CC:DD:EE:01")
+        val outB = rx.feed(framesB.last(), sourceKey = "AA:BB:CC:DD:EE:02")
+
+        assertArrayEquals(payloadA, outA)
+        assertArrayEquals(payloadB, outB)
+        assertEquals(0, rx.activeSessionCount)
+        assertEquals(0L, rx.stats.sessionMismatches.get())
+        assertEquals(0L, rx.stats.crcFailures.get())
+    }
+
+    @Test
+    fun `sin sourceKey mantiene compatibilidad por sessionId`() {
+        val payload = ByteArray(30) { (it * 3).toByte() }
+        val frames = BleFragmentationCodec.fragment(payload, 0x3333)
+        val rx = BleFragmentationCodec.Reassembler()
+        var out: ByteArray? = null
+        for (f in frames) out = rx.feed(f) // legacy call, no sourceKey
+        assertArrayEquals(payload, out)
+    }
 }

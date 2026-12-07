@@ -306,13 +306,20 @@ class BleAdvTransport(
 
     /** Serializa TODAS las emisiones: un heartbeat no debe cortar una ráfaga de fragmentos. */
     private val sendMutex = Mutex()
-    private val fragmentSessionCounter = AtomicInteger(0)
+    /** Inicio aleatorio para minimizar colision de sessionId cuando sourceKey no esta disponible (MAC rotada/null). */
+    private val fragmentSessionCounter = AtomicInteger(kotlin.random.Random.nextInt(0x10000))
     private val fragmentReassembler = BleFragmentationCodec.Reassembler()
     private var lastLoggedFragmentCrcFailures: Long = 0L
     private var activeAdvertisingSet: AdvertisingSet? = null
     private var activeAdvertisingSetCallback: AdvertisingSetCallback? = null
     private var activeAdvertisingSetMode: String? = null
     private var currentAdvertisingPriority: Transport.Priority? = null
+    /** Coalescing de POSITION: si llega una posicion nueva mientras TX esta ocupado, se conserva solo la ultima. */
+    private val pendingHeartbeatPayload = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
+    private val heartbeatDrainMutex = Mutex()
+    /** SOS single-flight: evita encolar multiples SOS fragmentados detras de sendMutex. */
+    private val sosTxInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingSosPayload = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
 
     // --- Watchdog del ScanCallback ---
     /**
@@ -709,6 +716,17 @@ class BleAdvTransport(
     }
 
     override suspend fun send(payload: ByteArray, priority: Transport.Priority) {
+        // Heartbeats retransmitidos por relay usan la misma ruta corta/coalesced que el local.
+        if (priority == Transport.Priority.POSITION) {
+            sendHeartbeat(payload, priority)
+            return
+        }
+        // SOS tiene prioridad: descarta posicion coalesced pendiente para no retrasar/ensuciar la emergencia.
+        if (priority == Transport.Priority.SOS) {
+            pendingHeartbeatPayload.set(null)
+            sendSosSingleFlight(payload, priority)
+            return
+        }
         sendMutex.withLock {
             if (payload.size <= BleFragmentationCodec.MAX_MANUFACTURER_PAYLOAD_BYTES) {
                 sendFrame(payload, priority, advertisingBurstDurationMs)
@@ -718,24 +736,88 @@ class BleAdvTransport(
         }
     }
 
-    /** Heartbeats de posición: perfil de ráfaga corto solo cuando hay fragmentación. */
-    override suspend fun sendHeartbeat(payload: ByteArray, priority: Transport.Priority) {
-        sendMutex.withLock {
-            if (payload.size <= BleFragmentationCodec.MAX_MANUFACTURER_PAYLOAD_BYTES) {
-                sendFrame(payload, priority, advertisingBurstDurationMs)
-            } else {
-                sendFragmented(
-                    payload = payload,
-                    priority = priority,
-                    burstMs = POSITION_FRAGMENT_BURST_MS,
-                    gapMs = POSITION_FRAGMENT_GAP_MS,
-                    repeats = POSITION_FRAGMENT_REPEATS
-                )
+    /**
+     * SOS bounded/single-flight: max 1 envio SOS en vuelo + 1 pendiente (latest-wins).
+     * Evita que el broadcaster (cada 2s x 60s) encole decenas de SOS fragmentados detras de sendMutex.
+     */
+    private suspend fun sendSosSingleFlight(payload: ByteArray, priority: Transport.Priority) {
+        pendingSosPayload.set(payload.copyOf())
+        if (!sosTxInFlight.compareAndSet(false, true)) {
+            // Ya hay un SOS en vuelo: se conserva solo el mas reciente como pendiente.
+            return
+        }
+        try {
+            drainPendingSos(priority)
+        } finally {
+            sosTxInFlight.set(false)
+            // Cierra ventana de carrera: si llego pendiente tras el ultimo drain pero antes de liberar.
+            if (pendingSosPayload.get() != null && sosTxInFlight.compareAndSet(false, true)) {
+                try {
+                    drainPendingSos(priority)
+                } finally {
+                    sosTxInFlight.set(false)
+                }
             }
         }
     }
 
-    /**
+    private suspend fun drainPendingSos(priority: Transport.Priority) {
+        while (true) {
+            val current = pendingSosPayload.getAndSet(null) ?: break
+            sendMutex.withLock {
+                if (current.size <= BleFragmentationCodec.MAX_MANUFACTURER_PAYLOAD_BYTES) {
+                    sendFrame(current, priority, advertisingBurstDurationMs)
+                } else {
+                    // SOS fragmentado: 1 repeticion (perfil corto) para no bloquear TX.
+                    sendFragmented(
+                        payload = current,
+                        priority = priority,
+                        burstMs = POSITION_FRAGMENT_BURST_MS,
+                        gapMs = POSITION_FRAGMENT_GAP_MS,
+                        repeats = 1
+                    )
+                }
+            }
+        }
+    }
+
+
+    /** Heartbeats de posicion: perfil de rafaga corto solo cuando hay fragmentacion.
+     *  Coalescing: si TX esta ocupado, guarda solo la ultima posicion (latest-wins) y la drena al salir. */
+    override suspend fun sendHeartbeat(payload: ByteArray, priority: Transport.Priority) {
+        if (!heartbeatDrainMutex.tryLock()) {
+            pendingHeartbeatPayload.set(payload.copyOf())
+            return
+        }
+        try {
+            var next: ByteArray? = payload.copyOf()
+            while (next != null) {
+                val current = next
+                next = null
+                sendMutex.withLock {
+                    if (current.size <= BleFragmentationCodec.MAX_MANUFACTURER_PAYLOAD_BYTES) {
+                        sendFrame(current, priority, advertisingBurstDurationMs)
+                    } else {
+                        sendFragmented(
+                            payload = current,
+                            priority = priority,
+                            burstMs = POSITION_FRAGMENT_BURST_MS,
+                            gapMs = POSITION_FRAGMENT_GAP_MS,
+                            repeats = POSITION_FRAGMENT_REPEATS
+                        )
+                    }
+                }
+                // Drena la ultima posicion pendiente (si llego otra mientras transmitiamos).
+                next = pendingHeartbeatPayload.getAndSet(null)
+            }
+        } finally {
+            heartbeatDrainMutex.unlock()
+        }
+    }
+
+
+
+/**
      * Envío específico de voz PTT: usa el MISMO BleFragmentationCodec de 24 B que el chat,
      * con prioridad VOICE y la ráfaga corta descrita en [VOICE_FRAGMENT_BURST_MS].
      * No modifica Opus, ChaCha20-Poly1305 ni las constantes del chat.
@@ -1022,7 +1104,7 @@ class BleAdvTransport(
         if (logDiag) {
             logFragmentRxDiag(raw, rssi)
         }
-        val bytes = fragmentReassembler.feed(raw)
+        val bytes = fragmentReassembler.feed(raw, sourceKey = rawAddr)
         logFragmentReassemblyDiag()
         if (bytes == null) return
         // Solo un payload completo mata la sequía. Un fragmento suelto NO debe

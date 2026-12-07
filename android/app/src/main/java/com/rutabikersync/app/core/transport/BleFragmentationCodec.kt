@@ -116,9 +116,12 @@ object BleFragmentationCodec {
 
     /**
      * Reensamblador concurrente. `feed(bytes)` devuelve:
-     * - `bytes` si no es un fragmento (paquete normal de 20 B) → el caller lo emite tal cual.
-     * - `null` si es un fragmento pero la sesión aún está incompleta.
+     * - `bytes` si no es un fragmento (paquete normal de 20 B) => el caller lo emite tal cual.
+     * - `null` si es un fragmento pero la sesion aun esta incompleta.
      * - el payload completo si todos los fragmentos llegaron y el CRC coincide.
+     *
+     * `sourceKey` aisla sesiones por emisor (p. ej. MAC BLE). Si es null/vacio se usa
+     * la clave legacy solo por sessionId para compatibilidad.
      */
     class Reassembler(
         private val maxSessions: Int = MAX_SESSIONS
@@ -130,33 +133,39 @@ object BleFragmentationCodec {
             @Volatile var lastUpdatedMs: Long = System.currentTimeMillis()
         )
 
-        private val sessions = ConcurrentHashMap<Int, Session>()
+        private val sessions = ConcurrentHashMap<String, Session>()
 
         val stats = ReassemblyStats()
 
         val activeSessionCount: Int get() = sessions.size
 
-        fun feed(bytes: ByteArray, nowMs: Long = System.currentTimeMillis()): ByteArray? {
+        internal fun sessionKey(sessionId: Int, sourceKey: String?): String {
+            val normalizedSource = sourceKey?.trim()?.uppercase().orEmpty()
+            return if (normalizedSource.isEmpty()) "sid:$sessionId" else "$normalizedSource|sid:$sessionId"
+        }
+
+        fun feed(bytes: ByteArray, nowMs: Long = System.currentTimeMillis(), sourceKey: String? = null): ByteArray? {
             val fragment = parse(bytes) ?: return bytes
             pruneExpiredSessions(nowMs)
 
-            val session = sessions[fragment.sessionId] ?: run {
+            val key = sessionKey(fragment.sessionId, sourceKey)
+            val session = sessions[key] ?: run {
                 evictOldestIfAtCapacity()
-                sessions.computeIfAbsent(fragment.sessionId) {
+                sessions.computeIfAbsent(key) {
                     Session(fragment.totalChunks, fragment.crc16, lastUpdatedMs = nowMs)
                 }
             }
             session.lastUpdatedMs = nowMs
             if (fragment.totalChunks != session.total || fragment.crc16 != session.crc16) {
                 stats.sessionMismatches.incrementAndGet()
-                sessions.remove(fragment.sessionId, session)
+                sessions.remove(key, session)
                 return null
             }
             session.chunks[fragment.chunkIndex] = fragment.data
             if (session.chunks.size < session.total) return null
 
             // Atomic claim prevents duplicate emission when two threads deliver final chunks concurrently.
-            if (!sessions.remove(fragment.sessionId, session)) return null
+            if (!sessions.remove(key, session)) return null
 
             val payload = ByteArray(session.total * MAX_CHUNK_DATA_BYTES)
             var offset = 0
