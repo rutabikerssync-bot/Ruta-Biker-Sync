@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const TEST_ADMIN_KEY = 'test-admin-key-users-club-fallback';
 
@@ -95,10 +96,11 @@ describe('Directorio admin: club y cargo del fundador sin memberships', () => {
   });
 
   async function findUser(email: string) {
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const res = await app.inject({
       method: 'GET',
       url: `/v1/admin/users?search=${encodeURIComponent(email)}`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY }
+      headers: admin.headers()
     });
     expect(res.statusCode).toBe(200);
     const body = res.json() as {

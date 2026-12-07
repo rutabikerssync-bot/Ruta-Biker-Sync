@@ -9,6 +9,7 @@ import { ScryptConcurrencyLimiter, issueSessionToken } from '../src/lib/auth.js'
 import { containsObjectionableContent } from '../src/lib/ugcFilter.js';
 import { resolveClubRouteManifest } from '../src/lib/clubRouteManifest.js';
 import { CredentialKeyring } from '../src/lib/credentials.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 import {
   isPilotOriginAllowed,
   parsePilotConfig,
@@ -146,10 +147,11 @@ describe('PR B — Piloto, Snapshot Ops, Integridad de Datos y Correcciones Func
     expect(lightDev.last_error_stack).toBeUndefined();
 
     // Lista admin omite stack/logs_tail/last_error_stack
+    const pilotAdmin = await loginAdminAsCookie(pilotApp, TEST_ADMIN_KEY, undefined, { 'x-rbs-pilot-key': PILOT_KEY_OK });
     const adminList = await pilotApp.inject({
       method: 'GET',
       url: '/v1/support/devices',
-      headers: { 'x-rbs-pilot-key': PILOT_KEY_OK, 'x-admin-key': TEST_ADMIN_KEY }
+      headers: pilotAdmin.headers({ 'x-rbs-pilot-key': PILOT_KEY_OK })
     });
     expect(adminList.statusCode).toBe(200);
     const adminDev = adminList.json().devices.find((d: { pilot_key_fp: string }) => d.pilot_key_fp === fp);
@@ -162,14 +164,14 @@ describe('PR B — Piloto, Snapshot Ops, Integridad de Datos y Correcciones Func
     const badFp = await pilotApp.inject({
       method: 'GET',
       url: '/v1/support/devices/not-hex/events',
-      headers: { 'x-rbs-pilot-key': PILOT_KEY_OK, 'x-admin-key': TEST_ADMIN_KEY }
+      headers: pilotAdmin.headers({ 'x-rbs-pilot-key': PILOT_KEY_OK })
     });
     expect(badFp.statusCode).toBe(400);
 
     const fpEvents = await pilotApp.inject({
       method: 'GET',
       url: `/v1/support/devices/${fp}/events`,
-      headers: { 'x-rbs-pilot-key': PILOT_KEY_OK, 'x-admin-key': TEST_ADMIN_KEY }
+      headers: pilotAdmin.headers({ 'x-rbs-pilot-key': PILOT_KEY_OK })
     });
     expect(fpEvents.statusCode).toBe(200);
     expect(fpEvents.json().events[0].logs_tail).toContain('[redacted]');
@@ -178,10 +180,11 @@ describe('PR B — Piloto, Snapshot Ops, Integridad de Datos y Correcciones Func
   });
 
   it('GET /v1/ops/snapshot devuelve 6 paneles en 1 petición y soporta ETag / 304 Not Modified', async () => {
+    const normalAdmin = await loginAdminAsCookie(normalApp, TEST_ADMIN_KEY);
     const first = await normalApp.inject({
       method: 'GET',
       url: '/v1/ops/snapshot',
-      headers: { 'x-admin-key': TEST_ADMIN_KEY }
+      headers: normalAdmin.headers()
     });
     expect(first.statusCode).toBe(200);
     const body = first.json();
@@ -196,10 +199,9 @@ describe('PR B — Piloto, Snapshot Ops, Integridad de Datos y Correcciones Func
     const second = await normalApp.inject({
       method: 'GET',
       url: '/v1/ops/snapshot',
-      headers: {
-        'x-admin-key': TEST_ADMIN_KEY,
+      headers: normalAdmin.headers({
         'if-none-match': String(first.headers.etag)
-      }
+      })
     });
     expect(second.statusCode).toBe(304);
   });

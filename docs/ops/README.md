@@ -7,7 +7,7 @@ El backend `/v1/ops/*` es un módulo independiente y no altera la lógica de `/a
 1. Abrir `https://ruta-biker-sync.onrender.com/soportAdminrbs?tab=ops` (o `http://localhost:3000/soportAdminrbs?tab=ops` en desarrollo).
    - La URL antigua `/ops/` queda como redirect ligero a esa misma ruta.
 2. En el modal de **Sesión & Seguridad**, introducir `ADMIN_API_KEY` e iniciar sesión. El backend (`POST /v1/admin/session`) emite una cookie `HttpOnly; SameSite=Strict` (`rbs_admin_session`, TTL **30 minutos**) y un token CSRF (`rbs_admin_csrf` en `sessionStorage`). **Nunca se guarda `ADMIN_API_KEY` en `localStorage` ni `sessionStorage`.**
-3. Seleccionar **Operaciones & Monitoreo** en el sidebar. El panel consulta `/v1/ops/*` con la cookie de sesión (`credentials: 'same-origin'`) y envía `x-csrf-token` en mutaciones. Sin sesión válida, muestra el error en lugar de inventar datos. *(El acceso por cabecera `x-admin-key` queda solo como compatibilidad legacy para monitores/CLI y emite un aviso `DEPRECATED`; ver [Issue #15](https://github.com/rutabikerssync-bot/Ruta-Biker-Sync/issues/15)).*
+3. Seleccionar **Operaciones & Monitoreo** en el sidebar. El panel consulta `/v1/ops/*` con la cookie de sesión (`credentials: 'same-origin'`) y envía `x-csrf-token` en mutaciones. Sin sesión válida, muestra el error en lugar de inventar datos. *(La cabecera legacy `x-admin-key` fue retirada en Issue #15; para monitores automatizados en las 5 rutas `GET` de monitoreo se usa `Authorization: Bearer <OPS_READONLY_TOKEN>`).*
 
 La pestaña se actualiza automáticamente cada **30 s**; el botón **🔄 Actualizar ahora** fuerza una lectura inmediata.
 
@@ -39,7 +39,7 @@ Por compatibilidad, `requests.failedLastMinute` y `requests.errorRatePctLastMinu
 
 ## Endpoints
 
-Todos requieren `x-admin-key: <ADMIN_API_KEY>` (o `Authorization: Bearer <ADMIN_API_KEY>`). Sin clave o con clave inválida responden `401 UNAUTHORIZED_OPS`.
+Todos requieren cookie de sesión `HttpOnly` (`POST /v1/admin/session`, con `x-csrf-token` en mutaciones); adicionalmente las 5 rutas `GET` de monitoreo (`/v1/ops/health`, `/v1/ops/metrics`, `/v1/ops/alerts`, `/v1/ops/snapshot`, `/v1/ops/errors/recent`) aceptan `Authorization: Bearer <OPS_READONLY_TOKEN>`. Sin credencial válida responden `401`.
 
 | Método | Ruta | Respuesta |
 |---|---|---|
@@ -57,7 +57,7 @@ Todos requieren `x-admin-key: <ADMIN_API_KEY>` (o `Authorization: Bearer <ADMIN_
 Ejemplo:
 
 ```bash
-curl.exe -H "x-admin-key: $env:ADMIN_API_KEY" `
+curl.exe -H "Authorization: Bearer $env:OPS_READONLY_TOKEN" `
   https://ruta-biker-sync.onrender.com/v1/ops/health
 ```
 

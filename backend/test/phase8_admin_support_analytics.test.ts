@@ -5,6 +5,7 @@ import { buildApp } from '../src/app.js';
 import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { verifyAdminAccess } from '../src/lib/admin.js';
 import type { FastifyInstance } from 'fastify';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const TEST_ADMIN_KEY = 'test-admin-key-rotada-2026';
 
@@ -156,13 +157,12 @@ describe('Fase 8 — Sistema de Administración, Soporte y Analítica', () => {
       expect(res.statusCode).toBe(401);
     });
 
-    it('retorna el resumen analítico con la clave autorizada (HTTP 200)', async () => {
+    it('retorna el resumen analítico con sesión cookie HttpOnly (HTTP 200)', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'GET',
         url: '/v1/admin/analytics/overview',
-        headers: {
-          'x-admin-key': TEST_ADMIN_KEY
-        }
+        headers: admin.headers()
       });
       expect(res.statusCode).toBe(200);
       const data = res.json();
@@ -176,12 +176,11 @@ describe('Fase 8 — Sistema de Administración, Soporte y Analítica', () => {
     });
 
     it('permite listar clubes con filtros de búsqueda (HTTP 200)', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'GET',
         url: '/v1/admin/groups?search=halcones',
-        headers: {
-          'x-admin-key': TEST_ADMIN_KEY
-        }
+        headers: admin.headers()
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toHaveProperty('groups');
@@ -189,36 +188,33 @@ describe('Fase 8 — Sistema de Administración, Soporte y Analítica', () => {
     });
 
     it('permite consultar la bandeja de reportes de convivencia escalados (HTTP 200)', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'GET',
         url: '/v1/admin/support/reports',
-        headers: {
-          'x-admin-key': TEST_ADMIN_KEY
-        }
+        headers: admin.headers()
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toHaveProperty('reports');
     });
 
     it('permite consultar la lista de tickets de soporte (HTTP 200)', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'GET',
         url: '/v1/admin/support/tickets',
-        headers: {
-          'x-admin-key': TEST_ADMIN_KEY
-        }
+        headers: admin.headers()
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toHaveProperty('tickets');
     });
 
     it('permite consultar la auditoría forense de rescates SOS (HTTP 200)', async () => {
+      const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
       const res = await app.inject({
         method: 'GET',
         url: '/v1/admin/audit/sos',
-        headers: {
-          'x-admin-key': TEST_ADMIN_KEY
-        }
+        headers: admin.headers()
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toHaveProperty('logs');

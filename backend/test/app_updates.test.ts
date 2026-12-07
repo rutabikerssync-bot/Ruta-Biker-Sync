@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import type { DbExecutor } from '../src/db/pool.js';
 import type { FcmService } from '../src/lib/fcm.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 import {
   AppConfigSchema,
   AppReleaseSchema,
@@ -128,10 +129,11 @@ describe('Configuración remota y avisos de nueva versión', () => {
     });
     expect(unauthorized.statusCode).toBe(401);
 
+    const admin = await loginAdminAsCookie(app, ADMIN_KEY);
     const invalid = await app.inject({
       method: 'POST',
       url: '/v1/ops/app/notify',
-      headers: { 'x-admin-key': ADMIN_KEY },
+      headers: admin.headers(),
       payload: { type: 'otro', title: 'Aviso', message: 'Mantenimiento' }
     });
     expect(invalid.statusCode).toBe(400);
@@ -139,7 +141,7 @@ describe('Configuración remota y avisos de nueva versión', () => {
     const configNotify = await app.inject({
       method: 'POST',
       url: '/v1/ops/app/notify',
-      headers: { 'x-admin-key': ADMIN_KEY },
+      headers: admin.headers(),
       payload: { type: 'config_updated', title: 'Aviso', message: 'Mantenimiento' }
     });
     expect(configNotify.statusCode).toBe(200);
@@ -155,7 +157,7 @@ describe('Configuración remota y avisos de nueva versión', () => {
     const updateNotify = await app.inject({
       method: 'POST',
       url: '/v1/ops/app/notify',
-      headers: { 'x-admin-key': ADMIN_KEY },
+      headers: admin.headers(),
       payload: { type: 'app_update', title: 'Nueva versión', message: 'Ya disponible' }
     });
     expect(updateNotify.statusCode).toBe(200);

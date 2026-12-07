@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import type { DbExecutor } from '../src/db/pool.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const TEST_ADMIN_KEY = 'test-admin-key-rotada-2026';
-const ADMIN_HEADERS = { 'x-admin-key': TEST_ADMIN_KEY };
+let ADMIN_HEADERS: Record<string, string> = {};
 const MISSING_ID = '00000000-0000-4000-8000-000000000001';
 
 function emptyDb(): DbExecutor {
@@ -31,6 +32,7 @@ describe('Integridad de BD del backoffice', () => {
   beforeAll(async () => {
     app = await buildApp({ db: emptyDb(), env: { ...process.env, ADMIN_API_KEY: TEST_ADMIN_KEY } });
     await app.ready();
+    ADMIN_HEADERS = (await loginAdminAsCookie(app, TEST_ADMIN_KEY)).headers();
   });
 
   afterAll(async () => {

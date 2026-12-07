@@ -4,12 +4,18 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
 import { annotatePublicRide } from '../src/lib/ops.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const TEST_ADMIN_KEY = 'test-ops-admin-key-2026';
+const TEST_OPS_TOKEN = 'test-ops-readonly-token-1234567890abcdef';
 const TEST_DB_URL = process.env.PG_TEST_URL ?? 'postgresql://rbs:rbs_dev_password@127.0.0.1:5433/rbs_test';
 
+let adminCookieHeaders: Record<string, string> = {};
+
 function headers(key?: string): Record<string, string> {
-  return key ? { 'x-admin-key': key } : {};
+  if (!key) return {};
+  if (key === TEST_ADMIN_KEY) return { ...adminCookieHeaders };
+  return { 'x-admin-key': key };
 }
 
 describe('Módulo Ops — /v1/ops/*', () => {
@@ -94,9 +100,10 @@ describe('Módulo Ops — /v1/ops/*', () => {
 
     app = await buildApp({
       db,
-      env: { ...process.env, ADMIN_API_KEY: TEST_ADMIN_KEY, NODE_ENV: 'test' }
+      env: { ...process.env, ADMIN_API_KEY: TEST_ADMIN_KEY, OPS_READONLY_TOKEN: TEST_OPS_TOKEN, NODE_ENV: 'test' }
     });
     await app.ready();
+    adminCookieHeaders = (await loginAdminAsCookie(app, TEST_ADMIN_KEY)).headers();
   });
 
   afterAll(async () => {
@@ -154,9 +161,21 @@ describe('Módulo Ops — /v1/ops/*', () => {
     }
   });
 
-  it('acepta x-admin-key legacy y rechaza Bearer ADMIN_API_KEY en monitoreo (solo OPS_READONLY_TOKEN)', async () => {
-    const byHeader = await app.inject({ method: 'GET', url: '/v1/ops/health', headers: headers(TEST_ADMIN_KEY) });
-    expect(byHeader.statusCode).toBe(200);
+  it('acepta cookie HttpOnly y Bearer OPS_READONLY_TOKEN, y rechaza x-admin-key y Bearer ADMIN_API_KEY', async () => {
+    const byCookie = await app.inject({ method: 'GET', url: '/v1/ops/health', headers: headers(TEST_ADMIN_KEY) });
+    expect(byCookie.statusCode).toBe(200);
+    const byOpsBearer = await app.inject({
+      method: 'GET',
+      url: '/v1/ops/health',
+      headers: { authorization: `Bearer ${TEST_OPS_TOKEN}` }
+    });
+    expect(byOpsBearer.statusCode).toBe(200);
+    const byLegacyHeader = await app.inject({
+      method: 'GET',
+      url: '/v1/ops/health',
+      headers: { 'x-admin-key': TEST_ADMIN_KEY }
+    });
+    expect(byLegacyHeader.statusCode).toBe(401);
     const byAdminBearer = await app.inject({
       method: 'GET',
       url: '/v1/ops/health',

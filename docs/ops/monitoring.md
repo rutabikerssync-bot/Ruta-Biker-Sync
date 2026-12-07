@@ -20,8 +20,8 @@ Authorization: Bearer <OPS_READONLY_TOKEN>
   ```bash
   openssl rand -hex 32
   ```
-- **Principio de mínimo privilegio:** `OPS_READONLY_TOKEN` **no** da acceso a rutas mutantes de moderación (`POST /v1/ops/ugc/*`), ni a lecturas de UGC (`/v1/ops/ugc/*`), ni al backoffice `/v1/admin/*`. Tampoco se acepta `Authorization: Bearer <ADMIN_API_KEY>` en monitoreo.
-- **Compatibilidad temporal (Issue #15 / Bloque 10C):** mientras se completa la migración operativa, `x-admin-key` y la cookie de sesión admin siguen funcionando; si `OPS_READONLY_TOKEN` no está configurado en Render, las peticiones con `Authorization: Bearer` responden `401 UNAUTHORIZED_OPS_TOKEN` (fail-closed).
+- **Principio de mínimo privilegio:** `OPS_READONLY_TOKEN` **no** da acceso a rutas mutantes de moderación (`POST /v1/ops/ugc/*`), ni a lecturas de UGC (`/v1/ops/ugc/*`), ni al backoffice `/v1/admin/*`. Tampoco se acepta `Authorization: Bearer <ADMIN_API_KEY>` ni `x-admin-key` (retiradas en Issue #15 / Bloque 10C).
+- **Fail-closed:** si `OPS_READONLY_TOKEN` no está configurado en Render, las peticiones con `Authorization: Bearer` responden `401 UNAUTHORIZED_OPS_TOKEN` (el panel interactivo `/soportAdminrbs` continúa autenticando vía cookie `HttpOnly` de `POST /v1/admin/session`).
 - `/health` sigue público para una comprobación mínima sin secretos. No se debe publicar ningún token en dashboards ni en logs.
 
 ## Configuración en UptimeRobot
@@ -29,7 +29,7 @@ Authorization: Bearer <OPS_READONLY_TOKEN>
 1. Crear un monitor de tipo **HTTP(S)** con la URL `https://ruta-biker-sync.onrender.com/v1/ops/health`.
 2. En *Advanced options*, añadir la cabecera:
    - Header name: `Authorization`
-   - Header value: `Bearer <OPS_READONLY_TOKEN>` (guardada como variable secreta del monitor; nunca en el repositorio). *(Fallback temporal hasta 10C: `x-admin-key: <ADMIN_API_KEY>`).*
+   - Header value: `Bearer <OPS_READONLY_TOKEN>` (guardada como variable secreta del monitor; nunca en el repositorio).
 3. Marcar como "DOWN" cuando:
    - el código sea distinto de `200`, **o**
    - el cuerpo no contenga `"status":"ok"`.
@@ -39,7 +39,7 @@ Authorization: Bearer <OPS_READONLY_TOKEN>
 ## Configuración en BetterStack (Uptime)
 
 1. Crear un *HTTP monitor* apuntando al mismo endpoint.
-2. En **Request headers**, añadir `Authorization: Bearer <OPS_READONLY_TOKEN>` *(o temporalmente `x-admin-key: <ADMIN_API_KEY>` hasta 10C)*.
+2. En **Request headers**, añadir `Authorization: Bearer <OPS_READONLY_TOKEN>`.
 3. *Expected status code*: `200`.
 4. *Response assertions*: JSON path `status` = `ok` y `checks.db` = `ok`.
 5. Intervalo: 5 min; *regions*: al menos 2 para distinguir caída global de latencia regional.

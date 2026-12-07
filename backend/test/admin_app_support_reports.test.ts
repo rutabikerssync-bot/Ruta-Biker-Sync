@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { createPgPool, runMigrations, type DbExecutor } from '../src/db/pool.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const TEST_ADMIN_KEY = 'test-admin-key-app-support-reports';
 
@@ -96,10 +97,11 @@ describe('Reportes de la app visibles en /admin', () => {
   });
 
   it('2. el reporte enviado por la app aparece en el listado /admin', async () => {
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const res = await app.inject({
       method: 'GET',
       url: '/v1/admin/support/reports/app?status=open',
-      headers: { 'x-admin-key': TEST_ADMIN_KEY }
+      headers: admin.headers()
     });
     expect(res.statusCode).toBe(200);
     const body = res.json();
@@ -113,10 +115,11 @@ describe('Reportes de la app visibles en /admin', () => {
   });
 
   it('3. descarga la captura adjunta con clave admin', async () => {
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const res = await app.inject({
       method: 'GET',
       url: `/v1/admin/support/reports/app/${reportId}/screenshot`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY }
+      headers: admin.headers()
     });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('image/webp');
@@ -124,10 +127,11 @@ describe('Reportes de la app visibles en /admin', () => {
   });
 
   it('4. actualiza el estado del reporte desde /admin', async () => {
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const res = await app.inject({
       method: 'PATCH',
       url: `/v1/admin/support/reports/app/${reportId}/status`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { status: 'in_progress' }
     });
     expect(res.statusCode).toBe(200);
@@ -136,17 +140,18 @@ describe('Reportes de la app visibles en /admin', () => {
     const listRes = await app.inject({
       method: 'GET',
       url: '/v1/admin/support/reports/app?status=in_progress',
-      headers: { 'x-admin-key': TEST_ADMIN_KEY }
+      headers: admin.headers()
     });
     expect(listRes.statusCode).toBe(200);
     expect(listRes.json().reports.some((r: { id: string }) => r.id === reportId)).toBe(true);
   });
 
   it('5. rechaza estados inválidos al actualizar un reporte', async () => {
+    const admin = await loginAdminAsCookie(app, TEST_ADMIN_KEY);
     const res = await app.inject({
       method: 'PATCH',
       url: `/v1/admin/support/reports/app/${reportId}/status`,
-      headers: { 'x-admin-key': TEST_ADMIN_KEY },
+      headers: admin.headers(),
       payload: { status: 'archivado_para_siempre' }
     });
     expect(res.statusCode).toBe(400);

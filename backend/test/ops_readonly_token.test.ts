@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import type { DbExecutor } from '../src/db/pool.js';
+import { loginAdminAsCookie } from './helpers/adminSession.js';
 
 const STRONG_ADMIN_KEY = 'rbs-prod-adm-7f3a9c2e8b1d4f6a0e5c8b2d9a4f1e7c';
 const STRONG_OPS_TOKEN = 'rbs-prod-ops-9e4b2d7a1c6f8e3a5b0d2c9f4a7e1b6d';
@@ -73,7 +74,7 @@ describe('OPS_READONLY_TOKEN — Bloque 10A (fail-closed solo lectura)', () => {
     }
   });
 
-  it('T2: x-admin-key sigue funcionando en GET /v1/ops/health (retrocompatible hasta 10C)', async () => {
+  it('T2: x-admin-key es rechazada con 401 en /v1/ops/health y /v1/admin/* (retirada en 10C); cookie HttpOnly sigue devolviendo 200', async () => {
     const app = await buildApp({
       db: makeMockDb(),
       env: {
@@ -83,12 +84,27 @@ describe('OPS_READONLY_TOKEN — Bloque 10A (fail-closed solo lectura)', () => {
       }
     });
     try {
-      const res = await app.inject({
+      const opsByLegacy = await app.inject({
         method: 'GET',
         url: '/v1/ops/health',
         headers: { 'x-admin-key': STRONG_ADMIN_KEY }
       });
-      expect(res.statusCode).toBe(200);
+      expect(opsByLegacy.statusCode).toBe(401);
+
+      const adminByLegacy = await app.inject({
+        method: 'GET',
+        url: '/v1/admin/analytics/overview',
+        headers: { 'x-admin-key': STRONG_ADMIN_KEY }
+      });
+      expect(adminByLegacy.statusCode).toBe(401);
+
+      const session = await loginAdminAsCookie(app, STRONG_ADMIN_KEY);
+      const opsByCookie = await app.inject({
+        method: 'GET',
+        url: '/v1/ops/health',
+        headers: session.headers()
+      });
+      expect(opsByCookie.statusCode).toBe(200);
     } finally {
       await app.close();
     }
@@ -149,7 +165,7 @@ describe('OPS_READONLY_TOKEN — Bloque 10A (fail-closed solo lectura)', () => {
     }
   });
 
-  it('T5: en producción sin OPS_READONLY_TOKEN arranca fail-closed (Bearer -> 401, x-admin-key -> 200)', async () => {
+  it('T5: en producción sin OPS_READONLY_TOKEN arranca fail-closed (Bearer -> 401, x-admin-key -> 401, cookie -> 200)', async () => {
     const app = await buildApp({
       db: makeMockDb(),
       env: { ...PROD_BASE_ENV }
@@ -174,7 +190,26 @@ describe('OPS_READONLY_TOKEN — Bloque 10A (fail-closed solo lectura)', () => {
           'x-forwarded-proto': 'https'
         }
       });
-      expect(byAdminKey.statusCode).toBe(200);
+      expect(byAdminKey.statusCode).toBe(401);
+
+      const loginRes = await app.inject({
+        method: 'POST',
+        url: '/v1/admin/session',
+        headers: { 'x-forwarded-proto': 'https' },
+        payload: { apiKey: STRONG_ADMIN_KEY }
+      });
+      expect(loginRes.statusCode).toBe(200);
+      const setCookie = loginRes.headers['set-cookie'];
+      const cookiePair = (Array.isArray(setCookie) ? setCookie[0] : String(setCookie)).split(';')[0];
+      const byCookie = await app.inject({
+        method: 'GET',
+        url: '/v1/ops/health',
+        headers: {
+          cookie: cookiePair,
+          'x-forwarded-proto': 'https'
+        }
+      });
+      expect(byCookie.statusCode).toBe(200);
     } finally {
       await app.close();
     }
