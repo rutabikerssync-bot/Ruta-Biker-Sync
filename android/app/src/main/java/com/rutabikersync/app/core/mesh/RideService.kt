@@ -269,6 +269,7 @@ class RideSessionController(
     data class CompletedRideBitacoraSummary(
         val rideId: String,
         val distanceKm: Double,
+        val meshDistanceKm: Double,
         val durationMinutes: Int,
         val participantsCount: Int
     )
@@ -1066,11 +1067,13 @@ class RideSessionController(
                     .coerceAtLeast(1)
                 val participantsCount = ((relayEngine?.peers?.value?.size ?: 0) + 1).coerceAtLeast(1)
                 val roundedKm = kotlin.math.round(totalKm * 10.0) / 10.0
+                val roundedMeshKm = kotlin.math.round(odo.meshAccumulatedKm * 10.0) / 10.0
                 runCatching {
                     onRideBitacoraRecorded?.invoke(
                         CompletedRideBitacoraSummary(
                             rideId = currentRideId,
                             distanceKm = roundedKm,
+                            meshDistanceKm = roundedMeshKm,
                             durationMinutes = durationMinutes,
                             participantsCount = participantsCount
                         )
@@ -1293,8 +1296,29 @@ class RideService : Service() {
         /** Un único arranque por rodada: cubre los dos callers de UI que llegaban a <100 ms. */
         private val rideStartDeduplicator = RideStartDeduplicator()
 
-        suspend fun restartWithBleMode(mode: BleAdvTransport.TransportModeOverride): RideSessionState? {
-            return instance?.restartWithBleMode(mode)
+        /**
+         * Fallback automatico a LEGACY_1M solo cuando hubo intento real de Coded PHY.
+         * Evita reinicios espurios en modo legacy/AUTO/EXTENDED_1M.
+         */
+        internal fun shouldScheduleLegacyAutoFallback(
+            bleModeOverride: BleAdvTransport.TransportModeOverride?
+        ): Boolean = bleModeOverride == BleAdvTransport.TransportModeOverride.EXTENDED_CODED_PHY
+
+        /**
+         * Reinicio por fallback solo si el target es LEGACY_1M y el intento activo era Coded PHY.
+         * Bloquea reinicios espurios cuando ya estamos en legacy o no hubo intento real de Coded PHY.
+         */
+        internal fun shouldApplyLegacyFallbackRestart(
+            requestedMode: BleAdvTransport.TransportModeOverride,
+            lastRequestedBleModeOverride: BleAdvTransport.TransportModeOverride?
+        ): Boolean = requestedMode == BleAdvTransport.TransportModeOverride.LEGACY_1M &&
+            lastRequestedBleModeOverride == BleAdvTransport.TransportModeOverride.EXTENDED_CODED_PHY
+
+        suspend fun restartWithBleMode(
+            mode: BleAdvTransport.TransportModeOverride,
+            isAutoFallback: Boolean = false
+        ): RideSessionState? {
+            return instance?.restartWithBleMode(mode, isAutoFallback)
         }
 
         const val ACTION_START_RIDE = "com.rutabikersync.app.action.START_RIDE"
@@ -1912,6 +1936,8 @@ class RideService : Service() {
     private var fallDetector: FallDetector? = null
     @Volatile
     private var activeManifestKey: ByteArray? = null
+    @Volatile
+    private var lastRequestedBleModeOverride: BleAdvTransport.TransportModeOverride? = null
 
     private var autoFallbackJob: Job? = null
 
@@ -1985,7 +2011,7 @@ class RideService : Service() {
                 originName = origin,
                 destinationName = destination,
                 distanceKm = summary.distanceKm,
-                meshKm = summary.distanceKm,
+                meshKm = summary.meshDistanceKm,
                 durationMinutes = summary.durationMinutes,
                 xpEarned = xp,
                 clubName = clubName,
@@ -2239,6 +2265,7 @@ class RideService : Service() {
                 updateForegroundNotification(controller.state.value.notification)
                 return@launch
             }
+            lastRequestedBleModeOverride = bleModeOverride
             val state = controller.startRide(
                 rideId = params.rideId,
                 localShortId = params.localShortId,
@@ -2257,17 +2284,16 @@ class RideService : Service() {
             if (isPromotedToForeground) {
                 updateForegroundNotification(state.notification)
             }
-            val isExtended = bleModeOverride == null ||
-                bleModeOverride == BleAdvTransport.TransportModeOverride.EXTENDED_1M ||
-                bleModeOverride == BleAdvTransport.TransportModeOverride.EXTENDED_CODED_PHY
-            if (isExtended) {
+            // Fallback solo cuando hubo intento real de Coded PHY (no legacy, no EXTENDED_1M, no AUTO).
+            if (shouldScheduleLegacyAutoFallback(bleModeOverride)) {
                 autoFallbackJob?.cancel()
                 autoFallbackJob = serviceScope.launch {
                     delay(30_000)
                     val eng = controller.relayEngine
-                    if (eng != null && eng.peers.value.isEmpty()) {
-                        Log.w("RideService", "Auto-fallback BLE: sin peers en 30s, cambiando a LEGACY_1M")
-                        runCatching { restartWithBleMode(BleAdvTransport.TransportModeOverride.LEGACY_1M) }
+                    val stillCodedAttempt = shouldScheduleLegacyAutoFallback(lastRequestedBleModeOverride)
+                    if (stillCodedAttempt && eng != null && eng.peers.value.isEmpty()) {
+                        Log.w("RideService", "Auto-fallback BLE: sin peers en 30s tras intento Coded PHY, cambiando a LEGACY_1M")
+                        runCatching { restartWithBleMode(BleAdvTransport.TransportModeOverride.LEGACY_1M, isAutoFallback = true) }
                     }
                 }
             }
@@ -2289,9 +2315,20 @@ class RideService : Service() {
         }
     }
 
-    suspend fun restartWithBleMode(mode: BleAdvTransport.TransportModeOverride): RideSessionState {
+    suspend fun restartWithBleMode(
+        mode: BleAdvTransport.TransportModeOverride,
+        isAutoFallback: Boolean = false
+    ): RideSessionState {
         val current = _sharedState.value
         if (current.lifecycleState != RideLifecycleState.RUNNING) return current
+        // No reiniciar si ya estamos en el mismo modo solicitado.
+        if (mode == lastRequestedBleModeOverride) return current
+        // Fallback automatico: solo permitido cuando hubo intento real de Coded PHY.
+        if (isAutoFallback && !shouldApplyLegacyFallbackRestart(mode, lastRequestedBleModeOverride)) return current
+        // Cambio manual/UI: evitar reinicio redundante a legacy cuando ya estaba en legacy (sin override distinto).
+        if (!isAutoFallback && mode == BleAdvTransport.TransportModeOverride.LEGACY_1M &&
+            lastRequestedBleModeOverride == BleAdvTransport.TransportModeOverride.LEGACY_1M
+        ) return current
         val rideId = current.rideId ?: PilotRideConfig.rideId
         val shortId = current.localShortId
         val expected = current.expectedPeerShortIds.map { it.toUShort() }.toSet()
@@ -2302,8 +2339,11 @@ class RideService : Service() {
             Log.e(TAG, "restartWithBleMode abortado: no hay clave del manifiesto en memoria")
             return current
         }
+        autoFallbackJob?.cancel()
+        autoFallbackJob = null
         controller.stopAll()
         delay(400)
+        lastRequestedBleModeOverride = mode
         val state = controller.startRide(
             rideId = rideId,
             localShortId = shortId.toUShort(),

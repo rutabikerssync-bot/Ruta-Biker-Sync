@@ -115,6 +115,27 @@ class RideBitacoraOdometerSyncTest {
     }
 
     @Test
+    fun `recordCompletedRideWithMetrics conserva meshKm real distinto del total personal`() {
+        RideScheduleRepository.recordCompletedRideWithMetrics(
+            title = "Rodada Mixta",
+            originName = "Salida",
+            destinationName = "Meta",
+            distanceKm = 12.4,
+            meshKm = 7.1,
+            durationMinutes = 30,
+            xpEarned = 71,
+            clubName = "Ruta Bikers",
+            confirmedParticipantsCount = 3,
+            rideId = "ride_mesh_real_1"
+        )
+
+        val history = RideScheduleRepository.rideHistory.value
+        assertEquals(1, history.size)
+        assertEquals(12.4, history[0].distanceKm, 0.01)
+        assertEquals(7.1, history[0].meshKm, 0.01)
+    }
+
+    @Test
     fun `toTacticalBadges refleja estado real de insignias del expediente`() {
         val items = listOf(
             com.rutabikersync.app.feature.badges.BadgeItem(

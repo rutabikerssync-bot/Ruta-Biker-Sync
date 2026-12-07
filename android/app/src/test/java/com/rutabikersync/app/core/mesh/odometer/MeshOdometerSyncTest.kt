@@ -375,6 +375,30 @@ class MeshOdometerSyncTest {
     }
 
     @Test
+    fun testOdometerDefaultWindowKeepsMeshActiveForBriefGapsAndFreezesAfter30s() {
+        val odometer = MeshOdometer() // default window must tolerate brief route gaps
+        assertEquals(30_000L, odometer.heartbeatTimeoutMs)
+
+        val t0 = 1_000L
+        odometer.onPeerHeartbeatReceived(peerShortId = 2u, nowMs = t0)
+        odometer.onLocationUpdate(latAngel, lonAngel, nowMs = t0)
+
+        // Brief 15s gap (temporary loss / spaced heartbeat): mesh must NOT freeze.
+        odometer.onLocationUpdate(latReforma1Km, lonReforma1Km, nowMs = t0 + 15_000L)
+        val meshAfterBriefGap = odometer.meshAccumulatedKm
+        assertTrue("Debe acumular mesh tras gap breve (<30s)", meshAfterBriefGap > 0.9)
+        assertFalse("No debe congelar mesh con gap breve", odometer.isFrozen)
+
+        // No heartbeats for >30s: mesh freezes but personal total keeps accumulating.
+        val totalBeforeIsolation = odometer.totalAccumulatedKm
+        val deltaIsolated = odometer.onLocationUpdate(latReforma2Km, lonReforma2Km, nowMs = t0 + 46_000L)
+        assertTrue("El total personal sigue acumulando en aislamiento", deltaIsolated > 900.0)
+        assertEquals("Mesh km se congela tras >30s sin peers", meshAfterBriefGap, odometer.meshAccumulatedKm, 0.0001)
+        assertTrue("Total personal crece en aislamiento", odometer.totalAccumulatedKm > totalBeforeIsolation + 0.9)
+        assertTrue(odometer.isFrozen)
+    }
+
+    @Test
     fun testOdometerIgnoresNonFiniteCoordinatesAndClampsAntipodalHaversine() {
         val odometer = MeshOdometer()
         odometer.onLocationUpdate(19.4326, -99.1332, nowMs = 1_000L)

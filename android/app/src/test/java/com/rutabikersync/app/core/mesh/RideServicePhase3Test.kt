@@ -503,4 +503,25 @@ class RideServicePhase3Test {
         node1.stopAll()
         node2.stopAll()
     }
+
+    @Test
+    fun `auto fallback a LEGACY_1M solo se programa cuando el intento real fue CODED PHY`() {
+        assertFalse(RideService.shouldScheduleLegacyAutoFallback(null))
+        assertFalse(RideService.shouldScheduleLegacyAutoFallback(com.rutabikersync.app.core.transport.BleAdvTransport.TransportModeOverride.LEGACY_1M))
+        assertFalse(RideService.shouldScheduleLegacyAutoFallback(com.rutabikersync.app.core.transport.BleAdvTransport.TransportModeOverride.EXTENDED_1M))
+        assertTrue(RideService.shouldScheduleLegacyAutoFallback(com.rutabikersync.app.core.transport.BleAdvTransport.TransportModeOverride.EXTENDED_CODED_PHY))
+    }
+
+    @Test
+    fun `restart fallback automatico a LEGACY_1M solo aplica tras intento real de CODED PHY`() {
+        val legacy = com.rutabikersync.app.core.transport.BleAdvTransport.TransportModeOverride.LEGACY_1M
+        val coded = com.rutabikersync.app.core.transport.BleAdvTransport.TransportModeOverride.EXTENDED_CODED_PHY
+        val ext1m = com.rutabikersync.app.core.transport.BleAdvTransport.TransportModeOverride.EXTENDED_1M
+
+        assertTrue(RideService.shouldApplyLegacyFallbackRestart(legacy, coded))
+        assertFalse(RideService.shouldApplyLegacyFallbackRestart(legacy, null))
+        assertFalse(RideService.shouldApplyLegacyFallbackRestart(legacy, legacy))
+        assertFalse(RideService.shouldApplyLegacyFallbackRestart(legacy, ext1m))
+        assertFalse(RideService.shouldApplyLegacyFallbackRestart(coded, coded))
+    }
 }

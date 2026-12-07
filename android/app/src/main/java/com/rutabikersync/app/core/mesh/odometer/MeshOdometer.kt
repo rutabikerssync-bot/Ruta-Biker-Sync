@@ -189,8 +189,9 @@ class MeshOdometer(
     }
 
     companion object {
-        /** Ventana máxima de tolerancia sin heartbeats antes de congelar el odómetro (10 segundos) */
-        const val DEFAULT_HEARTBEAT_TIMEOUT_MS: Long = 10_000L
+                /** Ventana maxima de tolerancia sin heartbeats antes de congelar el odometro de malla (30 segundos).
+         *  Evita falsos cortes por perdidas breves/espaciado de heartbeats en ruta. */
+        const val DEFAULT_HEARTBEAT_TIMEOUT_MS: Long = 30_000L
 
         /** Umbral mínimo de movimiento para descartar ruido GPS o paradas en semáforos (3 metros) */
         const val DEFAULT_MIN_MOVEMENT_METERS: Double = 3.0
