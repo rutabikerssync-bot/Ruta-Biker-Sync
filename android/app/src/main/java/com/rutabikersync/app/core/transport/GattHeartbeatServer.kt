@@ -95,8 +95,10 @@ class GattHeartbeatServer(
     private val _incoming = MutableSharedFlow<Transport.IncomingPacket>(extraBufferCapacity = 128)
     val incomingPackets: Flow<Transport.IncomingPacket> = _incoming.asSharedFlow()
 
-    @Volatile
-    private var mtu: Int = DEFAULT_MTU
+    // MTU por dispositivo: un peer negociando MTU grande no debe inflar frames para otros.
+    private val mtuByAddress = ConcurrentHashMap<String, Int>()
+
+    private fun mtuFor(address: String): Int = mtuByAddress[address] ?: DEFAULT_MTU
 
     fun start(): Boolean {
         val added = runCatching { backend.addHeartbeatService() }.getOrDefault(false)
@@ -113,6 +115,8 @@ class GattHeartbeatServer(
         runCatching { backend.stopConnectableAdvertising() }
         runCatching { backend.close() }
         subscribers.clear()
+        rxReassemblers.clear()
+        mtuByAddress.clear()
         log("GattHeartbeat SERVER_STOPPED")
     }
 
@@ -123,6 +127,7 @@ class GattHeartbeatServer(
     fun onClientDisconnected(address: String) {
         subscribers.remove(address)
         rxReassemblers.remove(address)
+        mtuByAddress.remove(address)
         log("GattHeartbeat disconnected device=$address")
     }
 
@@ -141,9 +146,20 @@ class GattHeartbeatServer(
         log("GattHeartbeat onCharacteristicWrite bytes=${payload.size} suffix=$suffix emitted=$emitted")
     }
 
-    fun onMtuChanged(newMtu: Int) {
-        mtu = newMtu.coerceAtLeast(DEFAULT_MTU)
-        log("GattHeartbeat MTU=$mtu")
+    fun onMtuChanged(newMtu: Int, address: String? = null) {
+        val safe = newMtu.coerceAtLeast(DEFAULT_MTU)
+        if (address != null) {
+            mtuByAddress[address] = safe
+            log("GattHeartbeat MTU device=$address mtu=$safe")
+        } else {
+            // Compat: sin address, aplicar solo a suscriptores actuales sin MTU expl?cito.
+            // No se guarda como default global para no contaminar futuros peers.
+            val targets = subscribers.filter { !mtuByAddress.containsKey(it) }
+            for (t in targets) {
+                mtuByAddress[t] = safe
+            }
+            log("GattHeartbeat MTU(no-address) mtu=$safe targets=${targets.size}")
+        }
     }
 
     fun onSubscribed(address: String, enabled: Boolean) {
@@ -155,7 +171,7 @@ class GattHeartbeatServer(
      * Framing de transporte: `[totalChunks, chunkIndex] + chunk`. El receptor concatena los
      * chunks en orden y obtiene exactamente los bytes originales de la trama.
      */
-    fun framesFor(payload: ByteArray, negotiatedMtu: Int = mtu): List<ByteArray> =
+    fun framesFor(payload: ByteArray, negotiatedMtu: Int = DEFAULT_MTU): List<ByteArray> =
         framesForPayload(payload, negotiatedMtu)
 
     /** Envía el heartbeat a todos los clientes suscritos. Devuelve el número de frames entregados. */
@@ -165,17 +181,19 @@ class GattHeartbeatServer(
             log("GattHeartbeat notifyHeartbeat SKIP sin suscriptores")
             0
         } else {
-            val frames = framesFor(payload)
             var sent = 0
+            var totalChunks = 0
             for (address in targets) {
+                val frames = framesFor(payload, mtuFor(address))
+                totalChunks += frames.size
                 for (frame in frames) {
                     val ok = runCatching { backend.notify(address, frame) }.getOrDefault(false)
                     if (ok) sent++ else log("GattHeartbeat NOTIFY_FAILED device=$address")
                 }
             }
             log(
-                "GattHeartbeat notifyHeartbeat bytes=${payload.size} chunks=${frames.size} " +
-                    "targets=${targets.size} sent=$sent"
+                "GattHeartbeat notifyHeartbeat bytes=${payload.size} " +
+                    "targets=${targets.size} sent=$sent chunksTotal=$totalChunks"
             )
             sent
         }
@@ -208,22 +226,22 @@ class HeartbeatGattRoutingTransport(
 
     override suspend fun send(payload: ByteArray, priority: Transport.Priority) {
         if (priority == Transport.Priority.POSITION) {
-            val serverSent = heartbeatServer?.notifyHeartbeat(payload) ?: 0
-            val clientSent = heartbeatClient?.writeHeartbeat(payload) ?: 0
-            if (serverSent + clientSent == 0) {
-                delegate.send(payload, priority)
-            }
+            heartbeatServer?.notifyHeartbeat(payload)
+            heartbeatClient?.writeHeartbeat(payload)
+            // Siempre mantener broadcast BLE: los enlaces GATT cubren peers conectados,
+            // pero el resto de la caravana depende del advertising (un enlace GATT no debe
+            // silenciar la posici?n para los dem?s).
+            delegate.sendHeartbeat(payload, priority)
         } else {
             delegate.send(payload, priority)
         }
     }
 
     override suspend fun sendHeartbeat(payload: ByteArray, priority: Transport.Priority) {
-        val serverSent = heartbeatServer?.notifyHeartbeat(payload) ?: 0
-        val clientSent = heartbeatClient?.writeHeartbeat(payload) ?: 0
-        if (serverSent + clientSent == 0) {
-            delegate.sendHeartbeat(payload, priority)
-        }
+        heartbeatServer?.notifyHeartbeat(payload)
+        heartbeatClient?.writeHeartbeat(payload)
+        // Mantener broadcast BLE siempre (ver send): GATT es canal adicional, no sustituto global.
+        delegate.sendHeartbeat(payload, priority)
     }
 
     override val incoming: Flow<ByteArray> get() = delegate.incoming
@@ -393,7 +411,7 @@ private class AndroidHeartbeatGattServerBackend(
         }
 
         override fun onMtuChanged(device: BluetoothDevice?, mtu: Int) {
-            heartbeatServer?.onMtuChanged(mtu)
+            heartbeatServer?.onMtuChanged(mtu, address = device?.address)
         }
 
         @SuppressLint("MissingPermission")

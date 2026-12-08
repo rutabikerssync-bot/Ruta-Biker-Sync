@@ -102,7 +102,13 @@ object GattVoiceFramer {
             session.chunks[index] = frame.copyOfRange(HEADER_BYTES, frame.size)
             if (session.chunks.size < total) return null
 
-            val result = ByteArray(total * session.chunks.values.first().size)
+            // Calcular tama?o real: el chunk final puede ser m?s corto y llegar fuera de orden.
+            var totalSize = 0
+            for (i in 0 until total) {
+                val chunk = session.chunks[i] ?: return null
+                totalSize += chunk.size
+            }
+            val result = ByteArray(totalSize)
             var offset = 0
             for (i in 0 until total) {
                 val chunk = session.chunks[i] ?: return null
@@ -110,8 +116,7 @@ object GattVoiceFramer {
                 offset += chunk.size
             }
             sessions.remove(key)
-            val payload = result.copyOf(offset)
-            return if (BleFragmentationCodec.crc16(payload) == session.crc16) payload else null
+            return if (BleFragmentationCodec.crc16(result) == session.crc16) result else null
         }
 
         @Synchronized

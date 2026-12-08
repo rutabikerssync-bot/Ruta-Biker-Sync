@@ -23,6 +23,22 @@ class GattVoiceFramerTest {
     }
 
     @Test
+    fun `reensambla cuando el chunk final es corto y llega fuera de orden`() {
+        // MTU 23 => maxChunkDataBytes = 10. Payload 25B => 3 chunks: 10,10,5 (?ltimo corto)
+        val payload = ByteArray(25) { (it + 13).toByte() }
+        val frames = GattVoiceFramer.frame(payload, mtu = 23, streamId = 3, sequence = 9)
+        assertEquals(3, frames.size)
+        assertTrue(frames.last().size < frames.first().size)
+
+        val reassembler = GattVoiceFramer.Reassembler()
+        // Llega el final corto primero, luego los anteriores fuera de orden.
+        val order = listOf(frames[2], frames[0], frames[1])
+        val restored = order.mapNotNull { reassembler.feed(it) }
+        assertEquals(1, restored.size)
+        assertArrayEquals(payload, restored.single())
+    }
+
+    @Test
     fun `con MTU negociado el VoicePacket cabe en una sola notificacion`() {
         val payload = ByteArray(88) { (it + 3).toByte() }
         val frames = GattVoiceFramer.frame(payload, mtu = 517, streamId = 9, sequence = 4)
