@@ -111,7 +111,7 @@ class GattHeartbeatServerTest {
         server.start()
         server.onClientConnected("AA:BB:CC:DD:EE:01")
         server.onSubscribed("AA:BB:CC:DD:EE:01", enabled = true)
-        server.onMtuChanged(64)
+        server.onMtuChanged(64, address = "AA:BB:CC:DD:EE:01")
         val payload = ByteArray(24) { it.toByte() }
 
         assertEquals(1, server.notifyHeartbeat(payload))
@@ -120,7 +120,45 @@ class GattHeartbeatServerTest {
         assertEquals(1, frame[0].toInt())
         assertEquals(0, frame[1].toInt())
         assertArrayEquals(payload, reassemble(listOf(frame)))
-        assertTrue(logs.any { it.contains("notifyHeartbeat") && it.contains("chunks=1") })
+        assertTrue(logs.any { it.contains("notifyHeartbeat") && it.contains("chunksTotal=1") })
+    }
+
+    @Test
+    fun `MTU es por dispositivo y no contamina a otros suscriptores`() = runBlocking {
+        val backend = FakeBackend()
+        val server = GattHeartbeatServer(backend)
+        server.start()
+        server.onSubscribed("AA:BB:CC:DD:EE:01", enabled = true)
+        server.onSubscribed("AA:BB:CC:DD:EE:02", enabled = true)
+        server.onMtuChanged(64, address = "AA:BB:CC:DD:EE:01") // solo device 1 negocia MTU grande
+        // device 2 permanece en MTU por defecto (23)
+
+        val payload = ByteArray(24) { it.toByte() }
+        val sent = server.notifyHeartbeat(payload)
+
+        // device 1: 1 frame (MTU 64), device 2: 2 frames (MTU 23 default) => total 3
+        assertEquals(3, sent)
+        val byAddr = backend.notifications.groupBy({ it.first }, { it.second })
+        assertEquals(1, byAddr["AA:BB:CC:DD:EE:01"]?.size)
+        assertEquals(2, byAddr["AA:BB:CC:DD:EE:02"]?.size)
+        assertArrayEquals(payload, reassemble(byAddr["AA:BB:CC:DD:EE:01"]!!))
+        assertArrayEquals(payload, reassemble(byAddr["AA:BB:CC:DD:EE:02"]!!))
+    }
+
+    @Test
+    fun `desconexion limpia MTU por dispositivo`() = runBlocking {
+        val backend = FakeBackend()
+        val server = GattHeartbeatServer(backend)
+        server.start()
+        server.onSubscribed("AA:BB:CC:DD:EE:01", enabled = true)
+        server.onMtuChanged(64, address = "AA:BB:CC:DD:EE:01")
+        server.onClientDisconnected("AA:BB:CC:DD:EE:01")
+        // reconecta misma address, sin negociacion MTU => default 23
+        server.onSubscribed("AA:BB:CC:DD:EE:01", enabled = true)
+        val payload = ByteArray(24) { it.toByte() }
+        val sent = server.notifyHeartbeat(payload)
+        assertEquals(2, sent) // MTU 23 por defecto => 2 frames
+        assertArrayEquals(payload, reassemble(backend.notifications.map { it.second }))
     }
 
     @Test
@@ -174,7 +212,7 @@ class GattHeartbeatServerTest {
         val server = GattHeartbeatServer(backend)
         server.start()
         server.onSubscribed("AA:BB:CC:DD:EE:01", enabled = true)
-        server.onMtuChanged(64)
+        server.onMtuChanged(64, address = "AA:BB:CC:DD:EE:01")
         val adv = FakeTransport()
         val routing = HeartbeatGattRoutingTransport(adv, server)
         val heartbeat = ByteArray(24) { 7 }
@@ -185,10 +223,32 @@ class GattHeartbeatServerTest {
 
         assertEquals(1, backend.notifications.size)
         assertArrayEquals(heartbeat, reassemble(backend.notifications.map { it.second }))
-        assertTrue(adv.heartbeats.isEmpty())
+        // POSITION tambi?n va por BLE broadcast para no dejar fuera al resto de la caravana.
+        assertEquals(1, adv.heartbeats.size)
+        assertArrayEquals(heartbeat, adv.heartbeats.single())
         assertEquals(1, adv.sends.size)
         assertEquals(Transport.Priority.SOS, adv.sends.single().second)
         assertTrue(routing.name.contains("gatt-hb"))
+    }
+
+    @Test
+    fun `un enlace GATT activo no deshabilita broadcast BLE para el resto de la caravana`() = runBlocking {
+        val backend = FakeBackend()
+        val server = GattHeartbeatServer(backend)
+        server.start()
+        server.onSubscribed("AA:BB:CC:DD:EE:01", enabled = true) // 1 enlace GATT activo
+        val adv = FakeTransport()
+        val routing = HeartbeatGattRoutingTransport(adv, server)
+        val heartbeat = ByteArray(24) { 5 }
+
+        routing.sendHeartbeat(heartbeat, Transport.Priority.POSITION)
+
+        // Se entrega por GATT al enlace activo (MTU default 23 => puede fragmentar).
+        assertTrue(backend.notifications.isNotEmpty())
+        assertArrayEquals(heartbeat, reassemble(backend.notifications.map { it.second }))
+        // ...y TAMBI?N se mantiene broadcast BLE para el resto de la caravana.
+        assertEquals(1, adv.heartbeats.size)
+        assertArrayEquals(heartbeat, adv.heartbeats.single())
     }
 
     @Test
@@ -200,8 +260,9 @@ class GattHeartbeatServerTest {
         routing.sendHeartbeat(payload, Transport.Priority.POSITION)
         routing.send(payload, Transport.Priority.POSITION)
 
-        assertEquals(1, adv.heartbeats.size)
-        assertEquals(1, adv.sends.size)
+        // Sin GATT disponible, POSITION debe salir por broadcast BLE (fallback).
+        assertEquals(2, adv.heartbeats.size)
+        assertTrue(adv.sends.isEmpty())
         assertTrue(!routing.name.contains("gatt-hb"))
     }
 
@@ -224,9 +285,11 @@ class GattHeartbeatServerTest {
         routing.send(payload, Transport.Priority.POSITION)
         routing.send(payload, Transport.Priority.SOS)
 
-        assertEquals(2, adv.sends.size)
-        assertEquals(Transport.Priority.POSITION, adv.sends[0].second)
-        assertEquals(Transport.Priority.SOS, adv.sends[1].second)
+        // Sin enlace GATT entregado: POSITION cae a broadcast BLE; SOS sigue por BLE.
+        assertEquals(1, adv.heartbeats.size)
+        assertArrayEquals(payload, adv.heartbeats.single())
+        assertEquals(1, adv.sends.size)
+        assertEquals(Transport.Priority.SOS, adv.sends[0].second)
         assertTrue(routing.name.contains("gatt-hb"))
     }
 
@@ -277,9 +340,12 @@ class GattHeartbeatServerTest {
 
         routing.sendHeartbeat(payload, Transport.Priority.POSITION)
 
+        // Entrega por GATT al enlace activo...
         assertEquals(1, writes.size)
         assertArrayEquals(payload, reassemble(writes))
-        assertTrue(adv.heartbeats.isEmpty())
+        // ...y tambi?n por broadcast BLE para el resto de la caravana.
+        assertEquals(1, adv.heartbeats.size)
+        assertArrayEquals(payload, adv.heartbeats.single())
         assertTrue(adv.sends.isEmpty())
     }
 }
