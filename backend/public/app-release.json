@@ -1,7 +1,7 @@
 {
-  "versionCode": 10,
-  "versionName": "0.2.8",
+  "versionCode": 11,
+  "versionName": "0.2.9",
   "apkFile": "ruta-biker-sync.apk",
-  "releaseNotes": "Nuevo modulo Garage estilo Moto-Maintain: indicadores de vida util con anillos %, linea de tiempo de proximos mantenimientos por prioridad, ficha detallada por componente, registro rapido de tanqueos e historial de gastos; mas velocimetro transparente, km reales y Soporte bidireccional (~62 MB).",
+  "releaseNotes": "Logos de club con caché en disco (PR #32/#33); 5 mejoras críticas de estabilidad en Malla BLE/GATT (PR #36/#37/#38); rodadas ida y vuelta resilientes al cerrar/reabrir la app, botón Finalizar para el líder, limpieza automática en vivo, TTL 12 h + tolerancia 2 h pre-salida y migración Room 9→10 one-way (PR #39); tarjeta de convocatoria pulida sin \"null\" literal, fecha local legible y métricas limpias (PR #40). Sin cambios en backend funcional.",
   "mandatory": false
 }
