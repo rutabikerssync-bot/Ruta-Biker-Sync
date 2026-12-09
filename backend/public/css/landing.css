@@ -759,7 +759,8 @@ h1, h2, h3, h4 {
   margin-bottom: 24px;
 }
 
-.breakdown-item h4 {
+.breakdown-item h4,
+.breakdown-item .breakdown-title {
   font-size: 13px;
   color: var(--text-subtle);
   text-transform: uppercase;
@@ -1111,7 +1112,8 @@ h1, h2, h3, h4 {
   color: var(--text-muted);
 }
 
-.footer-col h4 {
+.footer-col h4,
+.footer-col .footer-col-title {
   font-size: 13.5px;
   color: var(--text-main);
   text-transform: uppercase;
