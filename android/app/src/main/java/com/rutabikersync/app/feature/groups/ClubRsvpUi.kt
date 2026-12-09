@@ -1,6 +1,7 @@
 package com.rutabikersync.app.feature.groups
 
 import com.rutabikersync.app.core.clubroutes.ClubRouteEntity
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -82,22 +83,70 @@ object ClubRsvpUi {
         }
     }
 
+    /** Vigencia máxima de una rodada activa/en retorno sin completarse desde su último evento. */
+    const val ACTIVE_ROUTE_MAX_AGE_HOURS: Long = 12L
+
+    /** Ventana de tolerancia tras startsAt para que miembros confirmen antes de "Iniciar Ruta". */
+    const val PRE_START_GRACE_HOURS: Long = 2L
+
     /**
-     * Próxima rodada publicada y futura (D4): publicada, con startsAt parseable
-     * y posterior a [now], ordenada por startsAt ascendente.
+     * Determina si una rodada sigue en curso (ida iniciada, en destino o en retorno),
+     * todavía no ha sido completada y su último evento de vida está dentro del TTL de 12 h.
+     */
+    fun isRouteInProgress(
+        route: ClubRouteEntity,
+        now: Instant = Instant.now()
+    ): Boolean {
+        if (route.status != "published") return false
+        if (route.outboundStartedAt.isNullOrBlank()) return false
+        if (!route.completedAt.isNullOrBlank()) return false
+
+        val latestActivity = listOfNotNull(
+            parseRouteInstant(route.returnStartedAt),
+            parseRouteInstant(route.destinationReachedAt),
+            parseRouteInstant(route.outboundStartedAt),
+            parseRouteInstant(route.startsAt)
+        ).maxOrNull() ?: return false
+
+        val expiresAt = latestActivity.plus(Duration.ofHours(ACTIVE_ROUTE_MAX_AGE_HOURS))
+        return !expiresAt.isBefore(now)
+    }
+
+    /**
+     * Selecciona la rodada vigente del club de forma determinista:
+     * 1. Prioridad 1: rodada activa no completada dentro del TTL de 12 h (ida, destino o
+     *    retorno), aunque `startsAt` ya haya pasado. Si hubiera más de una activa, gana
+     *    la más reciente.
+     * 2. Prioridad 2: próxima rodada publicada y futura (`startsAt > now`), ordenada
+     *    por `startsAt` ascendente. Al completarse la activa vuelve automáticamente
+     *    a la próxima futura.
      */
     fun nextRoute(
         routes: List<ClubRouteEntity>,
         now: Instant = Instant.now()
-    ): ClubRouteEntity? = routes
-        .asSequence()
-        .filter { it.status == "published" }
-        .mapNotNull { route ->
-            val start = parseRouteInstant(route.startsAt) ?: return@mapNotNull null
-            if (start.isAfter(now)) route to start else null
-        }
-        .minByOrNull { it.second }
-        ?.first
+    ): ClubRouteEntity? {
+        val active = routes
+            .asSequence()
+            .filter { isRouteInProgress(it, now) }
+            .maxByOrNull { route ->
+                parseRouteInstant(route.returnStartedAt)
+                    ?: parseRouteInstant(route.outboundStartedAt)
+                    ?: parseRouteInstant(route.startsAt)
+                    ?: Instant.EPOCH
+            }
+        if (active != null) return active
+
+        val preStartCutoff = now.minus(Duration.ofHours(PRE_START_GRACE_HOURS))
+        return routes
+            .asSequence()
+            .filter { it.status == "published" && it.completedAt.isNullOrBlank() }
+            .mapNotNull { route ->
+                val start = parseRouteInstant(route.startsAt) ?: return@mapNotNull null
+                if (start.isAfter(preStartCutoff)) route to start else null
+            }
+            .minByOrNull { it.second }
+            ?.first
+    }
 
     fun formatRouteDateTime(
         startsAt: String?,

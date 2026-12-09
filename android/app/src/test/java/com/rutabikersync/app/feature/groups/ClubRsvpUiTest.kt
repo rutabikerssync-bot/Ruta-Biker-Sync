@@ -162,6 +162,234 @@ class ClubRsvpUiTest {
     }
 
     @Test
+    fun `nextRoute devuelve rodada activa en ida aunque startsAt haya pasado`() {
+        val now = Instant.parse("2026-11-20T12:00:00Z")
+        val activeOutbound = ClubRouteEntity(
+            id = "active-outbound",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Ida en curso",
+            startsAt = "2026-11-20T08:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-20T08:05:00Z"
+        )
+        assertEquals("active-outbound", ClubRsvpUi.nextRoute(listOf(activeOutbound), now)?.id)
+    }
+
+    @Test
+    fun `nextRoute devuelve rodada en destino o en retorno aunque startsAt haya pasado`() {
+        val now = Instant.parse("2026-11-20T15:30:00Z")
+        val returning = ClubRouteEntity(
+            id = "returning-ride",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Rodada en retorno",
+            startsAt = "2026-11-20T08:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-20T08:05:00Z",
+            destinationReachedAt = "2026-11-20T11:30:00Z",
+            returnStartedAt = "2026-11-20T15:00:00Z",
+            completedAt = null
+        )
+        assertEquals("returning-ride", ClubRsvpUi.nextRoute(listOf(returning), now)?.id)
+    }
+
+    @Test
+    fun `nextRoute prioriza rodada activa o en retorno sobre rodada futura programada`() {
+        val now = Instant.parse("2026-11-20T15:30:00Z")
+        val future = ClubRouteEntity(
+            id = "future-ride",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Rodada mañana",
+            startsAt = "2026-11-21T09:00:00Z",
+            status = "published"
+        )
+        val returning = ClubRouteEntity(
+            id = "returning-ride",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Retorno activo",
+            startsAt = "2026-11-20T08:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-20T08:10:00Z",
+            destinationReachedAt = "2026-11-20T11:30:00Z",
+            returnStartedAt = "2026-11-20T15:00:00Z"
+        )
+        assertEquals("returning-ride", ClubRsvpUi.nextRoute(listOf(future, returning), now)?.id)
+        assertEquals("returning-ride", ClubRsvpUi.nextRoute(listOf(returning, future), now)?.id)
+    }
+
+    @Test
+    fun `nextRoute vuelve a la proxima futura al completarse la rodada activa`() {
+        val now = Instant.parse("2026-11-20T18:00:00Z")
+        val completedByTimestamp = ClubRouteEntity(
+            id = "done-ts",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Completada por timestamp",
+            startsAt = "2026-11-20T08:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-20T08:10:00Z",
+            destinationReachedAt = "2026-11-20T11:30:00Z",
+            returnStartedAt = "2026-11-20T15:00:00Z",
+            completedAt = "2026-11-20T17:30:00Z"
+        )
+        val completedByStatus = completedByTimestamp.copy(
+            id = "done-status",
+            status = "completed",
+            completedAt = null
+        )
+        val future = ClubRouteEntity(
+            id = "next-future",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Rodada mañana",
+            startsAt = "2026-11-21T09:00:00Z",
+            status = "published"
+        )
+        assertEquals(
+            "next-future",
+            ClubRsvpUi.nextRoute(listOf(completedByTimestamp, completedByStatus, future), now)?.id
+        )
+    }
+
+    @Test
+    fun `nextRoute con dos futuras y ninguna activa devuelve la mas cercana independientemente del orden`() {
+        val now = Instant.parse("2026-11-20T12:00:00Z")
+        val later = ClubRouteEntity(
+            id = "future-later",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Domingo",
+            startsAt = "2026-11-22T09:00:00Z",
+            status = "published"
+        )
+        val sooner = ClubRouteEntity(
+            id = "future-sooner",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Sábado",
+            startsAt = "2026-11-21T09:00:00Z",
+            status = "published"
+        )
+        assertEquals("future-sooner", ClubRsvpUi.nextRoute(listOf(later, sooner), now)?.id)
+        assertEquals("future-sooner", ClubRsvpUi.nextRoute(listOf(sooner, later), now)?.id)
+    }
+
+    @Test
+    fun `nextRoute con dos rodadas activas por anomalia devuelve la mas reciente`() {
+        val now = Instant.parse("2026-11-20T16:00:00Z")
+        val olderActive = ClubRouteEntity(
+            id = "active-old",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Activa vieja",
+            startsAt = "2026-11-19T08:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-19T08:10:00Z"
+        )
+        val newerReturning = ClubRouteEntity(
+            id = "active-new",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Retorno actual",
+            startsAt = "2026-11-20T08:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-20T08:05:00Z",
+            destinationReachedAt = "2026-11-20T11:30:00Z",
+            returnStartedAt = "2026-11-20T15:00:00Z"
+        )
+        assertEquals("active-new", ClubRsvpUi.nextRoute(listOf(olderActive, newerReturning), now)?.id)
+        assertEquals("active-new", ClubRsvpUi.nextRoute(listOf(newerReturning, olderActive), now)?.id)
+    }
+
+    @Test
+    fun `nextRoute descarta rodada pasada que nunca arranco`() {
+        val now = Instant.parse("2026-11-20T16:00:00Z")
+        val neverStarted = ClubRouteEntity(
+            id = "stale-never-started",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Nunca arrancó",
+            startsAt = "2026-11-20T08:00:00Z",
+            status = "published",
+            outboundStartedAt = null
+        )
+        assertNull(ClubRsvpUi.nextRoute(listOf(neverStarted), now))
+    }
+
+    @Test
+    fun `nextRoute descarta rodada activa abandonada cuyo ultimo timestamp excede TTL de 12h`() {
+        val now = Instant.parse("2026-11-21T03:00:00Z")
+        val staleReturning = ClubRouteEntity(
+            id = "stale-returning",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Retorno olvidado hace 13h",
+            startsAt = "2026-11-20T08:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-20T08:05:00Z",
+            destinationReachedAt = "2026-11-20T11:30:00Z",
+            returnStartedAt = "2026-11-20T13:59:00Z",
+            completedAt = null
+        )
+        val future = ClubRouteEntity(
+            id = "future-ride",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Rodada mañana",
+            startsAt = "2026-11-22T09:00:00Z",
+            status = "published"
+        )
+        assertNull(ClubRsvpUi.nextRoute(listOf(staleReturning), now))
+        assertEquals("future-ride", ClubRsvpUi.nextRoute(listOf(staleReturning, future), now)?.id)
+    }
+
+    @Test
+    fun `isRouteInProgress mide el TTL desde el maximo de timestamps y mantiene activa rodada larga con retorno reciente`() {
+        val now = Instant.parse("2026-11-20T22:00:00Z")
+        val longRideRecentReturn = ClubRouteEntity(
+            id = "long-ride-recent-return",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Rodada larga con retorno hace 2h",
+            startsAt = "2026-11-20T07:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-20T07:10:00Z",
+            destinationReachedAt = "2026-11-20T15:00:00Z",
+            returnStartedAt = "2026-11-20T20:00:00Z",
+            completedAt = null
+        )
+        assertEquals("long-ride-recent-return", ClubRsvpUi.nextRoute(listOf(longRideRecentReturn), now)?.id)
+    }
+
+    @Test
+    fun `nextRoute mantiene visible rodada aun no iniciada dentro de ventana de tolerancia de 2h tras startsAt`() {
+        val now = Instant.parse("2026-12-08T06:29:00Z")
+        val waitingAtMeetingPoint = ClubRouteEntity(
+            id = "waiting-prestart",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Convocatoria 06:05 esperando salida",
+            startsAt = "2026-12-08T06:05:00Z", // hace 24 min (< 2h)
+            status = "published",
+            outboundStartedAt = null
+        )
+        val expiredPrestart = ClubRouteEntity(
+            id = "expired-prestart",
+            groupId = "g1",
+            createdBy = "u1",
+            title = "Convocatoria vencida hace 3h sin iniciar",
+            startsAt = "2026-12-08T03:00:00Z", // hace 3h29m (> 2h)
+            status = "published",
+            outboundStartedAt = null
+        )
+        assertEquals("waiting-prestart", ClubRsvpUi.nextRoute(listOf(waitingAtMeetingPoint), now)?.id)
+        assertNull(ClubRsvpUi.nextRoute(listOf(expiredPrestart), now))
+    }
+
+    @Test
     fun `formatRouteDateTime formatea ISO en zona indicada y maneja valores invalidos`() {
         val utc = ZoneId.of("UTC")
         val locale = Locale.US

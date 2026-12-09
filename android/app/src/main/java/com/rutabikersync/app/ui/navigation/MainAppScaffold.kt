@@ -772,6 +772,7 @@ private fun RidesReleaseHomeScreen(
     val rideRoster by phase1ViewModel.rideRoster.collectAsState()
     val rideRosterError by phase1ViewModel.rideRosterError.collectAsState()
     val isStartingRide by phase1ViewModel.isStartingRide.collectAsState()
+    val isCompletingRide by phase1ViewModel.isCompletingRide.collectAsState()
     val rsvpPendingCount by phase1ViewModel.rsvpPendingCount.collectAsState()
 
     val primaryGroup = ClubMembershipResolver.primaryGroup(groups, currentUser.id)
@@ -1217,6 +1218,10 @@ private fun RidesReleaseHomeScreen(
                                 startRideServiceNow(useSimulated = forceSimulated)
                             }
                         }
+                    },
+                    isCompleting = isCompletingRide,
+                    onCompleteRide = { routeId ->
+                        phase1ViewModel.completeRide(routeId, groupId = primaryGroup?.id)
                     }
                 )
             }

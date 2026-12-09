@@ -108,6 +108,9 @@ class Phase1ViewModel(
     private val _isStartingRide = MutableStateFlow(false)
     val isStartingRide: StateFlow<Boolean> = _isStartingRide.asStateFlow()
 
+    private val _isCompletingRide = MutableStateFlow(false)
+    val isCompletingRide: StateFlow<Boolean> = _isCompletingRide.asStateFlow()
+
     val decisionsCoordinator: ClubDecisionsCoordinator = ClubDecisionsCoordinator(repository.apiClient)
     val customRoles: StateFlow<List<CustomClubRole>> get() = decisionsCoordinator.customRoles
     val assignedCustomRoleByUserId: StateFlow<Map<String, String>>
@@ -234,6 +237,17 @@ class Phase1ViewModel(
     }
 
     private fun paintRoster(roster: RideRoster) {
+        if (!roster.completedAt.isNullOrBlank()) {
+            if (RideScheduleRepository.currentRide.value?.clubRouteId == roster.routeId) {
+                RideScheduleRepository.clearCurrentRide()
+                RideScheduleRepository.setReturnPhase(false)
+            }
+            if (_rideRoster.value?.routeId == roster.routeId) {
+                _rideRoster.value = null
+            }
+            _rideRosterError.value = null
+            return
+        }
         _rideRoster.value = roster
         _rideRosterError.value = null
         RideScheduleRepository.setReturnPhase(roster.returnStartedAt != null)
@@ -241,6 +255,12 @@ class Phase1ViewModel(
 
     fun loadRideRoster(routeId: String) {
         viewModelScope.launch {
+            if (RideScheduleRepository.currentRide.value?.clubRouteId != routeId) {
+                runCatching { repository.clubRoutes.cachedRouteById(routeId) }
+                    .getOrNull()
+                    ?.takeIf { it.completedAt.isNullOrBlank() && it.status != "completed" }
+                    ?.let { RideScheduleRepository.syncFromClubRoute(it) }
+            }
             val cached = try {
                 repository.clubRoutes.cachedRideRoster(routeId)
             } catch (_: Exception) {
@@ -301,7 +321,9 @@ class Phase1ViewModel(
             is RideLifecycleRequestResult.Queued ->
                 _rideRosterError.value = "⏳ ${event.name} pendiente de sincronizar."
         }
-        if (RideLifecycleStatePolicy.shouldMutateRoster(result)) loadRideRoster(routeId)
+        val shouldReloadRoster = RideLifecycleStatePolicy.shouldMutateRoster(result) &&
+            !(event == RideLifecycleTransition.COMPLETE_RIDE && result is RideLifecycleRequestResult.Applied)
+        if (shouldReloadRoster) loadRideRoster(routeId)
         if (RideLifecycleStatePolicy.shouldBroadcastMesh(result)) {
             val meshEvent = when (event) {
                 RideLifecycleTransition.START_OUTBOUND ->
@@ -378,7 +400,10 @@ class Phase1ViewModel(
     }
 
     /** Cierre formal de la rodada; el backend valida RETURN_NOT_STARTED (409). */
-    fun completeRide(routeId: String, onCompleted: () -> Unit = {}) {
+    fun completeRide(routeId: String, groupId: String? = null, onCompleted: () -> Unit = {}) {
+        if (_isCompletingRide.value) return
+        _isCompletingRide.value = true
+        _rideRosterError.value = null
         viewModelScope.launch {
             try {
                 val result = repository.clubRoutes.requestRideLifecycle(
@@ -386,9 +411,29 @@ class Phase1ViewModel(
                     RideLifecycleTransition.COMPLETE_RIDE
                 )
                 applyLifecycleResult(routeId, RideLifecycleTransition.COMPLETE_RIDE, result)
-                if (result is RideLifecycleRequestResult.Applied) onCompleted()
+                if (result is RideLifecycleRequestResult.Applied) {
+                    if (RideScheduleRepository.currentRide.value?.clubRouteId == routeId) {
+                        RideScheduleRepository.clearCurrentRide()
+                        RideScheduleRepository.setReturnPhase(false)
+                    }
+                    if (_rideRoster.value?.routeId == routeId) {
+                        _rideRoster.value = null
+                    }
+                    if (groupId != null) {
+                        // Refresca desde red (no caché Room obsoleta) antes de evaluar nextRoute.
+                        val fresh = runCatching { repository.clubRoutes.loadRoutes(groupId) }.getOrNull()
+                        val next = fresh?.let { ClubRsvpUi.nextRoute(it) }
+                        if (next != null) {
+                            RideScheduleRepository.syncFromClubRoute(next)
+                            loadRideRoster(next.id)
+                        }
+                    }
+                    onCompleted()
+                }
             } catch (_: Exception) {
                 _rideRosterError.value = "Error al completar la ruta."
+            } finally {
+                _isCompletingRide.value = false
             }
         }
     }

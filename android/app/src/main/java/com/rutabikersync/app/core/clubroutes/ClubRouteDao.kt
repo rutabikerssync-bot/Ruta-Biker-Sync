@@ -19,6 +19,9 @@ interface ClubRouteDao {
     )
     suspend fun getRoutes(groupId: String): List<ClubRouteEntity>
 
+    @Query("SELECT * FROM club_routes_cache WHERE id = :routeId LIMIT 1")
+    suspend fun getRouteById(routeId: String): ClubRouteEntity?
+
     /**
      * Elimina del caché las rutas que el backend ya no publica. Sin esta
      * reconciliación, una ruta borrada en el servidor sigue pareciendo la
@@ -100,6 +103,8 @@ class InMemoryClubRouteDao : ClubRouteDao {
         routes.values
             .filter { it.groupId == groupId }
             .sortedWith(compareBy<ClubRouteEntity> { it.startsAt == null }.thenBy { it.startsAt })
+
+    override suspend fun getRouteById(routeId: String): ClubRouteEntity? = routes[routeId]
 
     override suspend fun deleteStaleRoutes(groupId: String, keepIds: List<String>) {
         val keep = keepIds.toSet()

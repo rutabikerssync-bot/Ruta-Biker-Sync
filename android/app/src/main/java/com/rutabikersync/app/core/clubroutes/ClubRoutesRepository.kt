@@ -124,7 +124,11 @@ class ClubRoutesRepository(
                 createdAt = o["created_at"]?.asText(),
                 updatedAt = o["updated_at"]?.asText(),
                 isPublic = o["is_public"]?.asText()?.toBoolean() ?: false,
-                publicSlug = o["public_slug"]?.asText()
+                publicSlug = o["public_slug"]?.asText(),
+                outboundStartedAt = o["outbound_started_at"].asNullableText(),
+                destinationReachedAt = o["destination_reached_at"].asNullableText(),
+                returnStartedAt = o["return_started_at"].asNullableText(),
+                completedAt = o["completed_at"].asNullableText()
             )
         }
         // El backend es la fuente de verdad: reemplazar la caché del club atómicamente
@@ -141,22 +145,15 @@ class ClubRoutesRepository(
     }
 
     /**
-     * Próxima rodada publicada y futura del club (criterio D4): publicada,
-     * con startsAt parseable y posterior a ahora, ordenada por startsAt asc.
-     * Usa caché local; el llamador puede refrescar antes con [loadRoutes].
+     * Rodada vigente del club: delega en [com.rutabikersync.app.feature.groups.ClubRsvpUi.nextRoute]
+     * (prioriza rodada activa/en retorno no completada sobre próxima futura).
      */
-    suspend fun getNextRoute(groupId: String): ClubRouteEntity? {
-        val now = Instant.now()
-        return routeDao.getRoutes(groupId)
-            .asSequence()
-            .filter { it.status == "published" }
-            .mapNotNull { route ->
-                val start = parseRouteInstant(route.startsAt) ?: return@mapNotNull null
-                if (start.isAfter(now)) route to start else null
-            }
-            .minByOrNull { it.second }
-            ?.first
-    }
+    suspend fun getNextRoute(groupId: String): ClubRouteEntity? =
+        com.rutabikersync.app.feature.groups.ClubRsvpUi.nextRoute(routeDao.getRoutes(groupId))
+
+    /** Devuelve una ruta individual desde la caché local por su id, si existe. */
+    suspend fun cachedRouteById(routeId: String): ClubRouteEntity? =
+        routeDao.getRouteById(routeId)
 
     private fun parseRouteInstant(value: String?): Instant? {
         if (value.isNullOrBlank()) return null
