@@ -164,8 +164,35 @@ object ClubRsvpUi {
     }
 
     fun descriptionSnippet(description: String?, maxChars: Int = 90): String? {
-        val text = description?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val text = sanitizeDescription(description) ?: return null
         return if (text.length <= maxChars) text else text.take(maxChars).trimEnd() + "…"
+    }
+
+    /**
+     * Formatea una fecha ISO de rodada en hora local legible (sin "--:--").
+     * Devuelve `null` si el valor es nulo, vacío o no parseable.
+     */
+    fun formatRideDate(
+        iso: String?,
+        locale: Locale = Locale.getDefault(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String? {
+        if (parseRouteInstant(iso) == null) return null
+        return formatRouteDateTime(iso, full = false, locale = locale, zoneId = zoneId)
+    }
+
+    /** Oculta "0.0 km · 0 min" cuando el backend no envía distancia ni duración estimada. */
+    fun shouldShowDistanceTime(distanceKm: Double, estimatedMinutes: Int): Boolean =
+        distanceKm > 0.0 || estimatedMinutes > 0
+
+    /**
+     * Defensa en profundidad para descripciones: devuelve `null` si es nula, vacía
+     * o el string literal `"null"` proveniente de caché previa.
+     */
+    fun sanitizeDescription(desc: String?): String? {
+        val trimmed = desc?.trim()
+        if (trimmed.isNullOrEmpty() || trimmed.equals("null", ignoreCase = true)) return null
+        return trimmed
     }
 
     /**

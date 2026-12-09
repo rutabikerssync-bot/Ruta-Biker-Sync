@@ -390,6 +390,34 @@ class ClubRsvpUiTest {
     }
 
     @Test
+    fun `formatRideDate formatea ISO valido y devuelve null ante valores invalidos o nulos`() {
+        val utc = ZoneId.of("UTC")
+        val formatted = ClubRsvpUi.formatRideDate("2026-12-08T10:05:00.000Z", Locale.US, utc)
+        assertEquals("08 Dec, 10:05", formatted)
+        assertNull(ClubRsvpUi.formatRideDate("fecha-invalida", Locale.US, utc))
+        assertNull(ClubRsvpUi.formatRideDate(null, Locale.US, utc))
+        assertNull(ClubRsvpUi.formatRideDate("   ", Locale.US, utc))
+    }
+
+    @Test
+    fun `shouldShowDistanceTime oculta solo cuando distancia y minutos son cero`() {
+        assertFalse(ClubRsvpUi.shouldShowDistanceTime(0.0, 0))
+        assertTrue(ClubRsvpUi.shouldShowDistanceTime(0.0, 5))
+        assertTrue(ClubRsvpUi.shouldShowDistanceTime(3.2, 0))
+        assertTrue(ClubRsvpUi.shouldShowDistanceTime(3.2, 5))
+    }
+
+    @Test
+    fun `sanitizeDescription descarta null literal, vacio y espacios`() {
+        assertNull(ClubRsvpUi.sanitizeDescription(null))
+        assertNull(ClubRsvpUi.sanitizeDescription(""))
+        assertNull(ClubRsvpUi.sanitizeDescription("   "))
+        assertNull(ClubRsvpUi.sanitizeDescription("null"))
+        assertNull(ClubRsvpUi.sanitizeDescription("  NULL  "))
+        assertEquals("Ruta de montaña", ClubRsvpUi.sanitizeDescription("  Ruta de montaña  "))
+    }
+
+    @Test
     fun `formatRouteDateTime formatea ISO en zona indicada y maneja valores invalidos`() {
         val utc = ZoneId.of("UTC")
         val locale = Locale.US
