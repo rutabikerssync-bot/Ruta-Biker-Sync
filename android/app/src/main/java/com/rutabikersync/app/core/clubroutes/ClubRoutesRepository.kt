@@ -24,8 +24,10 @@ data class RsvpView(
     val scope: String get() = summary?.scope ?: "member"
 }
 
-private fun JsonElement?.asText(): String? =
-    (this as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+private fun JsonElement?.asText(): String? {
+    if (this == null || this is JsonNull) return null
+    return (this as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+}
 
 private fun JsonElement?.asInt(): Int =
     (this as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
@@ -115,16 +117,16 @@ class ClubRoutesRepository(
                 groupId = o["group_id"]?.asText() ?: groupId,
                 createdBy = o["created_by"]?.asText().orEmpty(),
                 title = o["title"]?.asText() ?: "Ruta",
-                description = o["description"]?.asText(),
-                routeRef = o["route_ref"]?.asText(),
+                description = o["description"].asNullableText(),
+                routeRef = o["route_ref"].asNullableText(),
                 waypointsJson = o["waypoints_json"]?.takeIf { it !is JsonNull }?.toString(),
-                startsAt = o["starts_at"]?.asText(),
-                endsAt = o["ends_at"]?.asText(),
-                status = o["status"]?.asText() ?: "published",
-                createdAt = o["created_at"]?.asText(),
-                updatedAt = o["updated_at"]?.asText(),
-                isPublic = o["is_public"]?.asText()?.toBoolean() ?: false,
-                publicSlug = o["public_slug"]?.asText(),
+                startsAt = o["starts_at"].asNullableText(),
+                endsAt = o["ends_at"].asNullableText(),
+                status = o["status"].asNullableText() ?: "published",
+                createdAt = o["created_at"].asNullableText(),
+                updatedAt = o["updated_at"].asNullableText(),
+                isPublic = o["is_public"].asNullableText()?.toBoolean() ?: false,
+                publicSlug = o["public_slug"].asNullableText(),
                 outboundStartedAt = o["outbound_started_at"].asNullableText(),
                 destinationReachedAt = o["destination_reached_at"].asNullableText(),
                 returnStartedAt = o["return_started_at"].asNullableText(),

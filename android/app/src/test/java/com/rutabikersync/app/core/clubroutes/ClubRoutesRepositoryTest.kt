@@ -146,4 +146,56 @@ class ClubRoutesRepositoryTest {
         assertNotNull("Debe recuperar la rodada en retorno aunque startsAt esté en el pasado", next)
         assertEquals("route-returning", next?.id)
     }
+
+    @Test
+    fun `loadRoutes no persiste el string literal null cuando el backend devuelve JsonNull en campos opcionales`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        routesJsonResponse = """
+            {
+              "groupId": "g1",
+              "routes": [
+                {
+                  "id": "route-null-fields",
+                  "group_id": "g1",
+                  "created_by": "leader-1",
+                  "title": "Rodada Sin Opcionales",
+                  "description": null,
+                  "route_ref": null,
+                  "waypoints_json": null,
+                  "starts_at": null,
+                  "ends_at": null,
+                  "status": "published",
+                  "created_at": null,
+                  "updated_at": null,
+                  "is_public": false,
+                  "public_slug": null,
+                  "outbound_started_at": null,
+                  "destination_reached_at": null,
+                  "return_started_at": null,
+                  "completed_at": null
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val dao = InMemoryClubRouteDao()
+        val api = ClubApiClient(baseUrl = baseUrl, tokenStore = InMemoryTokenStore(), ioDispatcher = dispatcher)
+        val repo = ClubRoutesRepository(api = api, routeDao = dao, outboxDao = InMemoryRsvpOutboxDao())
+
+        val loaded = repo.loadRoutes("g1")
+        assertEquals(1, loaded.size)
+        val route = loaded.single()
+        assertNull("description no debe guardar 'null' literal", route.description)
+        assertNull("routeRef no debe guardar 'null' literal", route.routeRef)
+        assertNull("waypointsJson no debe guardar 'null' literal", route.waypointsJson)
+        assertNull("startsAt no debe guardar 'null' literal", route.startsAt)
+        assertNull("endsAt no debe guardar 'null' literal", route.endsAt)
+        assertNull("createdAt no debe guardar 'null' literal", route.createdAt)
+        assertNull("updatedAt no debe guardar 'null' literal", route.updatedAt)
+        assertNull("publicSlug no debe guardar 'null' literal", route.publicSlug)
+        assertNull("outboundStartedAt debe ser null", route.outboundStartedAt)
+        assertNull("destinationReachedAt debe ser null", route.destinationReachedAt)
+        assertNull("returnStartedAt debe ser null", route.returnStartedAt)
+        assertNull("completedAt debe ser null", route.completedAt)
+    }
 }

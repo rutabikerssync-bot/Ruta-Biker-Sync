@@ -1061,8 +1061,15 @@ private fun RidesReleaseHomeScreen(
                                     maxLines = 2,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
+                                val formattedSchedule = com.rutabikersync.app.feature.groups.ClubRsvpUi.formatRideDate(
+                                    ride.startsAt?.toString() ?: ride.dateSchedule
+                                ) ?: if (ride.departureTime.isNotBlank() && ride.departureTime != "--:--") {
+                                    "${ride.dateSchedule} · ${ride.departureTime}"
+                                } else {
+                                    ride.dateSchedule
+                                }
                                 Text(
-                                    text = "${ride.dateSchedule} · ${ride.departureTime}",
+                                    text = formattedSchedule,
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp
@@ -1073,20 +1080,27 @@ private fun RidesReleaseHomeScreen(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp
                                 )
-                                Text(
-                                    text = "${ride.distanceKm} km · ${ride.estimatedMinutes} min",
-                                    color = Color.White,
-                                    fontSize = 12.sp
-                                )
-                                if (!ride.description.isNullOrBlank()) {
+                                if (com.rutabikersync.app.feature.groups.ClubRsvpUi.shouldShowDistanceTime(
+                                        ride.distanceKm,
+                                        ride.estimatedMinutes
+                                    )
+                                ) {
                                     Text(
-                                        text = ride.description,
+                                        text = "${ride.distanceKm} km · ${ride.estimatedMinutes} min",
                                         color = Color.White,
-                                        fontSize = 11.sp,
-                                        maxLines = 2,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        fontSize = 12.sp
                                     )
                                 }
+                                com.rutabikersync.app.feature.groups.ClubRsvpUi.sanitizeDescription(ride.description)
+                                    ?.let { cleanDesc ->
+                                        Text(
+                                            text = cleanDesc,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            maxLines = 2,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
                             }
 
                         }
