@@ -251,7 +251,7 @@ async function main() {
       await saveShot(landingPage, 'landing_desktop_full.png', { fullPage: true });
     });
 
-    await runCase('Dynamic APK release version matches /app-release.json (0.2.8)', async () => {
+    await runCase('Dynamic APK release version matches /app-release.json', async () => {
       const release = await landingPage.evaluate(async () => {
         const r = await fetch('/app-release.json');
         return r.json();
@@ -263,7 +263,8 @@ async function main() {
       const text = await landingPage.locator('#btnDirectApk').textContent();
       assert.ok(text.includes(release.versionName), `Expected APK CTA to contain ${release.versionName}, got: ${text}`);
       const notes = await landingPage.locator('#apkReleaseNotes').textContent();
-      assert.ok(notes.includes('Garage'), `Expected release notes from app-release.json, got: ${notes}`);
+      const expectedSnippet = String(release.releaseNotes || '').slice(0, 30);
+      assert.ok(expectedSnippet.length > 0 && notes.includes(expectedSnippet), `Expected release notes from app-release.json (${expectedSnippet}), got: ${notes}`);
     });
 
     await runCase('Video poster card loads <video> element ONLY on user click', async () => {
