@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -27,7 +28,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,11 +61,14 @@ fun RideParticipantsScreen(
     onArrive: (routeId: String, userId: String) -> Unit,
     onStart: (routeId: String) -> Unit,
     onArriveDestination: ((routeId: String) -> Unit)? = null,
-    onStartReturn: ((routeId: String) -> Unit)? = null
+    onStartReturn: ((routeId: String) -> Unit)? = null,
+    isCompleting: Boolean = false,
+    onCompleteRide: ((routeId: String) -> Unit)? = null
 ) {
     val gate = RideParticipantsUi.startGate(roster.participants)
     val alreadyStarted = roster.outboundStartedAt != null
     val pendingBanner = ClubRsvpUi.bannerMessage(null, pendingCount)
+    var showCompleteConfirmDialog by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -198,6 +207,48 @@ fun RideParticipantsScreen(
                             )
                         }
                     }
+                } else if (isReturnActive && currentUserIsLeader && onCompleteRide != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onStart(roster.routeId) },
+                            enabled = !isStarting && !isCompleting,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BikerColors.PrimaryAmber,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Abrir mapa (Retorno)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { showCompleteConfirmDialog = true },
+                            enabled = !isCompleting && !isStarting,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFDC2626),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isCompleting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Finalizando…", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(Icons.Default.Check, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Finalizar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 } else {
                     Button(
                         onClick = { onStart(roster.routeId) },
@@ -233,6 +284,29 @@ fun RideParticipantsScreen(
                 Text(text = error, color = BikerColors.StatusRed, fontSize = 12.sp)
             }
         }
+    }
+
+    if (showCompleteConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isCompleting) showCompleteConfirmDialog = false },
+            title = { Text("Finalizar rodada") },
+            text = { Text("¿Finalizar la rodada? Se cerrará para todos los participantes.") },
+            confirmButton = {
+                TextButton(
+                    enabled = !isCompleting,
+                    onClick = {
+                        showCompleteConfirmDialog = false
+                        onCompleteRide?.invoke(roster.routeId)
+                    }
+                ) { Text("Finalizar", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isCompleting,
+                    onClick = { showCompleteConfirmDialog = false }
+                ) { Text("Cancelar") }
+            }
+        )
     }
 }
 

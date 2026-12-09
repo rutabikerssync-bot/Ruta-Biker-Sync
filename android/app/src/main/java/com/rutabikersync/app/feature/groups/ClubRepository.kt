@@ -46,7 +46,8 @@ data class DevPanelOverrides(
  */
 class ClubRepository(
     val apiClient: ClubApiClient = ClubApiClient.getInstance(),
-    private val profileStore: ClubProfileStore? = null
+    private val profileStore: ClubProfileStore? = null,
+    private val clubRoutesOverride: ClubRoutesRepository? = null
 ) {
 
     /**
@@ -59,17 +60,19 @@ class ClubRepository(
 
     /** Fase 5: fachada cache-first. Se construye bajo demanda para no exigir Context en tests JVM. */
     val clubRoutes: ClubRoutesRepository by lazy {
-        val ctx = requireNotNull(apiClient.appContext) {
-            "ClubRoutesRepository requiere ClubApiClient.initContext(context)"
+        clubRoutesOverride ?: run {
+            val ctx = requireNotNull(apiClient.appContext) {
+                "ClubRoutesRepository requiere ClubApiClient.initContext(context)"
+            }
+            val db = AppDatabase.getInstance(ctx)
+            ClubRoutesRepository(
+                apiClient,
+                db.clubRouteDao(),
+                db.rsvpOutboxDao(),
+                ctx,
+                db.rideLifecycleOutboxDao()
+            )
         }
-        val db = AppDatabase.getInstance(ctx)
-        ClubRoutesRepository(
-            apiClient,
-            db.clubRouteDao(),
-            db.rsvpOutboxDao(),
-            ctx,
-            db.rideLifecycleOutboxDao()
-        )
     }
 
     private val _rsvpPendingCount = MutableStateFlow(0)

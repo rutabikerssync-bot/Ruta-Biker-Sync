@@ -1,8 +1,10 @@
 package com.rutabikersync.app.feature.groups
 
 import androidx.lifecycle.viewModelScope
+import com.rutabikersync.app.core.clubroutes.ClubRouteEntity
 import com.rutabikersync.app.core.network.ClubApiClient
 import com.rutabikersync.app.core.network.TokenCipherStore
+import com.rutabikersync.app.feature.routes.RideScheduleRepository
 import com.rutabikersync.app.testing.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -49,12 +51,14 @@ class Phase1ViewModelPollingAndRidesTest {
     private lateinit var baseUrl: String
     private val groupsGetCount = AtomicInteger(0)
     private val ridesGetCount = AtomicInteger(0)
+    private val completedRouteRosterGets = AtomicInteger(0)
     private val createdViewModels = mutableListOf<Phase1ViewModel>()
 
     @Before
     fun setUp() {
         groupsGetCount.set(0)
         ridesGetCount.set(0)
+        completedRouteRosterGets.set(0)
         running.set(true)
 
         serverSocket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -80,6 +84,19 @@ class Phase1ViewModelPollingAndRidesTest {
                             path.startsWith("/v1/rides/") -> {
                                 ridesGetCount.incrementAndGet()
                                 """{"participants":[]}"""
+                            }
+                            path == "/v1/routes/route-manual-return/roster" -> {
+                                """{"route":{"id":"route-manual-return","starts_at":"2026-11-20T08:00:00Z","outbound_started_at":"2026-11-20T08:05:00Z","destination_reached_at":"2026-11-20T11:30:00Z","return_started_at":"2026-11-20T14:00:00Z","completed_at":null},"participants":[]}"""
+                            }
+                            path == "/v1/routes/route-completed-live/roster" -> {
+                                completedRouteRosterGets.incrementAndGet()
+                                """{"route":{"id":"route-completed-live","starts_at":"2026-12-08T06:05:00Z","outbound_started_at":"2026-12-08T06:10:00Z","destination_reached_at":"2026-12-08T10:00:00Z","return_started_at":"2026-12-08T14:00:00Z","completed_at":"2026-12-08T20:50:00Z"},"participants":[]}"""
+                            }
+                            path == "/v1/routes/route-completed-live/complete" -> {
+                                """{"route":{"id":"route-completed-live","status":"completed","completed_at":"2026-12-08T20:50:00Z"},"changed":true}"""
+                            }
+                            path == "/v1/groups/g-complete/routes" -> {
+                                """{"groupId":"g-complete","routes":[{"id":"route-completed-live","group_id":"g-complete","created_by":"leader-1","title":"Cerrada","starts_at":"2026-12-08T06:05:00Z","status":"completed","outbound_started_at":"2026-12-08T06:10:00Z","destination_reached_at":"2026-12-08T10:00:00Z","return_started_at":"2026-12-08T14:00:00Z","completed_at":"2026-12-08T20:50:00Z"}]}"""
                             }
                             else -> """{}"""
                         }
@@ -193,5 +210,251 @@ class Phase1ViewModelPollingAndRidesTest {
         assertTrue(rosterRes.isSuccess)
         assertTrue(manifestRes.isSuccess)
         assertEquals(2, ridesGetCount.get())
+    }
+
+    @Test
+    fun `loadRideRoster hidrata currentRide en RideScheduleRepository cuando esta en null tras reinicio en frio`() = runTest(testDispatcher) {
+        RideScheduleRepository.clearCurrentRide()
+        RideScheduleRepository.setReturnPhase(false)
+
+        val apiClient = ClubApiClient(
+            baseUrl = baseUrl,
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = testDispatcher
+        )
+        val dao = com.rutabikersync.app.core.clubroutes.InMemoryClubRouteDao()
+        dao.upsertRoutes(
+            listOf(
+                ClubRouteEntity(
+                    id = "route-manual-return",
+                    groupId = "g1",
+                    createdBy = "leader-1",
+                    title = "Rodada Retorno Manual",
+                    waypointsJson = """[{"lat":10.4806,"lon":-66.9036},{"lat":10.3500,"lon":-67.0500}]""",
+                    startsAt = "2026-11-20T08:00:00Z",
+                    status = "published",
+                    outboundStartedAt = "2026-11-20T08:05:00Z",
+                    destinationReachedAt = "2026-11-20T11:30:00Z",
+                    returnStartedAt = "2026-11-20T14:00:00Z"
+                )
+            )
+        )
+        val clubRoutesRepo = com.rutabikersync.app.core.clubroutes.ClubRoutesRepository(
+            api = apiClient,
+            routeDao = dao,
+            outboxDao = com.rutabikersync.app.core.clubroutes.InMemoryRsvpOutboxDao()
+        )
+        val repo = ClubRepository(apiClient = apiClient, clubRoutesOverride = clubRoutesRepo)
+        val vm = Phase1ViewModel(
+            repository = repo,
+            syncDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        ).also { createdViewModels.add(it) }
+
+        vm.loadRideRoster("route-manual-return")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("route-manual-return", RideScheduleRepository.currentRide.value?.clubRouteId)
+        assertTrue(RideScheduleRepository.isReturnPhase.value)
+        assertEquals(2, RideScheduleRepository.currentRide.value?.selectedRoute?.waypoints?.size)
+    }
+
+    @Test
+    fun `loadUpcomingRideRoster no resucita rodada en retorno cuyo ultimo timestamp excede TTL de 12h`() = runTest(testDispatcher) {
+        RideScheduleRepository.clearCurrentRide()
+        RideScheduleRepository.setReturnPhase(false)
+
+        val staleNow = java.time.Instant.now()
+        val apiClient = ClubApiClient(
+            baseUrl = baseUrl,
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = testDispatcher
+        )
+        val dao = com.rutabikersync.app.core.clubroutes.InMemoryClubRouteDao()
+        dao.upsertRoutes(
+            listOf(
+                ClubRouteEntity(
+                    id = "route-stale-13h",
+                    groupId = "g1",
+                    createdBy = "leader-1",
+                    title = "Rodada Abandonada 13h",
+                    waypointsJson = """[{"lat":10.4806,"lon":-66.9036},{"lat":10.3500,"lon":-67.0500}]""",
+                    startsAt = staleNow.minusSeconds(20 * 3600).toString(),
+                    status = "published",
+                    outboundStartedAt = staleNow.minusSeconds(19 * 3600).toString(),
+                    destinationReachedAt = staleNow.minusSeconds(16 * 3600).toString(),
+                    returnStartedAt = staleNow.minusSeconds(13 * 3600).toString(),
+                    completedAt = null
+                )
+            )
+        )
+        val clubRoutesRepo = com.rutabikersync.app.core.clubroutes.ClubRoutesRepository(
+            api = apiClient,
+            routeDao = dao,
+            outboxDao = com.rutabikersync.app.core.clubroutes.InMemoryRsvpOutboxDao()
+        )
+        val repo = ClubRepository(apiClient = apiClient, clubRoutesOverride = clubRoutesRepo)
+        val vm = Phase1ViewModel(
+            repository = repo,
+            syncDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        ).also { createdViewModels.add(it) }
+
+        vm.loadUpcomingRideRoster("g1")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        org.junit.Assert.assertNull(
+            "Rodada con returnStartedAt hace 13h (>12h TTL) no debe hidratarse en currentRide",
+            RideScheduleRepository.currentRide.value
+        )
+        org.junit.Assert.assertNull(
+            "Rodada con returnStartedAt hace 13h (>12h TTL) no debe devolverse por nextRoute",
+            ClubRsvpUi.nextRoute(dao.getRoutes("g1"), staleNow)
+        )
+    }
+
+    @Test
+    fun `loadRideRoster con completed_at no nulo y routeId coincidente limpia rideRoster, isReturnPhase y currentRide`() = runTest(testDispatcher) {
+        RideScheduleRepository.clearCurrentRide()
+        RideScheduleRepository.setReturnPhase(true)
+
+        val apiClient = ClubApiClient(
+            baseUrl = baseUrl,
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = testDispatcher
+        )
+        val dao = com.rutabikersync.app.core.clubroutes.InMemoryClubRouteDao()
+        val liveRoute = ClubRouteEntity(
+            id = "route-completed-live",
+            groupId = "g-complete",
+            createdBy = "leader-1",
+            title = "Rodada en Retorno",
+            waypointsJson = """[{"lat":10.4806,"lon":-66.9036},{"lat":10.3500,"lon":-67.0500}]""",
+            startsAt = "2026-12-08T06:05:00Z",
+            status = "published",
+            outboundStartedAt = "2026-12-08T06:10:00Z",
+            destinationReachedAt = "2026-12-08T10:00:00Z",
+            returnStartedAt = "2026-12-08T14:00:00Z"
+        )
+        dao.upsertRoutes(listOf(liveRoute))
+        RideScheduleRepository.syncFromClubRoute(liveRoute)
+        val clubRoutesRepo = com.rutabikersync.app.core.clubroutes.ClubRoutesRepository(
+            api = apiClient,
+            routeDao = dao,
+            outboxDao = com.rutabikersync.app.core.clubroutes.InMemoryRsvpOutboxDao()
+        )
+        val repo = ClubRepository(apiClient = apiClient, clubRoutesOverride = clubRoutesRepo)
+        val vm = Phase1ViewModel(
+            repository = repo,
+            syncDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        ).also { createdViewModels.add(it) }
+
+        vm.loadRideRoster("route-completed-live")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        org.junit.Assert.assertNull("rideRoster debe limpiarse al recibir completed_at != null", vm.rideRoster.value)
+        org.junit.Assert.assertNull("currentRide debe limpiarse cuando routeId coincide", RideScheduleRepository.currentRide.value)
+        org.junit.Assert.assertFalse("isReturnPhase debe resetearse a false", RideScheduleRepository.isReturnPhase.value)
+    }
+
+    @Test
+    fun `loadRideRoster con completed_at no nulo y routeId distinto NO limpia currentRide ni rideRoster activos`() = runTest(testDispatcher) {
+        RideScheduleRepository.clearCurrentRide()
+        RideScheduleRepository.setReturnPhase(true)
+
+        val apiClient = ClubApiClient(
+            baseUrl = baseUrl,
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = testDispatcher
+        )
+        val dao = com.rutabikersync.app.core.clubroutes.InMemoryClubRouteDao()
+        val otherActiveRoute = ClubRouteEntity(
+            id = "route-manual-return",
+            groupId = "g1",
+            createdBy = "leader-1",
+            title = "Otra Rodada Activa",
+            waypointsJson = """[{"lat":10.4806,"lon":-66.9036},{"lat":10.3500,"lon":-67.0500}]""",
+            startsAt = "2026-11-20T08:00:00Z",
+            status = "published",
+            outboundStartedAt = "2026-11-20T08:05:00Z",
+            destinationReachedAt = "2026-11-20T11:30:00Z",
+            returnStartedAt = "2026-11-20T14:00:00Z"
+        )
+        dao.upsertRoutes(listOf(otherActiveRoute))
+        val clubRoutesRepo = com.rutabikersync.app.core.clubroutes.ClubRoutesRepository(
+            api = apiClient,
+            routeDao = dao,
+            outboxDao = com.rutabikersync.app.core.clubroutes.InMemoryRsvpOutboxDao()
+        )
+        val repo = ClubRepository(apiClient = apiClient, clubRoutesOverride = clubRoutesRepo)
+        val vm = Phase1ViewModel(
+            repository = repo,
+            syncDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        ).also { createdViewModels.add(it) }
+
+        // Primero carga la rodada activa distinta
+        vm.loadRideRoster("route-manual-return")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("route-manual-return", vm.rideRoster.value?.routeId)
+        assertEquals("route-manual-return", RideScheduleRepository.currentRide.value?.clubRouteId)
+
+        // Luego llega un roster completado de otro routeId: no debe borrar la activa
+        vm.loadRideRoster("route-completed-live")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("route-manual-return", vm.rideRoster.value?.routeId)
+        assertEquals("route-manual-return", RideScheduleRepository.currentRide.value?.clubRouteId)
+        assertTrue(RideScheduleRepository.isReturnPhase.value)
+    }
+
+    @Test
+    fun `completeRide tras Applied no re-dispara loadRideRoster y limpia rideRoster y currentRide al instante`() = runTest(testDispatcher) {
+        RideScheduleRepository.clearCurrentRide()
+        RideScheduleRepository.setReturnPhase(true)
+
+        val apiClient = ClubApiClient(
+            baseUrl = baseUrl,
+            tokenStore = InMemoryTokenStore(),
+            ioDispatcher = testDispatcher
+        )
+        val dao = com.rutabikersync.app.core.clubroutes.InMemoryClubRouteDao()
+        val liveRoute = ClubRouteEntity(
+            id = "route-completed-live",
+            groupId = "g-complete",
+            createdBy = "leader-1",
+            title = "Rodada a Finalizar",
+            waypointsJson = """[{"lat":10.4806,"lon":-66.9036},{"lat":10.3500,"lon":-67.0500}]""",
+            startsAt = "2026-12-08T06:05:00Z",
+            status = "published",
+            outboundStartedAt = "2026-12-08T06:10:00Z",
+            destinationReachedAt = "2026-12-08T10:00:00Z",
+            returnStartedAt = "2026-12-08T14:00:00Z"
+        )
+        dao.upsertRoutes(listOf(liveRoute))
+        RideScheduleRepository.syncFromClubRoute(liveRoute)
+        val clubRoutesRepo = com.rutabikersync.app.core.clubroutes.ClubRoutesRepository(
+            api = apiClient,
+            routeDao = dao,
+            outboxDao = com.rutabikersync.app.core.clubroutes.InMemoryRsvpOutboxDao(),
+            lifecycleDao = com.rutabikersync.app.core.clubroutes.InMemoryRideLifecycleOutboxDao()
+        )
+        val repo = ClubRepository(apiClient = apiClient, clubRoutesOverride = clubRoutesRepo)
+        val vm = Phase1ViewModel(
+            repository = repo,
+            syncDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        ).also { createdViewModels.add(it) }
+
+        var callbackInvoked = false
+        vm.completeRide("route-completed-live", groupId = "g-complete") { callbackInvoked = true }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue("Debe invocar onCompleted tras Applied", callbackInvoked)
+        assertEquals("completeRide no debe re-disparar GET /roster sobre la ruta cerrada", 0, completedRouteRosterGets.get())
+        org.junit.Assert.assertNull("rideRoster debe quedar null tras Finalizar", vm.rideRoster.value)
+        org.junit.Assert.assertNull("currentRide debe quedar null tras Finalizar", RideScheduleRepository.currentRide.value)
+        org.junit.Assert.assertFalse("isReturnPhase debe quedar false tras Finalizar", RideScheduleRepository.isReturnPhase.value)
     }
 }

@@ -36,7 +36,7 @@ import com.rutabikersync.app.core.mesh.sos.PendingSosRetryEntity
         RideRosterCacheEntity::class,
         RideRouteStateEntity::class
     ],
-    version = 9,
+    version = AppDatabase.DB_VERSION,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -48,6 +48,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun rideLifecycleOutboxDao(): RideLifecycleOutboxDao
 
     companion object {
+        const val DB_VERSION: Int = 10
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -119,6 +121,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Persiste los 4 timestamps de ciclo de vida en club_routes_cache para que
+         * nextRoute reconozca rodadas activas o en retorno tras cerrar/reabrir la app.
+         */
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE club_routes_cache ADD COLUMN outboundStartedAt TEXT")
+                db.execSQL("ALTER TABLE club_routes_cache ADD COLUMN destinationReachedAt TEXT")
+                db.execSQL("ALTER TABLE club_routes_cache ADD COLUMN returnStartedAt TEXT")
+                db.execSQL("ALTER TABLE club_routes_cache ADD COLUMN completedAt TEXT")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -128,7 +143,8 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                     .addMigrations(
                         MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                        MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
+                        MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                     .also { INSTANCE = it }
