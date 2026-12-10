@@ -137,3 +137,19 @@ jobs:
         run: ./gradlew :app:testStandardDebugUnitTest --no-daemon
       - name: Verificar compilación Kotlin Release
         run: ./gradlew :app:compileStandardReleaseKotlin --no-daemon
+      - name: Verificar consistencia de APK descargable vs app-release.json
+        working-directory: .
+        run: |
+          AAPT2=$(ls -1 "${ANDROID_HOME}/build-tools"/*/aapt2 | sort -V | tail -n 1)
+          APK_FILE=$(node -e "const r=require('./backend/public/app-release.json'); console.log(r.apkFile)")
+          EXPECTED_CODE=$(node -e "const r=require('./backend/public/app-release.json'); console.log(r.versionCode)")
+          EXPECTED_NAME=$(node -e "const r=require('./backend/public/app-release.json'); console.log(r.versionName)")
+          BADGING=$("$AAPT2" dump badging "backend/public/downloads/${APK_FILE}" | head -n 1)
+          echo "Badging: ${BADGING}"
+          ACTUAL_CODE=$(echo "${BADGING}" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          ACTUAL_NAME=$(echo "${BADGING}" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          if [ "${ACTUAL_CODE}" != "${EXPECTED_CODE}" ] || [ "${ACTUAL_NAME}" != "${EXPECTED_NAME}" ]; then
+            echo "ERROR: APK (${ACTUAL_CODE}/${ACTUAL_NAME}) != app-release.json (${EXPECTED_CODE}/${EXPECTED_NAME})"
+            exit 1
+          fi
+          echo "OK: backend/public/downloads/${APK_FILE} coincide con app-release.json (${ACTUAL_CODE}/${ACTUAL_NAME})"
