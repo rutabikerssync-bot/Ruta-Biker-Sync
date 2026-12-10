@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rutabikersync.app.R
+import com.rutabikersync.app.feature.profile.garage.BikeGarageFuelMetrics
 import com.rutabikersync.app.feature.profile.garage.BikeGarageRepository
 import com.rutabikersync.app.feature.profile.garage.BikeGarageState
 import com.rutabikersync.app.feature.profile.garage.ComponentEvaluation
@@ -74,6 +75,8 @@ fun BikeGarageSection(
     var showFaultDialog by remember { mutableStateOf(false) }
     var showExpenseDialog by remember { mutableStateOf(false) }
     var showFuelDialog by remember { mutableStateOf(false) }
+    var showFuelConfigDialog by remember { mutableStateOf(false) }
+    val fuelEvaluation = remember(state) { BikeGarageFuelMetrics.evaluate(state) }
     var showOnlyOpenFaults by remember { mutableStateOf(false) }
     var showAllIndicators by remember { mutableStateOf(false) }
     var showAllTimeline by remember { mutableStateOf(false) }
@@ -297,6 +300,14 @@ fun BikeGarageSection(
                 }
             }
         }
+
+        // 1.4 Nivel de Combustible estimado + aviso de reserva
+        GarageFuelLevelCard(
+            spec = state.fuelTank,
+            evaluation = fuelEvaluation,
+            onRefuelClick = { showFuelDialog = true },
+            onConfigClick = { showFuelConfigDialog = true }
+        )
 
         // 1.5 Dashboard de Indicadores con anillos % (0.2.8 Moto-Maintain)
         GarageIndicatorsDashboard(
@@ -853,10 +864,41 @@ fun BikeGarageSection(
         QuickFuelDialog(
             odometerKm = state.odometerKm,
             onDismiss = { showFuelDialog = false },
-            onSave = { amountUsd, note ->
-                onStateChanged(repository.addExpense(state, ExpenseCategory.FUEL, amountUsd, note))
-                Toast.makeText(context, "Tanqueo registrado en el historial", Toast.LENGTH_SHORT).show()
+            onSave = { liters, amountUsd, isFullTank, note ->
+                onStateChanged(
+                    repository.recordRefuel(
+                        state = state,
+                        liters = liters,
+                        amountUsd = amountUsd,
+                        isFullTank = isFullTank,
+                        note = note
+                    )
+                )
+                Toast.makeText(
+                    context,
+                    if (isFullTank) "Tanqueo lleno registrado (100%)" else "Carga parcial registrada",
+                    Toast.LENGTH_SHORT
+                ).show()
                 showFuelDialog = false
+            }
+        )
+    }
+
+    if (showFuelConfigDialog) {
+        FuelTankConfigDialog(
+            spec = state.fuelTank,
+            onDismiss = { showFuelConfigDialog = false },
+            onConfirm = { capacityLiters, kmPerLiter, reservePct ->
+                onStateChanged(
+                    repository.updateFuelTankConfig(
+                        state = state,
+                        tankCapacityLiters = capacityLiters,
+                        configuredKmPerLiter = kmPerLiter,
+                        reserveThresholdPct = reservePct
+                    )
+                )
+                Toast.makeText(context, "Configuración de tanque guardada", Toast.LENGTH_SHORT).show()
+                showFuelConfigDialog = false
             }
         )
     }

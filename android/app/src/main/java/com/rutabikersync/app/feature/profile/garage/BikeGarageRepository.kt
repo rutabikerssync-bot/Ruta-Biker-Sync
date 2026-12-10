@@ -185,6 +185,100 @@ class BikeGarageRepository(
         return saveState(state.copy(expenses = listOf(entry) + state.expenses))
     }
 
+    fun updateFuelTankConfig(
+        state: BikeGarageState,
+        tankCapacityLiters: Double,
+        configuredKmPerLiter: Double,
+        reserveThresholdPct: Int
+    ): BikeGarageState {
+        val updatedTank = state.fuelTank.copy(
+            tankCapacityLiters = tankCapacityLiters.coerceIn(1.0, 60.0),
+            configuredKmPerLiter = configuredKmPerLiter.coerceIn(
+                BikeGarageFuelMetrics.MIN_REALISTIC_KM_PER_LITER,
+                BikeGarageFuelMetrics.MAX_REALISTIC_KM_PER_LITER
+            ),
+            reserveThresholdPct = reserveThresholdPct.coerceIn(15, 40)
+        )
+        return saveState(state.copy(fuelTank = updatedTank))
+    }
+
+    fun recordRefuel(
+        state: BikeGarageState,
+        liters: Double,
+        amountUsd: Double,
+        isFullTank: Boolean,
+        note: String = ""
+    ): BikeGarageState {
+        val safeLiters = liters.coerceAtLeast(0.0)
+        val currentOdo = state.odometerKm
+        val prevTank = state.fuelTank
+
+        val updatedTank = if (isFullTank) {
+            val prevFullOdo = prevTank.lastFullRefuelOdometerKm
+            val deltaKm = if (prevFullOdo != null) currentOdo - prevFullOdo else 0
+            val totalLitersCycle = prevTank.litersSinceLastFullRefuel + safeLiters
+            val candidateKmPerL = if (prevFullOdo != null && deltaKm > 0 && totalLitersCycle > 0.0) {
+                deltaKm.toDouble() / totalLitersCycle
+            } else {
+                null
+            }
+            val newMeasured = if (
+                candidateKmPerL != null &&
+                candidateKmPerL in BikeGarageFuelMetrics.MIN_REALISTIC_KM_PER_LITER..BikeGarageFuelMetrics.MAX_REALISTIC_KM_PER_LITER
+            ) {
+                candidateKmPerL
+            } else {
+                prevTank.measuredKmPerLiter
+            }
+            prevTank.copy(
+                measuredKmPerLiter = newMeasured,
+                lastRefuelOdometerKm = currentOdo,
+                lastRefuelWasFull = true,
+                lastRefuelLiters = safeLiters.takeIf { it > 0.0 },
+                lastFullRefuelOdometerKm = currentOdo,
+                litersSinceLastFullRefuel = 0.0
+            )
+        } else {
+            val accumulatedPartial = if (prevTank.lastFullRefuelOdometerKm != null && currentOdo >= prevTank.lastFullRefuelOdometerKm) {
+                prevTank.litersSinceLastFullRefuel + safeLiters
+            } else {
+                0.0
+            }
+            prevTank.copy(
+                lastRefuelOdometerKm = currentOdo,
+                lastRefuelWasFull = false,
+                lastRefuelLiters = safeLiters.takeIf { it > 0.0 },
+                litersSinceLastFullRefuel = accumulatedPartial
+            )
+        }
+
+        val typeLabel = if (isFullTank) "Tanque lleno" else "Carga parcial"
+        val litersLabel = if (safeLiters > 0.0) {
+            String.format(java.util.Locale.US, "%.1f L", safeLiters)
+        } else {
+            null
+        }
+        val cleanNote = note.trim()
+        val combinedNote = listOfNotNull(typeLabel, litersLabel, cleanNote.takeIf { it.isNotEmpty() })
+            .joinToString(" · ")
+
+        val expenseEntry = BikeExpenseEntry(
+            id = UUID.randomUUID().toString(),
+            epochDay = todayProvider(),
+            odometerKm = currentOdo,
+            category = ExpenseCategory.FUEL,
+            amountUsd = amountUsd.coerceAtLeast(0.0),
+            note = combinedNote
+        )
+
+        return saveState(
+            state.copy(
+                fuelTank = updatedTank,
+                expenses = listOf(expenseEntry) + state.expenses
+            )
+        )
+    }
+
     fun totalExpensesUsd(state: BikeGarageState): Double =
         state.expenses.sumOf { it.amountUsd }
 
