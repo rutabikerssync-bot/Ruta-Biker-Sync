@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.sp
 import com.rutabikersync.app.feature.profile.garage.ExpenseCategory
 import com.rutabikersync.app.feature.profile.garage.FaultSeverity
 import com.rutabikersync.app.feature.profile.garage.FaultSystem
+import com.rutabikersync.app.feature.profile.garage.FuelTankSpec
+import java.util.Locale
 
 @Composable
 internal fun OdometerCalibrationDialog(
@@ -253,6 +255,81 @@ internal fun AddExpenseDialog(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399), contentColor = Color.Black)
+            ) {
+                Text("Guardar", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar", color = Color(0xFF94A3B8)) }
+        }
+    )
+}
+
+@Composable
+internal fun FuelTankConfigDialog(
+    spec: FuelTankSpec,
+    onDismiss: () -> Unit,
+    onConfirm: (capacityLiters: Double, kmPerLiter: Double, reserveThresholdPct: Int) -> Unit
+) {
+    var capacityText by remember { mutableStateOf(String.format(Locale.US, "%.1f", spec.tankCapacityLiters)) }
+    var kmPerLiterText by remember { mutableStateOf(String.format(Locale.US, "%.1f", spec.configuredKmPerLiter)) }
+    var reservePctText by remember { mutableStateOf(spec.reserveThresholdPct.toString()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF161922),
+        title = { Text("Configurar Tanque", color = Color(0xFFE5B869), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = capacityText,
+                    onValueChange = { capacityText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                    label = { Text("Capacidad del tanque (Litros)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = kmPerLiterText,
+                    onValueChange = { kmPerLiterText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                    label = { Text("Rendimiento estimado (km/L)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = reservePctText,
+                    onValueChange = { reservePctText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Aviso de reserva (15% - 40%)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                spec.measuredKmPerLiter?.let { measured ->
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "Rendimiento real medido: %.1f km/L (prevalece sobre el estimado hasta recalibrar).",
+                            measured
+                        ),
+                        color = Color(0xFF34D399),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            val cap = capacityText.replace(',', '.').toDoubleOrNull()
+            val kml = kmPerLiterText.replace(',', '.').toDoubleOrNull()
+            val res = reservePctText.toIntOrNull()
+            Button(
+                enabled = cap != null && cap >= 1.0 && kml != null && kml >= 5.0 && res != null,
+                onClick = {
+                    if (cap != null && kml != null && res != null) {
+                        onConfirm(cap, kml, res.coerceIn(15, 40))
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5B869), contentColor = Color.Black)
             ) {
                 Text("Guardar", fontWeight = FontWeight.Bold)
             }

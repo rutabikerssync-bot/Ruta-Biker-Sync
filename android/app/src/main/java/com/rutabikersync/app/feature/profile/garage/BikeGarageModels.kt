@@ -286,6 +286,19 @@ data class BikeExpenseEntry(
 )
 
 @Serializable
+data class FuelTankSpec(
+    val tankCapacityLiters: Double = 14.0,
+    val configuredKmPerLiter: Double = 30.0,
+    val measuredKmPerLiter: Double? = null,
+    val reserveThresholdPct: Int = 25,
+    val lastRefuelOdometerKm: Int? = null,
+    val lastRefuelWasFull: Boolean = false,
+    val lastRefuelLiters: Double? = null,
+    val lastFullRefuelOdometerKm: Int? = null,
+    val litersSinceLastFullRefuel: Double = 0.0
+)
+
+@Serializable
 data class BikeGarageState(
     val odometerKm: Int = 0,
     val odometerStartKm: Int = 0,
@@ -304,6 +317,7 @@ data class BikeGarageState(
     val battery: BatterySpec = BatterySpec(),
     val coolant: CoolantSpec = CoolantSpec(),
     val bearings: BearingSpec = BearingSpec(),
+    val fuelTank: FuelTankSpec = FuelTankSpec(),
     val faults: List<BikeFaultEntry> = emptyList(),
     val expenses: List<BikeExpenseEntry> = emptyList()
 )

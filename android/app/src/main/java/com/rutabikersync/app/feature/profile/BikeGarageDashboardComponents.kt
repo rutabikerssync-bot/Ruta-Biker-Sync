@@ -51,8 +51,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rutabikersync.app.feature.profile.garage.ExpenseCategory
+import com.rutabikersync.app.feature.profile.garage.FuelEvaluation
+import com.rutabikersync.app.feature.profile.garage.FuelLevelState
+import com.rutabikersync.app.feature.profile.garage.FuelTankSpec
 import com.rutabikersync.app.feature.profile.garage.GarageComponentInsight
 import com.rutabikersync.app.feature.profile.garage.GarageStatus
+import java.util.Locale
 
 private val MotoTealSurface = Color(0xFF0E1B20)
 private val MotoTealCard = Color(0xFF13252C)
@@ -681,16 +685,243 @@ private fun DetailMetricColumn(
 }
 
 /**
- * Diálogo rápido de Tanqueo de combustible (registra directamente en historial con categoría FUEL).
+ * Tarjeta de nivel de combustible estimado, autonomia en rango y aviso de reserva.
+ */
+@Composable
+fun GarageFuelLevelCard(
+    spec: FuelTankSpec,
+    evaluation: FuelEvaluation,
+    onRefuelClick: () -> Unit,
+    onConfigClick: () -> Unit
+) {
+    val accentColor = when (evaluation.levelState) {
+        FuelLevelState.RESERVE -> MotoCrimson
+        FuelLevelState.LOW -> MotoAmber
+        FuelLevelState.OK -> MotoEmerald
+        FuelLevelState.NO_DATA,
+        FuelLevelState.PARTIAL_UNKNOWN,
+        FuelLevelState.NEEDS_RECALIBRATION -> MotoAccentCyan
+    }
+
+    val borderColor = when (evaluation.levelState) {
+        FuelLevelState.RESERVE -> MotoCrimson.copy(alpha = 0.75f)
+        FuelLevelState.LOW -> MotoAmber.copy(alpha = 0.65f)
+        else -> MotoTealBorder
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MotoTealSurface,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "COMBUSTIBLE ESTIMADO",
+                        color = MotoGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "Tanque %.1f L · Reserva %d%%",
+                            spec.tankCapacityLiters,
+                            spec.reserveThresholdPct
+                        ),
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp
+                    )
+                }
+                OutlinedButton(
+                    onClick = onConfigClick,
+                    border = BorderStroke(1.dp, MotoTealBorder),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Configurar", color = MotoAccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            when (evaluation.levelState) {
+                FuelLevelState.NO_DATA -> {
+                    Text(
+                        text = "Registra tu primer tanqueo lleno para estimar el nivel de combustible.",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp
+                    )
+                }
+
+                FuelLevelState.NEEDS_RECALIBRATION -> {
+                    Text(
+                        text = "Odómetro ajustado — registra un tanqueo lleno para recalibrar el nivel.",
+                        color = MotoAmber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                FuelLevelState.PARTIAL_UNKNOWN -> {
+                    val partialL = evaluation.lastPartialLiters?.let {
+                        String.format(Locale.US, "%.1f L", it)
+                    } ?: "carga parcial"
+                    val kmSince = evaluation.kmSinceLastRefuel ?: 0
+                    Text(
+                        text = "Nivel desconocido (última carga parcial)",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Cargaste $partialL · +${"%,d".format(kmSince)} km desde entonces. Llena el tanque para recalibrar el nivel.",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp
+                    )
+                }
+
+                FuelLevelState.OK, FuelLevelState.LOW, FuelLevelState.RESERVE -> {
+                    val pct = evaluation.remainingPct ?: 0
+                    val remLiters = evaluation.remainingLiters ?: 0.0
+                    val minKm = evaluation.rangeMinKm ?: 0
+                    val maxKm = evaluation.rangeMaxKm ?: 0
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "$pct%",
+                                color = accentColor,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%.1f L / %.1f L",
+                                    remLiters,
+                                    spec.tankCapacityLiters
+                                ),
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = if (maxKm <= 0) {
+                                "~0 km (estimado)"
+                            } else {
+                                "~$minKm–$maxKm km (estimado)"
+                            },
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF0B1317))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((pct / 100f).coerceIn(0f, 1f))
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(accentColor)
+                        )
+                    }
+
+                    val consumptionText = if (evaluation.isMeasuredConsumption) {
+                        String.format(Locale.US, "Rendimiento real: %.1f km/L", evaluation.effectiveKmPerLiter)
+                    } else {
+                        String.format(
+                            Locale.US,
+                            "Rendimiento estimado: %.1f km/L (ajusta en Configurar)",
+                            evaluation.effectiveKmPerLiter
+                        )
+                    }
+                    Text(
+                        text = consumptionText,
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp
+                    )
+
+                    evaluation.alertMessage?.let { alert ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(accentColor.copy(alpha = 0.18f))
+                                .border(1.dp, accentColor.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = "⚠ $alert",
+                                color = if (evaluation.levelState == FuelLevelState.RESERVE) {
+                                    Color(0xFFFECACA)
+                                } else {
+                                    Color(0xFFFDE68A)
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Cálculo estimado según odómetro y rendimiento; verifica siempre el tablero físico.",
+                        color = Color(0xFF64748B),
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
+            Button(
+                onClick = onRefuelClick,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (evaluation.levelState == FuelLevelState.RESERVE) MotoCrimson else MotoGold,
+                    contentColor = if (evaluation.levelState == FuelLevelState.RESERVE) Color.White else Color(0xFF0E131B)
+                )
+            ) {
+                Text("⛽ Registrar Tanqueo", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/**
+ * Diálogo rápido de Tanqueo de combustible (actualiza nivel estimado y registra gasto FUEL).
  */
 @Composable
 fun QuickFuelDialog(
     odometerKm: Int,
     onDismiss: () -> Unit,
-    onSave: (amountUsd: Double, note: String) -> Unit
+    onSave: (liters: Double, amountUsd: Double, isFullTank: Boolean, note: String) -> Unit
 ) {
-    var amountText by remember { mutableStateOf("") }
+    var isFullTank by remember { mutableStateOf(true) }
     var litersText by remember { mutableStateOf("") }
+    var amountText by remember { mutableStateOf("") }
     var stationNote by remember { mutableStateOf("") }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -713,19 +944,65 @@ fun QuickFuelDialog(
                     color = Color(0xFF94A3B8),
                     fontSize = 12.sp
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { isFullTank = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isFullTank) MotoEmerald.copy(alpha = 0.2f) else MotoTealCard,
+                        border = BorderStroke(1.dp, if (isFullTank) MotoEmerald else MotoTealBorder)
+                    ) {
+                        Text(
+                            text = "Tanque lleno",
+                            color = if (isFullTank) MotoEmerald else Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = { isFullTank = false },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (!isFullTank) MotoAmber.copy(alpha = 0.2f) else MotoTealCard,
+                        border = BorderStroke(1.dp, if (!isFullTank) MotoAmber else MotoTealBorder)
+                    ) {
+                        Text(
+                            text = "Carga parcial",
+                            color = if (!isFullTank) MotoAmber else Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = if (isFullTank) {
+                        "Ancla el nivel al 100% de la capacidad de tu tanque y calibra el rendimiento real."
+                    } else {
+                        "Registra los litros cargados; el nivel absoluto quedará desconocido hasta el próximo lleno."
+                    },
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp
+                )
                 OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
-                    label = { Text("Monto pagado (USD)", color = Color(0xFF94A3B8)) },
+                    value = litersText,
+                    onValueChange = { litersText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                    label = { Text("Litros cargados (L)", color = Color(0xFF94A3B8)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = litersText,
-                    onValueChange = { litersText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
-                    label = { Text("Litros / Galones (opcional)", color = Color(0xFF94A3B8)) },
+                    value = amountText,
+                    onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                    label = { Text("Monto pagado (USD)", color = Color(0xFF94A3B8)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     colors = fieldColors,
@@ -742,16 +1019,18 @@ fun QuickFuelDialog(
             }
         },
         confirmButton = {
+            val parsedLiters = litersText.replace(',', '.').toDoubleOrNull() ?: 0.0
             val parsedAmount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
+            val canSave = if (isFullTank) {
+                parsedLiters > 0.0 || parsedAmount > 0.0
+            } else {
+                parsedLiters > 0.0
+            }
             Button(
-                enabled = parsedAmount > 0.0,
+                enabled = canSave,
                 onClick = {
-                    if (parsedAmount > 0.0) {
-                        val parts = mutableListOf<String>()
-                        if (litersText.isNotBlank()) parts.add("${litersText.trim()} L")
-                        if (stationNote.isNotBlank()) parts.add(stationNote.trim())
-                        val finalNote = if (parts.isEmpty()) "Tanqueo de combustible" else parts.joinToString(" · ")
-                        onSave(parsedAmount, finalNote)
+                    if (canSave) {
+                        onSave(parsedLiters, parsedAmount, isFullTank, stationNote.trim())
                         onDismiss()
                     }
                 },
