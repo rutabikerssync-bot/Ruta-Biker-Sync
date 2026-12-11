@@ -51,6 +51,13 @@ class ClubApiClient(
          */
         val DEFAULT_BASE_URL: String get() = BuildConfig.BASE_URL
 
+        internal fun resolveTimeoutsMs(path: String): Pair<Int, Int> {
+            val isAuthPath = path.startsWith("/v1/auth/")
+            val connectTimeoutMs = 10_000
+            val readTimeoutMs = if (isAuthPath) 30_000 else 15_000
+            return connectTimeoutMs to readTimeoutMs
+        }
+
         internal fun normalizeAndValidateBaseUrl(value: String): String {
             val normalized = value.trim().trimEnd('/')
             require(normalized.isNotBlank()) { "BASE_URL must not be blank" }
@@ -1101,10 +1108,11 @@ class ClubApiClient(
             tokenUsedForRequest = accessToken
             val safeBaseUrl = normalizeAndValidateBaseUrl(baseUrl)
             val url = URL("$safeBaseUrl$path")
+            val (connectTimeoutMs, readTimeoutMs) = resolveTimeoutsMs(path)
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = method
-                connectTimeout = 5_000
-                readTimeout = 5_000
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
                 setRequestProperty("Accept", "application/json")
                 tokenUsedForRequest?.let { setRequestProperty("Authorization", "Bearer $it") }
                 currentUserId?.let { setRequestProperty("x-user-id", it) }

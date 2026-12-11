@@ -293,17 +293,35 @@ class MainActivity : FragmentActivity() {
                                             authViewModel.logout()
                                         }
                                     }
-                                    val hasValidSession = !authApiClient.accessToken.isNullOrBlank() ||
-                                        authApiClient.attemptSilentReauth()
-                                    if (!hasValidSession) {
-                                        authViewModel.logout()
-                                        return@LaunchedEffect
+                                    val hasAccessToken = !authApiClient.accessToken.isNullOrBlank()
+                                    val reauthOk = if (hasAccessToken) true else authApiClient.attemptSilentReauth()
+                                    val hasRefreshToken = !authApiClient.refreshToken.isNullOrBlank()
+                                    when (
+                                        com.rutabikersync.app.feature.auth.resolveStartupSessionAction(
+                                            hasAccessToken = hasAccessToken,
+                                            silentReauthSucceeded = reauthOk,
+                                            hasRefreshTokenAfterAttempt = hasRefreshToken
+                                        )
+                                    ) {
+                                        com.rutabikersync.app.feature.auth.StartupSessionAction.PROCEED_ONLINE -> {
+                                            clubRepository.syncWithRealBackend()
+                                            authApiClient.ensureAuthenticatedUser()
+                                            // Restaura perfil y fotos desde PostgreSQL cuando el
+                                            // almacenamiento local quedó vacío (p. ej. reinstalación).
+                                            authViewModel.hydrateProfileFromServer()
+                                        }
+                                        com.rutabikersync.app.feature.auth.StartupSessionAction.PROCEED_OFFLINE_KEEP_SESSION -> {
+                                            android.widget.Toast.makeText(
+                                                applicationContext,
+                                                "Sin conexión con el servidor; trabajando en modo offline.",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        com.rutabikersync.app.feature.auth.StartupSessionAction.LOGOUT -> {
+                                            authViewModel.logout()
+                                            return@LaunchedEffect
+                                        }
                                     }
-                                    clubRepository.syncWithRealBackend()
-                                    authApiClient.ensureAuthenticatedUser()
-                                    // Restaura perfil y fotos desde PostgreSQL cuando el
-                                    // almacenamiento local quedó vacío (p. ej. reinstalación).
-                                    authViewModel.hydrateProfileFromServer()
                                 }
                                 MainAppScaffold(
                                     isDarkMode = isDarkMode,
