@@ -32,7 +32,10 @@ object AppLogExporter {
         "BleAdvTransport",
         "MeshRelayEngine",
         "GattVoice",
-        "PttAudioEngine"
+        "PttAudioEngine",
+        "HeartbeatTx",
+        "GattHeartbeat",
+        "GattIngressConsumer"
     )
     private val TAG_LINE = Regex(RELEVANT_TAGS.joinToString("|") { Regex.escape(it) })
     private val TIMESTAMP = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)

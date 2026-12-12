@@ -579,14 +579,26 @@ class RideSessionController(
                         scope.launch { gatt.onMeshPeerAddress(mac, authShortId) }
                     }
                 }
-                voiceTransportObserveJob = scope.launch {
+                                voiceTransportObserveJob = scope.launch {
+                    var consumed = 0L
+                    var lastLogAt = 0L
                     gatt.incomingPackets?.collect { incoming ->
+                        val nowMs = System.currentTimeMillis()
+                        consumed += 1
+                        val ageMs = (nowMs - incoming.timestampEpochMs).coerceAtLeast(0L)
+                        if (nowMs - lastLogAt >= 30_000L) {
+                            lastLogAt = nowMs
+                            Log.i(
+                                "RideService",
+                                "GattIngressConsumer consumed=$consumed ageMs=$ageMs suffix=${incoming.senderAddressSuffix ?: "?"}"
+                            )
+                        }
                         // Igual que MeshRelayEngine: medir desde que el motor PROCESA la trama.
                         // El SharedFlow puede entregar paquetes atrasados y eso envenenaba
-                        // deduplicación y métricas de voz.
+                        // deduplicacion y metricas de voz.
                         engine.processIncomingPacket(
                             incoming.bytes,
-                            nowMs = System.currentTimeMillis()
+                            nowMs = nowMs
                         )
                     }
                 }
@@ -714,12 +726,7 @@ class RideSessionController(
         }
 
         if (enablePeriodicHeartbeatLoop) {
-            heartbeatJob = scope.launch {
-                while (isActive) {
-                    emitHeartbeatNow()
-                    delay(heartbeatScheduler?.currentIntervalMs ?: HEARTBEAT_INTERVAL_MS)
-                }
-            }
+            startHeartbeatLoop()
         }
 
         return _state.value
@@ -798,6 +805,19 @@ class RideSessionController(
         localBearingDegrees = bearingDegrees
         localBatteryPercent = batteryPercent
         meshOdometer?.onLocationUpdate(latitude, longitude)
+    }
+
+    internal fun startHeartbeatLoop() {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            HeartbeatLoopRunner.run(
+                isActive = { isActive },
+                intervalMs = { heartbeatScheduler?.currentIntervalMs ?: HEARTBEAT_INTERVAL_MS },
+                emit = { emitHeartbeatNow() },
+                sleep = { delay(it) },
+                onError = { t -> Log.e("RideService", "HeartbeatTx emit failed (will retry): ${t.message}", t) }
+            )
+        }
     }
 
     suspend fun emitHeartbeatNow(
