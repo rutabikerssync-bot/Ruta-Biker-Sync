@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -46,6 +47,7 @@ class GattHeartbeatServer(
 ) {
     companion object {
         const val TAG = "GattHeartbeat"
+        private const val INGRESS_LOG_INTERVAL_MS = 30_000L
         val SERVICE_UUID: UUID = UUID.fromString("0000b1d2-0000-1000-8000-00805f9b34fb")
         val TX_CHAR_UUID: UUID = UUID.fromString("0000b1d3-0000-1000-8000-00805f9b34fb")
         val RX_CHAR_UUID: UUID = UUID.fromString("0000b1d4-0000-1000-8000-00805f9b34fb")
@@ -92,8 +94,32 @@ class GattHeartbeatServer(
     private val notifyMutex = Mutex()
     private val subscribers = ConcurrentHashMap.newKeySet<String>()
     private val rxReassemblers = ConcurrentHashMap<String, HeartbeatFrameReassembler>()
-    private val _incoming = MutableSharedFlow<Transport.IncomingPacket>(extraBufferCapacity = 128)
+    // DROP_OLDEST: evita descarte silencioso del paquete nuevo cuando el consumidor se atrasa.
+    // Con DROP_OLDEST tryEmit() devuelve true siempre; la observabilidad real vive en el consumidor.
+    private val _incoming = MutableSharedFlow<Transport.IncomingPacket>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    private val ingressOffered = java.util.concurrent.atomic.AtomicLong(0)
+    @Volatile private var ingressLastLogEpochMs: Long = 0L
     val incomingPackets: Flow<Transport.IncomingPacket> = _incoming.asSharedFlow()
+
+    internal fun ingressOfferedCount(): Long = ingressOffered.get()
+
+    private fun emitIncoming(packet: Transport.IncomingPacket, suffix: String?): Boolean {
+        val now = System.currentTimeMillis()
+        val offered = ingressOffered.incrementAndGet()
+        val emitted = _incoming.tryEmit(packet)
+        val lastLog = ingressLastLogEpochMs
+        if (now - lastLog >= INGRESS_LOG_INTERVAL_MS) {
+            ingressLastLogEpochMs = now
+            log(
+                "GattHeartbeat ingress suffix=$suffix offered=$offered emitted=$emitted " +
+                    "bufferPolicy=DROP_OLDEST cap=128"
+            )
+        }
+        return emitted
+    }
 
     // MTU por dispositivo: un peer negociando MTU grande no debe inflar frames para otros.
     private val mtuByAddress = ConcurrentHashMap<String, Int>()
@@ -135,14 +161,13 @@ class GattHeartbeatServer(
         val reassembler = rxReassemblers.getOrPut(address) { HeartbeatFrameReassembler() }
         val payload = reassembler.feed(value) ?: return
         val suffix = GattHeartbeatClient.addressSuffix(address)
-        val emitted = _incoming.tryEmit(
-            Transport.IncomingPacket(
-                bytes = payload,
-                rssi = null,
-                timestampEpochMs = System.currentTimeMillis(),
-                senderAddressSuffix = suffix
-            )
+        val packet = Transport.IncomingPacket(
+            bytes = payload,
+            rssi = null,
+            timestampEpochMs = System.currentTimeMillis(),
+            senderAddressSuffix = suffix
         )
+        val emitted = emitIncoming(packet, suffix)
         log("GattHeartbeat onCharacteristicWrite bytes=${payload.size} suffix=$suffix emitted=$emitted")
     }
 

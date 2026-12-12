@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -49,6 +50,7 @@ class GattHeartbeatClient(
     companion object {
         const val TAG = "GattHeartbeat"
         const val REQUESTED_MTU = 64
+        private const val INGRESS_LOG_INTERVAL_MS = 30_000L
 
         fun create(
             context: Context,
@@ -99,9 +101,37 @@ class GattHeartbeatClient(
     private val plan = planFor(localShortId, expectedPeerShortIds)
     private val peerLinks = ConcurrentHashMap<String, PeerLinkState>()
     private val writeMutex = Mutex()
-    private val _incoming = MutableSharedFlow<Transport.IncomingPacket>(extraBufferCapacity = 128)
+    // DROP_OLDEST: con telemetria de estado "ultimo gana" es preferible perder lo viejo
+    // a bloquear/desbordar silenciosamente. tryEmit() siempre devuelve true con DROP_OLDEST,
+    // por eso la observabilidad real se mide por edad/backlog en el consumidor (RideService)
+    // y por contadores de ingreso aqui.
+    private val _incoming = MutableSharedFlow<Transport.IncomingPacket>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    private val ingressOffered = java.util.concurrent.atomic.AtomicLong(0)
+    private val ingressLastOfferEpochMs = java.util.concurrent.atomic.AtomicLong(0)
+    @Volatile private var ingressLastLogEpochMs: Long = 0L
 
     val incomingPackets: Flow<Transport.IncomingPacket> = _incoming.asSharedFlow()
+
+    internal fun ingressOfferedCount(): Long = ingressOffered.get()
+
+    private fun emitIncoming(packet: Transport.IncomingPacket, suffix: String?): Boolean {
+        val now = System.currentTimeMillis()
+        val offered = ingressOffered.incrementAndGet()
+        ingressLastOfferEpochMs.set(now)
+        val emitted = _incoming.tryEmit(packet)
+        val lastLog = ingressLastLogEpochMs
+        if (now - lastLog >= INGRESS_LOG_INTERVAL_MS) {
+            ingressLastLogEpochMs = now
+            log(
+                "GattHeartbeat ingress suffix=$suffix offered=$offered emitted=$emitted " +
+                    "bufferPolicy=DROP_OLDEST cap=128"
+            )
+        }
+        return emitted
+    }
 
     @Volatile
     private var lastAddress: String? = null
@@ -269,14 +299,13 @@ class GattHeartbeatClient(
         val link = peerLinks.getOrPut(target) { PeerLinkState() }
         val payload = link.reassembler.feed(value) ?: return
         val suffix = addressSuffix(address ?: lastAddress)
-        val emitted = _incoming.tryEmit(
-            Transport.IncomingPacket(
-                bytes = payload,
-                rssi = null,
-                timestampEpochMs = System.currentTimeMillis(),
-                senderAddressSuffix = suffix
-            )
+        val packet = Transport.IncomingPacket(
+            bytes = payload,
+            rssi = null,
+            timestampEpochMs = System.currentTimeMillis(),
+            senderAddressSuffix = suffix
         )
+        val emitted = emitIncoming(packet, suffix)
         log("GattHeartbeat onCharacteristicChanged bytes=${payload.size} suffix=$suffix emitted=$emitted")
     }
 
